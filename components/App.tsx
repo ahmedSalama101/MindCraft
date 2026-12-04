@@ -179,13 +179,13 @@ export default function App() {
       </aside>
 
       <main className={`${showMain ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
-        {open && active ? (
+        {tab === "graph" ? (
+          <div className="flex h-full flex-col"><div className="safe-t px-4 pb-1 pt-4 text-sm text-dim">Tap a note to open it · drag to move</div><div className="min-h-0 flex-1"><Graph notes={notes} activeId={activeId} onOpen={openNote} /></div></div>
+        ) : tab === "settings" ? settings : open && active ? (
           <Editor key={active.id} note={active} notes={notes} folders={allFolders}
             onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} />
-        ) : tab === "graph" ? (
-          <div className="flex h-full flex-col"><div className="safe-t px-4 pb-1 pt-4 text-sm text-dim">Tap a note to open it · drag to move</div><div className="min-h-0 flex-1"><Graph notes={notes} activeId={activeId} onOpen={openNote} /></div></div>
-        ) : tab === "settings" ? settings : (
+        ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}
       </main>
