@@ -16,6 +16,6 @@ Status: draft v0.1 (2026-12-04). Reviewed each phase. Likelihood and impact are 
 | R10 | Postgres extensions unavailable on the user's host (pgvector) | Medium | Medium | Documented requirement, fallback to full-text only, docker image pins pgvector | Open |
 | R11 | Migration to the server duplicates or loses notes | Medium | High | Import is additive and idempotent by note id, round-trip test compares content and hashes | Open |
 | R12 | Single maintainer, bus factor | High | High | Documentation, ADRs, tests, reproducible environment | Open |
-| R13 | License change confusion (MIT today, Apache-2.0 preferred) | Low | Medium | ADR-0002, decide before any external contribution | Open |
+| R13 | License change confusion for early forks (MIT then Apache-2.0) | Low | Low | ADR-0002 records the change and the date; README states it plainly | Closed |
 | R14 | Mobile browser limits (storage quota, background sync) | Medium | Medium | Export reminder, storage usage display, no reliance on background sync | Open |
 | R15 | Over-engineering (queues, microservices) before product fit | Medium | Medium | Modular monolith, in-process jobs, ADR-0001 | Controlled |

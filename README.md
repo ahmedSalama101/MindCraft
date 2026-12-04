@@ -52,15 +52,11 @@ For a sub-path deployment such as GitHub Pages: `NEXT_PUBLIC_BASE_PATH=/MindCraf
 
 ## Stack
 
-Next.js (static export), React, TypeScript, Tailwind CSS, `marked` and `DOMPurify`. No backend.
+Next.js (static export), React, TypeScript, Tailwind CSS, `marked` and `DOMPurify`. The app needs no backend; an optional self-hosted API lives in `services/api` (FastAPI and Postgres, Phase 1 in progress).
 
 ## Data
 
 Notes are stored in your browser's `localStorage`. Clearing site data deletes them, so use Export backup now and then.
-
-## License
-
-MIT
 
 ## Direction
 
@@ -80,4 +76,8 @@ The current app is the foundation and stays fully usable with no server and no a
 
 ## License
 
-MIT today. The master plan prefers Apache-2.0 for its patent grant; the change is recorded as ADR-0002 and is pending.
+Copyright 2026 Ahmed Salama.
+
+Licensed under the Apache License, Version 2.0. The full text is in [LICENSE](LICENSE), and third-party attribution is in [NOTICE](NOTICE). You may not use this project except in compliance with the License.
+
+The license changed from MIT to Apache-2.0 on 2026-12-04 to add an explicit patent grant; see `docs/adr/0002-license.md`.

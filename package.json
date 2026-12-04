@@ -1,9 +1,9 @@
 {
   "name": "mindcraft",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": false,
   "description": "MindCraft: a local-first, Obsidian-style markdown notes app that installs on your phone.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "next dev",
     "build": "next build && node scripts/csp.mjs",

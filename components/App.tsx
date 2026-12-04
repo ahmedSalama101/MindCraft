@@ -297,7 +297,7 @@ export default function App() {
   const settings = (
     <div className="safe-t flex-1 overflow-auto p-5">
       <h2 className="mb-1 text-xl font-semibold">MindCraft</h2>
-      <p className="mb-5 text-sm text-dim">{notes.length} notes · stored only on this device · open source (MIT)</p>
+      <p className="mb-5 text-sm text-dim">{notes.length} notes · stored only on this device · open source (Apache-2.0)</p>
       <div className="space-y-3">
         <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette (Ctrl/⌘ K)</button>
         <button onClick={toggleTheme} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Switch to {theme === "dark" ? "light" : "dark"} theme</button>

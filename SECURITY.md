@@ -1,6 +1,8 @@
 # Security
 
-MindCraft is a static, local-first notes app. There is no MindCraft server: no account, no backend, no analytics, no third-party scripts. Everything the app knows lives in your browser.
+MindCraft is a static, local-first notes app. The app you use has no server: no account, no backend, no analytics, no third-party scripts. Everything the app knows lives in your browser.
+
+The repository also contains an optional, self-hosted API (`services/api`) that is not part of the published app. Its threat model, auth and secrets handling are described in `docs/SECURITY_MODEL.md`; this file covers the app.
 
 ## Reporting a vulnerability
 

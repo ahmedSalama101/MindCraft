@@ -32,3 +32,7 @@ The server (Phase 1) will live in `services/api` and run with `docker compose up
 - TypeScript strict, no `any` in new code without a comment.
 - Python: ruff and black, type hints on public functions.
 - Comments explain why, not what.
+
+## License of contributions
+
+MindCraft is licensed under the Apache License, Version 2.0 (see `LICENSE`). By opening a pull request you agree that your contribution is licensed under the same terms. Do not add code you cannot license that way, keep the copyright and attribution notices already in `NOTICE`, and add a line to `NOTICE` for any new third-party component whose license requires attribution.

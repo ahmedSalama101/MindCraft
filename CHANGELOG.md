@@ -2,7 +2,10 @@
 
 All notable changes to this project. Format follows Keep a Changelog; versions follow semantic versioning.
 
-## Unreleased
+## 0.7.2
+
+### Changed
+- License changed from MIT to Apache-2.0, with a NOTICE file listing third-party attribution. The Apache-2.0 text is the canonical text from apache.org. In-app text now names Apache-2.0.
 
 ### Added
 - Discovery set in `docs/`: PRD, architecture, data model with ERD, API contract, AI pipeline, retrieval design, memory system, knowledge graph, security model, MVP scope, roadmap, risk register, Phase 1 plan, testing and deployment notes, and six ADRs.

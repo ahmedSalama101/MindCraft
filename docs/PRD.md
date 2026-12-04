@@ -100,6 +100,6 @@ Later phases: retrieval precision@10 measured on a fixed query set, citation cov
 
 ## 9. Open product decisions
 
-1. License: repository is MIT today; the master prompt prefers Apache-2.0. Recorded as ADR-0002, awaiting the owner's call.
+1. License: Apache-2.0, chosen by the owner on 2026-12-04 (previously MIT). See ADR-0002.
 2. Whether the PWA should sync to a self-hosted server in Phase 1 or stay purely local until Phase 2. Current plan: local until the API is proven, then an explicit opt-in sync.
 3. Whether memory creation requires per-item approval by default. Current plan: yes, approval by default, with an opt-out.

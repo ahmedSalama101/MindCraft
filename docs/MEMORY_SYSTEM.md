@@ -11,7 +11,7 @@ Memory is a first-class domain with provenance, not a pile of embeddings. A memo
 | Kind | Meaning | Example |
 | --- | --- | --- |
 | episodic | a thing that happened | "On 2026-12-04 we shipped v0.7.0" |
-| semantic | a stable fact | "MindCraft is licensed MIT" |
+| semantic | a stable fact | "MindCraft is licensed Apache-2.0" |
 | procedural | how to do something | "Deploy is gh-pages force push from out/" |
 | working | short-lived task context | "Current task: build backup export" |
 | project | scoped to a project | "MindCraft Phase 1 ends with Docker Compose" |
