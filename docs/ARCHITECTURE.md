@@ -7,9 +7,11 @@ Status: draft v0.1 (2026-12-04). Companion to PRD.md, DATABASE_SCHEMA.md, API_RE
 ```
 phone browser
   +-- Next.js static export (app/, components/, lib/)          [EXISTS]
-        +-- localStorage  mindcraft:v1     notes, folders, settings
-        +-- localStorage  mindcraft:ai:v1  provider + key (never leaves the device)
-        +-- IndexedDB     mindcraft-files  attachment bytes
+        +-- IndexedDB     mindcraft/docs/workspace  notes and folders
+        +-- IndexedDB     mindcraft/docs/ai         provider + key (never leaves the device)
+        +-- IndexedDB     mindcraft-files           attachment bytes
+        +-- localStorage  mindcraft:theme           light or dark, read before the first paint
+        +-- sessionStorage mindcraft:ai:v1          a key kept for this session only
         +-- service worker public/sw.js    offline app shell
         +-- direct HTTPS to the model provider the user chose
 GitHub Pages serves out/ from the gh-pages branch. No backend.   [EXISTS]

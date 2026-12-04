@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ALLOWED_HOSTS, AIConfig, AIError, DEFAULTS, Provider, complete, currentModel, hasKey, emptyConfig, saveConfig } from "@/lib/ai";
+import { describeStorageError } from "@/lib/store";
 
 export default function AISetup({ cfg, onChange }: { cfg: AIConfig; onChange: (c: AIConfig) => void }) {
   const [draft, setDraft] = useState<AIConfig>(cfg);
@@ -9,17 +10,31 @@ export default function AISetup({ cfg, onChange }: { cfg: AIConfig; onChange: (c
   const [show, setShow] = useState(false);
 
   const setProvider = (p: Provider) => setDraft({ ...draft, provider: p, baseUrl: DEFAULTS[p].baseUrl, model: DEFAULTS[p].model });
-  const save = () => { saveConfig(draft); onChange(draft); setStatus({ ok: true, text: "Saved on this device." }); };
+  const save = async () => {
+    try { await saveConfig(draft); onChange(draft); setStatus({ ok: true, text: "Saved on this device." }); }
+    catch (err) { setStatus({ ok: false, text: `The key was not saved. ${describeStorageError(err)}` }); }
+  };
   const test = async () => {
     setBusy(true); setStatus(null);
-    try { const r = await complete(draft, "You are a connection test.", [{ role: "user", content: "Reply with the single word OK." }]); saveConfig(draft); onChange(draft); setStatus({ ok: true, text: `Connected. Model replied: ${r.slice(0, 40)}` }); }
+    try {
+      const r = await complete(draft, "You are a connection test.", [{ role: "user", content: "Reply with the single word OK." }]);
+      let saved = true;
+      try { await saveConfig(draft); } catch { saved = false; }
+      onChange(draft);
+      setStatus({ ok: true, text: `Connected. Model replied: ${r.slice(0, 40)}${saved ? "" : " The key could not be saved on this device."}` });
+    }
     catch (e) {
       const fix = e instanceof AIError ? e.suggestedModel : undefined;
       setStatus({ ok: false, text: e instanceof AIError ? e.message : "Unexpected error.", fix: fix && fix !== draft.model.trim() ? fix : undefined });
     }
     setBusy(false);
   };
-  const remove = () => { const e = emptyConfig(); saveConfig(e); onChange(e); setDraft(e); setStatus({ ok: true, text: "Key removed from this device." }); };
+  const remove = async () => {
+    const e = emptyConfig();
+    try { await saveConfig(e); setStatus({ ok: true, text: "Key removed from this device." }); }
+    catch (err) { setStatus({ ok: false, text: `The key could not be removed. ${describeStorageError(err)}` }); return; }
+    onChange(e); setDraft(e);
+  };
   const field = "w-full rounded-lg bg-bg px-3 py-3 text-[15px] outline-none";
 
   return (

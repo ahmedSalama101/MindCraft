@@ -1,0 +1,67 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { AI_KEY, WORKSPACE_KEY, clearDocs, deleteDoc, describeStorageError, docKeys, readDoc, writeDoc } from "./store";
+import type { Workspace } from "./store";
+
+const workspace = (title: string): Workspace => ({
+  notes: [{ id: "abc12345", title, folder: "", content: "# " + title, created: 1, updated: 2 }],
+  folders: ["Projects"],
+});
+
+beforeEach(async () => {
+  await clearDocs();
+});
+
+describe("the document store", () => {
+  it("reads back exactly what it wrote", async () => {
+    await writeDoc(WORKSPACE_KEY, workspace("First"));
+    const back = await readDoc<Workspace>(WORKSPACE_KEY);
+    expect(back).toEqual(workspace("First"));
+  });
+
+  it("replaces a document instead of duplicating it", async () => {
+    await writeDoc(WORKSPACE_KEY, workspace("First"));
+    await writeDoc(WORKSPACE_KEY, workspace("Second"));
+    expect((await readDoc<Workspace>(WORKSPACE_KEY))?.notes[0].title).toBe("Second");
+    expect(await docKeys()).toEqual([WORKSPACE_KEY]);
+  });
+
+  it("returns null for a document that was never written", async () => {
+    expect(await readDoc("missing")).toBeNull();
+  });
+
+  it("deletes one document and leaves the others", async () => {
+    await writeDoc(WORKSPACE_KEY, workspace("Keep"));
+    await writeDoc(AI_KEY, { provider: "gemini", apiKey: "k" });
+    await deleteDoc(AI_KEY);
+    expect(await readDoc(AI_KEY)).toBeNull();
+    expect(await readDoc<Workspace>(WORKSPACE_KEY)).not.toBeNull();
+  });
+
+  it("rejects when the device refuses the write, instead of pretending it saved", async () => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function failingPut() {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    } as typeof original;
+    try {
+      await expect(writeDoc(WORKSPACE_KEY, workspace("Never lands"))).rejects.toThrow();
+      expect(await readDoc(WORKSPACE_KEY)).toBeNull();
+    } finally {
+      IDBObjectStore.prototype.put = original;
+    }
+  });
+});
+
+describe("error messages", () => {
+  it("explains a full device", () => {
+    expect(describeStorageError(new DOMException("full", "QuotaExceededError"))).toContain("out of space");
+  });
+
+  it("explains a browser that blocks storage", () => {
+    expect(describeStorageError(new DOMException("blocked", "SecurityError"))).toContain("blocking storage");
+  });
+
+  it("falls back to the message it was given", () => {
+    expect(describeStorageError(new Error("Something specific"))).toBe("Something specific");
+    expect(describeStorageError(null)).toBe("The device refused to store the change.");
+  });
+});

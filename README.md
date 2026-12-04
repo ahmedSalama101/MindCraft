@@ -30,7 +30,7 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 
 ## Privacy of the AI features
 
-There is no MindCraft server. Your API key is stored only in this browser (localStorage, or sessionStorage if you uncheck "Remember the key on this device") and goes only to the provider you choose. Requests to any host outside the allowlist in `lib/allowed-hosts.json` are refused before the key is sent. Notes leave your device only when you ask a question or run an action, and only the notes picked by the local search (up to 6, trimmed) or the note you are working on. The answer shows which notes were sent.
+There is no MindCraft server. Your API key is stored only in this browser (IndexedDB when you keep it, sessionStorage when you uncheck "Remember the key on this device") and goes only to the provider you choose. Requests to any host outside the allowlist in `lib/allowed-hosts.json` are refused before the key is sent. Notes leave your device only when you ask a question or run an action, and only the notes picked by the local search (up to 6, trimmed) or the note you are working on. The answer shows which notes were sent.
 
 ## Security
 
@@ -56,7 +56,7 @@ Next.js (static export), React, TypeScript, Tailwind CSS, `marked` and `DOMPurif
 
 ## Data
 
-Notes are stored in your browser's `localStorage`. Clearing site data deletes them, so use Export backup now and then.
+Notes are stored in your browser's IndexedDB. A failed write is shown on screen with a retry rather than swallowed, and the app says "Saved" only once the write has committed. Clearing site data deletes your notes, so use Export backup now and then.
 
 ## Direction
 

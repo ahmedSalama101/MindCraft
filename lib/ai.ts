@@ -1,5 +1,6 @@
 export type Provider = "openai" | "gemini";
 import hosts from "./allowed-hosts.json";
+import { AI_KEY as AI_DOC_KEY, deleteDoc, readDoc, writeDoc } from "./store";
 export const ALLOWED_HOSTS: string[] = hosts;
 export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; model: string; remember: boolean };
 export type Msg = { role: "user" | "assistant"; content: string };
@@ -29,28 +30,53 @@ export const currentModel = (model: string) => RETIRED_MODELS[model.trim().toLow
 export const emptyConfig = (): AIConfig => ({ provider: "gemini", apiKey: "", baseUrl: DEFAULTS.gemini.baseUrl, model: DEFAULTS.gemini.model, remember: true });
 export const hasKey = (c: AIConfig) => c.apiKey.trim().length > 0;
 
-export function loadConfig(): AIConfig {
-  for (const store of [sessionStorage, localStorage]) {
+function parseConfig(raw: unknown, remembered: boolean): AIConfig {
+  const base = emptyConfig();
+  const j = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const provider: Provider = j.provider === "openai" ? "openai" : "gemini";
+  const str = (v: unknown, d: string) => (typeof v === "string" ? v.slice(0, 300) : d);
+  const model = str(j.model, base.model);
+  return { provider, apiKey: str(j.apiKey, ""), baseUrl: str(j.baseUrl, DEFAULTS[provider].baseUrl), model: provider === "gemini" ? currentModel(model) : model, remember: remembered };
+}
+
+/** A key kept for this session only lives in sessionStorage; a remembered key lives in IndexedDB
+ *  with the notes. Session storage is checked first because that is the more recent choice. */
+export async function loadConfig(): Promise<AIConfig> {
+  for (const key of [AI_KEY, ...LEGACY_AI_KEYS]) {
     try {
-      const raw = store.getItem(AI_KEY) || LEGACY_AI_KEYS.map((k) => store.getItem(k)).find(Boolean) || null;
-      if (raw) {
-        const j = JSON.parse(raw);
-        const base = emptyConfig();
-        const provider: Provider = j.provider === "openai" ? "openai" : "gemini";
-        const str = (v: unknown, d: string) => (typeof v === "string" ? v.slice(0, 300) : d);
-        const model = str(j.model, base.model);
-        return { provider, apiKey: str(j.apiKey, ""), baseUrl: str(j.baseUrl, DEFAULTS[provider].baseUrl), model: provider === "gemini" ? currentModel(model) : model, remember: store === localStorage };
-      }
-    } catch { /* ignore */ }
+      const raw = sessionStorage.getItem(key);
+      if (raw) return parseConfig(JSON.parse(raw), false);
+    } catch {
+      /* blocked or unreadable: fall through */
+    }
+  }
+  try {
+    const stored = await readDoc<unknown>(AI_DOC_KEY);
+    if (stored) return parseConfig(stored, true);
+  } catch {
+    /* storage unavailable: no saved key */
   }
   return emptyConfig();
 }
-export function saveConfig(c: AIConfig) {
-  const data = JSON.stringify({ provider: c.provider, apiKey: c.apiKey, baseUrl: c.baseUrl, model: c.model });
+
+/** Throws when the device refuses the write, so the settings screen can say the key was not saved. */
+export async function saveConfig(c: AIConfig): Promise<void> {
+  const data = { provider: c.provider, apiKey: c.apiKey, baseUrl: c.baseUrl, model: c.model };
+  if (c.remember) {
+    await writeDoc(AI_DOC_KEY, data);
+    try {
+      sessionStorage.removeItem(AI_KEY);
+    } catch {
+      /* nothing to clear */
+    }
+    return;
+  }
+  sessionStorage.setItem(AI_KEY, JSON.stringify(data));
   try {
-    if (c.remember) { localStorage.setItem(AI_KEY, data); sessionStorage.removeItem(AI_KEY); }
-    else { sessionStorage.setItem(AI_KEY, data); localStorage.removeItem(AI_KEY); }
-  } catch { /* storage full or blocked */ }
+    await deleteDoc(AI_DOC_KEY);
+  } catch {
+    /* the session copy is what matters here */
+  }
 }
 
 export class AIError extends Error {
