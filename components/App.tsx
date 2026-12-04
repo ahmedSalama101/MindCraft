@@ -144,8 +144,7 @@ export default function App() {
     create(title, "", t.content.replace(/^#\s+.*$/m, "# " + title));
   };
   const newTemplate = () => {
-    const name = prompt("Template name", "Meeting notes")?.trim();
-    if (!name) return;
+    const name = uniqueTitle(notes, "New template");
     if (!folders.includes("Templates")) setFolders((f) => [...f, "Templates"]);
     create(name, "Templates", "# " + name + "\n\n## When to use\n\n## Sections\n\n- \n");
   };
