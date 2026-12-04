@@ -1,6 +1,6 @@
 # Testing Strategy
 
-Status: draft v0.1 (2026-12-04). What runs today and what is planned.
+Status: draft v0.2 (2026-12-05). What runs today and what is planned.
 
 ## What runs today
 
@@ -51,3 +51,18 @@ Three runs of the same script, GitHub Actions runners, PostgreSQL 16:
 The third run is the interesting one. Nothing in the search code changed between the second and third runs, so the 33x difference was not a regression in the query path: a freshly bulk-inserted table has no statistics, the planner had no idea how many rows matched, and it fell back to a sequential scan. Production tables are kept analysed by autovacuum; the benchmark now does the same before it starts timing, which is why the fourth run is back in the same range as the second.
 
 Two lessons are recorded here rather than smoothed over. A single benchmark number without the corpus and the table statistics behind it is not evidence. And a query that matches a large share of the corpus is still slow by nature: this number describes normal search, not the worst case.
+
+## PWA tests (what runs today)
+
+| What | Where | Runs |
+| --- | --- | --- |
+| Note logic: ids, caps, unknown fields dropped, folder normalisation | `lib/notes.test.ts` | `npm test`, CI job "Web app (unit tests)" |
+| Query syntax and filtering | `lib/search.test.ts` | same |
+| Arabic normalisation, BM25 ranking, related notes | `lib/retrieval.test.ts` | same |
+| Inline and Arabic tags, code blocks ignored | `lib/tags.test.ts` | same |
+| Backup parsing, versions 1 and 2, corrupt files, base64 | `lib/backup.test.ts` | same |
+| The 27-payload XSS corpus, read as a DOM | `lib/xss-corpus.ts` + `lib/markdown.test.ts` | same |
+| Lint | ESLint (`eslint.config.mjs`), ruff (`services/api/ruff.toml`) | CI jobs "Web app (lint, typecheck and build)" and "API" |
+| Dependency audit | `npm audit --omit=dev`, `pip-audit` | CI, every push |
+
+No number in this document is remembered: each one either names a command you can run or the CI job that printed it.

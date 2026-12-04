@@ -4,7 +4,7 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 
 **Live app:** https://ahmedsalama101.github.io/MindCraft/
 
-## What works in v0.7
+## What works in v0.9
 
 - Markdown editor with a phone-friendly toolbar (links, bold, italic, heading, list, task, quote, code) and a Read mode (GFM: tables, task lists, code blocks)
 - Notes and nested folders (`Work/Ideas`), move a note between folders
@@ -34,11 +34,34 @@ There is no MindCraft server. Your API key is stored only in this browser (local
 
 ## Security
 
-Hardened in v0.3, renamed to MindCraft in v0.4: strict Content-Security-Policy injected at build time, all markdown sanitized through one DOMPurify path (raw HTML escaped, images blocked, links restricted to `http(s)`/`mailto`), untrusted imports and stored data validated field by field, API key restricted to an allowlist of https provider hosts with an optional session-only mode, and an "Erase all data on this device" control. See [SECURITY.md](SECURITY.md) for the threat model, the exact policy, and what was tested.
+Hardened in v0.3, renamed to MindCraft in v0.4: strict Content-Security-Policy injected at build time, all markdown sanitized through one DOMPurify path (raw HTML escaped, remote images reduced to their alt text, links restricted to `http(s)`/`mailto`/`blob`), with the XSS corpus and the unit tests running in CI, untrusted imports and stored data validated field by field, API key restricted to an allowlist of https provider hosts with an optional session-only mode, and an "Erase all data on this device" control. See [SECURITY.md](SECURITY.md) for the threat model, the exact policy, and what was tested.
+
+## What exists, what is backend only, what is planned
+
+The honest table. "Backend only" means the code and its tests exist in `services/api` and pass in CI, but nothing in the app calls it yet.
+
+| Feature | Where it stands |
+| --- | --- |
+| Notes, folders, `[[wiki links]]`, backlinks, rename updates links | Exists in the app |
+| Tags with counts and filtering | Exists in the app |
+| Search with `tag:`, `path:` and quoted phrases | Exists in the app |
+| Graph view with filters (title, folder, tag, orphans) | Exists in the app |
+| Attachments and images stored on the device | Exists in the app |
+| Light and dark theme, applied before first paint | Exists in the app |
+| Backup export and import, version 2 with attachment bytes | Exists in the app |
+| AI chat and actions with your own key | Exists in the app |
+| Unit tests, XSS corpus, lint, dependency audit | Exists, runs in CI |
+| Accounts, sign-in, workspaces | Backend only |
+| Notes, tags, search and saved searches API | Backend only |
+| Server-side attachments, export and import | Backend only |
+| Sync between devices | Planned (ADR-0007) |
+| Server-side retrieval, embeddings, memory | Planned |
+| Sharing and collaboration | Planned |
+| Plugins, canvas | Planned, not designed |
 
 ## Not yet built
 
-Tags, plugins, canvas, themes, sync between devices, attachments and images from the device, and graph filters. They are left out until they work end to end.
+Sync between devices, accounts inside the app, server-side retrieval and embeddings, sharing, plugins and canvas. They stay out of the app until they work end to end; the server pieces that do exist are listed as backend only above.
 
 ## Run it
 
