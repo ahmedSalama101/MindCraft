@@ -19,10 +19,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.routers.search import _run_search  # noqa: E402
 
-WORDS = (
-    "milk bread invoice meeting budget travel passport ranking retrieval search "
-    "kitchen repair school doctor invoice receipt project review errand tahini"
-).split()
+# A realistic corpus: a few thousand distinct terms, so a query matches a small share of notes.
+# A tiny vocabulary would make every query match almost every note and measure the worst case
+# rather than normal search.
+WORDS = [f"term{index:04d}" for index in range(3000)] + [
+    "milk", "bread", "invoice", "meeting", "budget", "travel", "passport", "ranking",
+    "retrieval", "search", "kitchen", "repair", "school", "doctor", "receipt", "errand",
+]
 
 NOTES = int(sys.argv[1]) if len(sys.argv) > 1 else 10000
 QUERIES = int(sys.argv[2]) if len(sys.argv) > 2 else 50

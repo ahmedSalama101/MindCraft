@@ -26,61 +26,90 @@ MAX_OFFSET = 1000
 
 
 def _run_search(session: Session, workspace_id: uuid.UUID, raw_query: str, limit: int, offset: int) -> SearchResponse:
+    """Two phases on purpose: rank and page first, then build snippets for the page only.
+
+    ts_headline is the expensive part, so it never runs for every matching row.
+    """
     started = time.perf_counter()
     parsed = parse_query(raw_query)
     tsv = func.to_tsvector("simple", Note.title + " " + Note.body)
-    statement = select(Note).where(Note.workspace_id == workspace_id, Note.deleted_at.is_(None))
+    filters = [Note.workspace_id == workspace_id, Note.deleted_at.is_(None)]
 
     tsquery = None
     if parsed["text"]:
         tsquery = func.websearch_to_tsquery("simple", quote_terms(parsed["text"]))
-        statement = statement.where(tsv.op("@@")(tsquery))
+        filters.append(tsv.op("@@")(tsquery))
     for tag in parsed["tags"]:
-        statement = statement.where(
+        filters.append(
             Note.id.in_(select(NoteTag.note_id).join(Tag, Tag.id == NoteTag.tag_id).where(Tag.name == tag))
         )
     for path in parsed["paths"]:
-        statement = statement.where(or_(Note.folder == path, Note.folder.like(f"{path}/%")))
+        filters.append(or_(Note.folder == path, Note.folder.like(f"{path}/%")))
 
     if tsquery is not None:
         score = func.ts_rank_cd(tsv, tsquery)
-        headline = func.ts_headline("simple", Note.body, tsquery, snippet_options())
-        statement = statement.add_columns(score.label("score"), headline.label("headline"))
-        statement = statement.order_by(score.desc(), Note.updated_at.desc())
+        page = session.execute(
+            select(Note.id, score.label("score"))
+            .where(*filters)
+            .order_by(score.desc(), Note.updated_at.desc())
+            .limit(limit)
+            .offset(offset)
+        ).all()
     else:
-        statement = statement.add_columns(
-            func.cast(0.0, Float).label("score"), Note.body.label("headline")
-        )
-        statement = statement.order_by(Note.updated_at.desc())
+        page = session.execute(
+            select(Note.id, func.cast(0.0, Float).label("score"))
+            .where(*filters)
+            .order_by(Note.updated_at.desc())
+            .limit(limit)
+            .offset(offset)
+        ).all()
 
-    rows = session.execute(statement.limit(limit).offset(offset)).all()
-    note_ids = [row[0].id for row in rows]
+    filters_out = {"tags": parsed["tags"], "paths": parsed["paths"], "text": parsed["text"]}
+    if not page:
+        return SearchResponse(
+            query=raw_query,
+            mode="fts",
+            filters=filters_out,
+            items=[],
+            took_ms=round((time.perf_counter() - started) * 1000, 2),
+            limit=limit,
+            offset=offset,
+        )
+
+    order = {note_id: position for position, (note_id, _) in enumerate(page)}
+    scores = {note_id: float(score) for note_id, score in page}
+    note_ids = list(order)
+    headline = (
+        func.ts_headline("simple", Note.body, tsquery, snippet_options()) if tsquery is not None else Note.body
+    )
+    rows = session.execute(select(Note, headline.label("headline")).where(Note.id.in_(note_ids))).all()
+    rows.sort(key=lambda row: order[row[0].id])
+
     tags_by_note: dict[uuid.UUID, list[str]] = {note_id: [] for note_id in note_ids}
-    if note_ids:
-        for note_id, name in session.execute(
-            select(NoteTag.note_id, Tag.name)
-            .join(Tag, Tag.id == NoteTag.tag_id)
-            .where(NoteTag.note_id.in_(note_ids))
-            .order_by(Tag.name)
-        ).all():
-            tags_by_note[note_id].append(name)
+    for note_id, name in session.execute(
+        select(NoteTag.note_id, Tag.name)
+        .join(Tag, Tag.id == NoteTag.tag_id)
+        .where(NoteTag.note_id.in_(note_ids))
+        .order_by(Tag.name)
+    ).all():
+        tags_by_note[note_id].append(name)
 
     hits = [
         SearchHit(
             note_id=note.id,
             title=note.title,
-            snippet=plain_snippet(headline),
-            score=float(score),
+            snippet=plain_snippet(headline_text),
+            score=scores[note.id],
             folder=note.folder,
             updated_at=note.updated_at,
             tags=tags_by_note.get(note.id, []),
         )
-        for note, score, headline in rows
+        for note, headline_text in rows
     ]
     return SearchResponse(
         query=raw_query,
         mode="fts",
-        filters={"tags": parsed["tags"], "paths": parsed["paths"], "text": parsed["text"]},
+        filters=filters_out,
         items=hits,
         took_ms=round((time.perf_counter() - started) * 1000, 2),
         limit=limit,
