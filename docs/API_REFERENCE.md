@@ -79,11 +79,15 @@ Search response: `{query, mode, filters: {text, tags, paths}, items: [{note_id, 
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/notes/{id}/attachments` | multipart upload; validates type and size; returns metadata |
-| GET | `/attachments/{id}` | stream bytes with `Content-Disposition` |
-| DELETE | `/attachments/{id}` | soft delete metadata, purge bytes on hard delete |
+| POST | `/notes/{id}/attachments` | multipart upload (`file` field); validates type and size; returns metadata |
+| GET | `/attachments/{id}` | stream bytes; `?inline=true` only for images and PDF |
+| DELETE | `/attachments/{id}` | soft delete; `?purge=true` removes the row and the bytes when nothing else uses them |
 
-Limits: 25 MB per file by default, configurable; allowed types checked by extension and sniffed magic bytes; images, PDF, plain text, Markdown, DOCX, ZIP accepted.
+Limits: 25 MB per file by default (`MAX_UPLOAD_MB`); the size check answers 413 with `payload_too_large`. Type is decided by the bytes, not the extension: PNG, JPEG, GIF, WebP, PDF, UTF-8 text/Markdown/CSV/JSON, DOCX and ZIP are accepted; anything else, including HTML and anything that lies about its extension, is 422 `unsupported_type`. HTML is refused outright so it can never be served back as a page.
+
+Storage: bytes live under `STORAGE_DIR` at `sha256/ab/cd/<sha256>`, so identical content is written once and referenced by every attachment row that carries it. Deleting one reference keeps the bytes until the last one is purged.
+
+Every download carries `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. A file is never rendered in place unless it is an image or a PDF and the caller asked for `inline=true`.
 
 ## AI
 
