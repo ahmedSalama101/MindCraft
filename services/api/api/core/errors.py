@@ -46,6 +46,16 @@ class Invalid(AppError):
     code = "invalid_input"
 
 
+def _clean_validation_errors(errors: list[dict]) -> list[dict]:
+    """Pydantic puts the raised exception itself in ctx, which is not JSON. Keep the readable parts."""
+    cleaned = []
+    for error in errors:
+        item = {key: value for key, value in error.items() if key not in {"ctx", "url", "input"}}
+        item["loc"] = [str(part) for part in item.get("loc", ())]
+        cleaned.append(item)
+    return cleaned
+
+
 def _body(code: str, message: str, details: dict | None = None) -> dict:
     return {"error": {"code": code, "message": message, "details": details or {}}}
 
@@ -57,7 +67,10 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return JSONResponse(status_code=422, content=_body("invalid_input", "Request validation failed", {"errors": exc.errors()}))
+        return JSONResponse(
+            status_code=422,
+            content=_body("invalid_input", "Request validation failed", {"errors": _clean_validation_errors(exc.errors())}),
+        )
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:

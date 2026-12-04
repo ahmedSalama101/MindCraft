@@ -40,3 +40,15 @@ def test_validation_error_uses_error_shape(client):
     body = response.json()
     assert body["error"]["code"] == "invalid_input"
     assert body["error"]["details"]["errors"]
+
+
+def test_custom_validator_failure_returns_422_not_500(client):
+    """A pydantic validator that raises ValueError must not break error serialisation."""
+    response = client.post(
+        "/api/v1/auth/register",
+        json={"email": "not-an-email", "password": "long enough password", "workspace_name": "X"},
+    )
+    assert response.status_code == 422
+    body = response.json()
+    assert body["error"]["code"] == "invalid_input"
+    assert any("email" in error["loc"] for error in body["error"]["details"]["errors"])
