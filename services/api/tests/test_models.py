@@ -7,6 +7,7 @@ EXPECTED_TABLES = {
     "memberships",
     "api_tokens",
     "refresh_tokens",
+    "saved_searches",
     "notes",
     "tags",
     "note_tags",

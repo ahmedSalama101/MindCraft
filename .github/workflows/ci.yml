@@ -84,6 +84,12 @@ jobs:
             done
           fi
           exit "$status"
+      - name: Search latency on 10k notes
+        env:
+          DATABASE_URL: postgresql+psycopg://mindcraft:mindcraft@localhost:5432/mindcraft
+        run: |
+          python scripts/bench_search.py 10000 50 | tee /tmp/bench.txt
+          echo "::notice title=search-latency::$(tail -1 /tmp/bench.txt)"
       - name: Health is ready with a live database
         env:
           DATABASE_URL: postgresql+psycopg://mindcraft:mindcraft@localhost:5432/mindcraft
