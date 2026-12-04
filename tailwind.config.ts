@@ -4,7 +4,12 @@ export default {
   theme: {
     extend: {
       colors: {
-        bg: "#1e1e1e", panel: "#262626", line: "#363636", ink: "#dadada", dim: "#8a8a8a", accent: "#a78bfa",
+        bg: "rgb(var(--bg) / <alpha-value>)",
+        panel: "rgb(var(--panel) / <alpha-value>)",
+        line: "rgb(var(--line) / <alpha-value>)",
+        ink: "rgb(var(--ink) / <alpha-value>)",
+        dim: "rgb(var(--dim) / <alpha-value>)",
+        accent: "rgb(var(--accent) / <alpha-value>)",
       },
     },
   },

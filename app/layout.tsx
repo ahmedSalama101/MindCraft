@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { THEME_BOOT } from "@/lib/theme";
 
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
@@ -15,6 +16,10 @@ export const viewport: Viewport = { themeColor: "#1e1e1e", width: "device-width"
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        {/* Sets the saved theme before the first paint. Allowed by its hash in the CSP. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
+      </head>
       <body>{children}</body>
     </html>
   );

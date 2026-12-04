@@ -5,6 +5,10 @@ import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
 import { Note, WELCOME, LINK_RE, findByTitle, norm, snippet, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
+import { tagCounts, hasTag } from "@/lib/tags";
+import { runSearch, snippetTerm } from "@/lib/search";
+import { Theme, applyTheme, loadTheme } from "@/lib/theme";
+import Palette, { PaletteAction } from "./Palette";
 
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
 const KEY = "mindcraft:v1";
@@ -23,6 +27,9 @@ export default function App() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [installEvt, setInstallEvt] = useState<any>(null);
   const [cfg, setCfg] = useState<AIConfig>(emptyConfig());
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [palette, setPalette] = useState(false);
+  const [theme, setTheme] = useState<Theme>("dark");
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -41,6 +48,7 @@ export default function App() {
       }
     } catch { /* corrupt storage: start empty */ }
     setCfg(loadConfig());
+    setTheme(loadTheme());
     setReady(true);
     navigator.storage?.persist?.();
     if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
@@ -83,12 +91,48 @@ export default function App() {
     if (name) setFolders((f) => (f.includes(name) ? f : [...f, name]));
   };
 
-  const results = useMemo(() => {
-    const s = norm(q); if (!s) return [];
-    return notes.filter((n) => norm(n.title).includes(s) || norm(n.content).includes(s)).slice(0, 50);
-  }, [q, notes]);
+  const results = useMemo(() => runSearch(notes, q).slice(0, 50), [q, notes]);
+  const tags = useMemo(() => tagCounts(notes), [notes]);
+  const tagged = useMemo(() => (tagFilter ? notes.filter((n) => hasTag(n, tagFilter)) : []), [notes, tagFilter]);
 
-  const exportAll = () => {
+  const toggleTheme = () => { const t: Theme = theme === "dark" ? "light" : "dark"; setTheme(t); applyTheme(t); };
+
+  const dayTitle = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const openDaily = () => {
+    const t = dayTitle();
+    const found = findByTitle(notes, t);
+    if (found) openNote(found.id); else create(t, "Daily", `# ${t}\n\n`);
+  };
+  const quickCapture = (text: string) => {
+    const t = dayTitle();
+    const found = findByTitle(notes, t);
+    const line = `- ${text}`;
+    if (found) patch(found.id, { content: `${found.content.replace(/\s+$/, "")}\n${line}\n` });
+    else create(t, "Daily", `# ${t}\n\n${line}\n`);
+  };
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((p) => !p); }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  const actions: PaletteAction[] = [
+    { id: "new", label: "New note", hint: "note", run: () => create() },
+    { id: "folder", label: "New folder", run: newFolder },
+    { id: "today", label: "Open today's daily note", hint: dayTitle(), run: openDaily },
+    { id: "theme", label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, run: toggleTheme },
+    { id: "search", label: "Search notes", run: () => { setTab("search"); setOpen(false); } },
+    { id: "graph", label: "Open graph", run: () => { setTab("graph"); setOpen(false); } },
+    { id: "ai", label: "Open AI", run: () => { setTab("ai"); setOpen(false); } },
+    { id: "more", label: "Settings, backup and import", run: () => { setTab("settings"); setOpen(false); } },
+    { id: "export", label: "Export backup (.json)", run: exportAll },
+    { id: "import", label: "Import backup or .md file", run: () => fileRef.current?.click() },
+  ];
+
+  function exportAll() {
     const blob = new Blob([JSON.stringify({ app: "mindcraft", version: 1, notes, folders }, null, 2)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `mindcraft-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   };
@@ -140,15 +184,37 @@ export default function App() {
     </div>
   );
 
+  const tagsPane = tags.length > 0 && (
+    <div className="border-t border-line px-2 py-2">
+      <div className="flex items-center justify-between px-2 pb-1">
+        <span className="text-xs uppercase tracking-wide text-dim">Tags</span>
+        {tagFilter && <button onClick={() => setTagFilter(null)} className="text-xs text-accent">clear</button>}
+      </div>
+      <div className="flex flex-wrap gap-1 px-1">
+        {tags.slice(0, 24).map((t) => (
+          <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent text-black" : "bg-panel text-dim"}`}>#{t.tag} <span className="opacity-60">{t.count}</span></button>
+        ))}
+      </div>
+    </div>
+  );
+
+  const filteredTree = tagFilter ? (
+    <div className="flex-1 overflow-auto px-2 pb-4">
+      <p className="px-3 py-2 text-xs text-dim">{tagged.length} note{tagged.length === 1 ? "" : "s"} tagged #{tagFilter}</p>
+      {tagged.map((n) => <NoteRow key={n.id} n={n} />)}
+      {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
+    </div>
+  ) : tree;
+
   const searchPane = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-3 pb-2"><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all notes" dir="auto" className="w-full rounded-lg bg-panel px-3 py-3 outline-none" /></div>
+      <div className="px-3 pb-2"><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search notes, or tag:work path:Work/Ideas "exact phrase"' dir="auto" className="w-full rounded-lg bg-panel px-3 py-3 outline-none" /></div>
       <div className="flex-1 overflow-auto px-2 pb-4">
         {q && results.length === 0 && <p className="p-4 text-sm text-dim">Nothing found.</p>}
         {results.map((n) => (
           <button key={n.id} onClick={() => openNote(n.id)} className="block w-full rounded-md px-3 py-2.5 text-start active:bg-line" dir="auto">
             <div className="text-[15px]">{n.title}</div>
-            <div className="truncate text-xs text-dim">{snippet(n.content, q)}</div>
+            <div className="truncate text-xs text-dim">{snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder")}</div>
           </button>
         ))}
       </div>
@@ -160,6 +226,8 @@ export default function App() {
       <h2 className="mb-1 text-xl font-semibold">MindCraft</h2>
       <p className="mb-5 text-sm text-dim">{notes.length} notes · stored only on this device · open source (MIT)</p>
       <div className="space-y-3">
+        <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette (Ctrl/⌘ K)</button>
+        <button onClick={toggleTheme} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Switch to {theme === "dark" ? "light" : "dark"} theme</button>
         {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg bg-accent px-4 py-3 font-medium text-black">Install app</button>}
         <p className="rounded-lg bg-panel p-3 text-sm text-dim">To install: Chrome menu ⋮ → <b>Add to Home screen</b> (iPhone Safari: Share → Add to Home Screen).</p>
         <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
@@ -191,11 +259,12 @@ export default function App() {
         <div className="safe-t flex items-center justify-between px-4 pb-2 pt-4">
           <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
           <div className="flex gap-1">
+            <button onClick={() => setPalette(true)} aria-label="Command palette" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">⌘K</button>
             <button onClick={newFolder} aria-label="New folder" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
             <button onClick={() => create()} aria-label="New note" className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
           </div>
         </div>
-        {tab === "search" ? searchPane : tree}
+        {tab === "search" ? searchPane : <div className="flex min-h-0 flex-1 flex-col">{filteredTree}{tagsPane}</div>}
       </aside>
 
       <main className={`${showMain ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
@@ -211,6 +280,7 @@ export default function App() {
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}
       </main>
+      {palette && <Palette notes={notes} actions={actions} onOpenNote={openNote} onCapture={quickCapture} onClose={() => setPalette(false)} />}
     </div>
   );
 }
