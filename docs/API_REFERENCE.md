@@ -118,7 +118,9 @@ Chat response: `{ message, citations: [{note_id, title, chunk_id, quote}], prove
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/jobs/{id}` | status, progress, error |
-| GET | `/health` | liveness, database reachability, migration version |
+| GET | `/api/v1/health` | always 200: `{status, database, migration}` | [EXISTS] |
+| GET | `/api/v1/ready` | 200 when the database answers and migrations are applied, else 503 | [EXISTS] |
+| GET | `/health` | alias of `/api/v1/health` for simple probes | [EXISTS] |
 | GET | `/openapi.json` | generated schema, served by FastAPI |
 
 ## Rate limits

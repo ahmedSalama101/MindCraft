@@ -3,3 +3,11 @@ node_modules
 out
 next-env.d.ts
 *.tsbuildinfo
+
+# python api
+__pycache__/
+*.pyc
+.venv/
+services/api/.env
+services/api/data/
+.pytest_cache/
