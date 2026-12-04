@@ -18,6 +18,8 @@ from api.core.deps import NoteAccess, WorkspaceAccess, require_note, require_wor
 from api.core.errors import AppError, Conflict, Invalid
 from api.db.base import get_session
 from api.db.models import Attachment, Link, Note, NoteTag, Tag
+from api.services.markup import clean_explicit_tags
+from api.services.notes_sync import resolve_title, retitle_links, sync_links, sync_tags
 from api.schemas.notes import (
     AttachmentOut,
     LinkOut,
@@ -200,8 +202,13 @@ def create_note(
         folder=body.folder,
         properties=body.properties,
         pinned=body.pinned,
+        tags=clean_explicit_tags(body.tags),
     )
     session.add(note)
+    session.flush()
+    sync_tags(session, note)
+    sync_links(session, note)
+    resolve_title(session, note.workspace_id, note.title, note.id)
     session.commit()
     return _detail(session, note)
 
@@ -229,6 +236,7 @@ def patch_note(
             details={"current": _out(note).model_dump(mode="json")},
         )
     changed = False
+    previous_title = note.title
     if body.title is not None and body.title != note.title:
         note.title = body.title
         changed = True
@@ -244,6 +252,18 @@ def patch_note(
     if body.pinned is not None and body.pinned != note.pinned:
         note.pinned = body.pinned
         changed = True
+    if body.tags is not None:
+        cleaned = clean_explicit_tags(body.tags)
+        if cleaned != list(note.tags or []):
+            note.tags = cleaned
+            changed = True
+    if body.body is not None or body.tags is not None:
+        sync_tags(session, note)
+    if body.body is not None:
+        sync_links(session, note)
+    if note.title != previous_title:
+        retitle_links(session, note, previous_title)
+        resolve_title(session, note.workspace_id, note.title, note.id)
     if changed:
         note.revision = note.revision + 1
         note.updated_at = datetime.now(timezone.utc)

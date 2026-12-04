@@ -15,6 +15,7 @@ class NoteCreate(BaseModel):
     folder: str = Field(default="", max_length=500)
     properties: dict = Field(default_factory=dict)
     pinned: bool = False
+    tags: list[str] = Field(default_factory=list)
 
 
 class NotePatch(BaseModel):
@@ -23,6 +24,7 @@ class NotePatch(BaseModel):
     folder: str | None = Field(default=None, max_length=500)
     properties: dict | None = None
     pinned: bool | None = None
+    tags: list[str] | None = None
 
 
 class NoteOut(BaseModel):

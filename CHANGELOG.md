@@ -8,7 +8,10 @@ All notable changes to this project. Format follows Keep a Changelog; versions f
 - `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me`. Passwords are argon2id; access tokens are short-lived HS256 JWTs; refresh tokens are opaque, stored only as a SHA-256 hash, and rotate on every use so a replayed token fails.
 - API tokens (`POST /tokens`, `GET /tokens`, `DELETE /tokens/{id}`) with `read`/`write`/`admin` scopes, shown once, stored hashed, revoked immediately on delete.
 - Workspaces API (`GET /workspaces`, `POST /workspaces`, `GET|PATCH|DELETE /workspaces/{id}`) behind one `require_workspace()` dependency that enforces membership, role and token scope in one place.
-- Migration `0002_refresh_tokens`; 18 new tests that run against a real Postgres in CI.
+- Notes API: `GET|POST /workspaces/{id}/notes` with folder, tag, text and `updated_after` filters and cursor pagination; `GET|PATCH|DELETE /notes/{id}`; `POST /notes/{id}/restore`; `GET /notes/{id}/backlinks`. PATCH requires `If-Match` with the revision (428 when missing, 409 with the current note when stale). Delete is soft unless `?purge=true`.
+- Tags derived from `#tag` in the body plus explicit tags, kept in step on every save; `GET|POST /workspaces/{id}/tags` with counts, rename, and `DELETE /tags/{id}` which removes links, not notes.
+- Wiki links `[[Title]]` are parsed on save, resolved against note titles (including notes created later), and followed when the target is renamed.
+- Migrations `0002_refresh_tokens` and `0003_note_explicit_tags`; 46 new tests, 37 of them running against a real Postgres in CI.
 
 ## 0.7.2
 

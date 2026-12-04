@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from api.core.config import get_settings
 from api.core.errors import install_error_handlers
 from api.core.logging import configure_logging
-from api.routers import auth, health, notes, tokens, workspaces
+from api.routers import auth, health, notes, tags, tokens, workspaces
 
 API_PREFIX = "/api/v1"
 
@@ -28,6 +28,7 @@ def create_app() -> FastAPI:
     app.include_router(tokens.router, prefix=API_PREFIX, tags=["tokens"])
     app.include_router(workspaces.router, prefix=API_PREFIX, tags=["workspaces"])
     app.include_router(notes.router, prefix=API_PREFIX, tags=["notes"])
+    app.include_router(tags.router, prefix=API_PREFIX, tags=["tags"])
 
     @app.middleware("http")
     async def request_id(request: Request, call_next):

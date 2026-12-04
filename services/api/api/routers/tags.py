@@ -1,0 +1,97 @@
+"""Tags: list with counts, create or rename, delete. Deleting a tag removes its links, not its notes."""
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, Response, status
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, WorkspaceAccess, get_principal, require_workspace
+from api.core.errors import Conflict, Forbidden, NotFound
+from api.db.base import get_session
+from api.db.models import Membership, NoteTag, Tag, Workspace
+from api.services.markup import clean_explicit_tags
+
+router = APIRouter(tags=["tags"])
+
+
+class TagCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    new_name: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class TagOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    count: int
+
+
+def _counts(session: Session, workspace_id: uuid.UUID) -> list[TagOut]:
+    rows = session.execute(
+        select(Tag.id, Tag.name, func.count(NoteTag.note_id))
+        .outerjoin(NoteTag, NoteTag.tag_id == Tag.id)
+        .where(Tag.workspace_id == workspace_id)
+        .group_by(Tag.id, Tag.name)
+        .order_by(Tag.name)
+    ).all()
+    return [TagOut(id=row[0], name=row[1], count=int(row[2])) for row in rows]
+
+
+@router.get("/workspaces/{workspace_id}/tags", response_model=list[TagOut])
+def list_tags(
+    access: WorkspaceAccess = Depends(require_workspace("viewer")),
+    session: Session = Depends(get_session),
+) -> list[TagOut]:
+    return _counts(session, access.workspace.id)
+
+
+@router.post("/workspaces/{workspace_id}/tags", response_model=TagOut, status_code=status.HTTP_201_CREATED)
+def create_or_rename_tag(
+    body: TagCreate,
+    access: WorkspaceAccess = Depends(require_workspace("editor")),
+    session: Session = Depends(get_session),
+) -> TagOut:
+    name = clean_explicit_tags([body.name])[0]
+    tag = session.scalar(select(Tag).where(Tag.workspace_id == access.workspace.id, Tag.name == name))
+    if tag is None:
+        tag = Tag(workspace_id=access.workspace.id, name=name)
+        session.add(tag)
+        session.flush()
+    elif body.new_name:
+        new_name = clean_explicit_tags([body.new_name])[0]
+        clash = session.scalar(
+            select(Tag.id).where(Tag.workspace_id == access.workspace.id, Tag.name == new_name, Tag.id != tag.id)
+        )
+        if clash is not None:
+            raise Conflict("A tag with that name already exists")
+        tag.name = new_name
+    session.commit()
+    count = session.scalar(select(func.count()).select_from(NoteTag).where(NoteTag.tag_id == tag.id))
+    return TagOut(id=tag.id, name=tag.name, count=int(count or 0))
+
+
+@router.delete("/tags/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_tag(
+    tag_id: uuid.UUID,
+    principal: Principal = Depends(get_principal),
+    session: Session = Depends(get_session),
+) -> Response:
+    tag = session.get(Tag, tag_id)
+    if tag is None:
+        raise NotFound("Tag not found")
+    workspace = session.get(Workspace, tag.workspace_id)
+    if workspace is None or workspace.deleted_at is not None:
+        raise NotFound("Tag not found")
+    membership = session.get(Membership, (workspace.id, principal.user.id))
+    if membership is None:
+        raise Forbidden("You do not have access to this tag")
+    if ROLE_RANK.get(membership.role, 0) < ROLE_RANK["editor"]:
+        raise Forbidden("This action needs the editor role")
+    if principal.kind == "token" and ROLE_SCOPE["editor"] not in principal.scopes:
+        raise Forbidden("This token does not have the write scope")
+    session.execute(delete(NoteTag).where(NoteTag.tag_id == tag.id))
+    session.delete(tag)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
