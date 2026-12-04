@@ -11,7 +11,9 @@ All notable changes to this project. Format follows Keep a Changelog; versions f
 - Notes API: `GET|POST /workspaces/{id}/notes` with folder, tag, text and `updated_after` filters and cursor pagination; `GET|PATCH|DELETE /notes/{id}`; `POST /notes/{id}/restore`; `GET /notes/{id}/backlinks`. PATCH requires `If-Match` with the revision (428 when missing, 409 with the current note when stale). Delete is soft unless `?purge=true`.
 - Tags derived from `#tag` in the body plus explicit tags, kept in step on every save; `GET|POST /workspaces/{id}/tags` with counts, rename, and `DELETE /tags/{id}` which removes links, not notes.
 - Wiki links `[[Title]]` are parsed on save, resolved against note titles (including notes created later), and followed when the target is renamed.
-- Migrations `0002_refresh_tokens` and `0003_note_explicit_tags`; 46 new tests, 37 of them running against a real Postgres in CI.
+- Search: `GET /workspaces/{id}/search` with ranked full text, plain-text snippets, `tag:` and `path:` operators (subfolders included), plus saved searches that can be listed, run and deleted. Soft-deleted notes are excluded. `mode=hybrid` is refused with a reason until embeddings exist.
+- Migrations `0002_refresh_tokens`, `0003_note_explicit_tags` and `0004_saved_searches`; 61 new tests, 47 of them running against a real Postgres in CI.
+- Search latency is measured on every push on a 10k-note corpus: p50 12.1 ms, p95 13.5 ms, published as a CI annotation and recorded in `docs/TESTING.md`.
 
 ## 0.7.2
 
