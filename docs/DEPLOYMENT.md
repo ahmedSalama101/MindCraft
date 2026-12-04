@@ -25,6 +25,8 @@ Compose services: `api` (FastAPI, uvicorn) and `db` (postgres:16 with pgvector).
 Environment variables (names fixed by the contract, values never committed):
 `DATABASE_URL`, `JWT_SECRET`, `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL`, `STORAGE_BACKEND` (`local` or `s3`), `STORAGE_DIR`, `MAX_UPLOAD_MB`, `AI_PROVIDER`, `AI_API_KEY`, `LOG_LEVEL`.
 
+With `ENVIRONMENT=production` the API refuses to start if `JWT_SECRET` is the built-in default or shorter than 32 characters, because a guessable signing secret lets anyone mint a valid session. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Development and test are not affected, and the refusal never prints the secret it rejected.
+
 Health endpoint returns `{status, database, migration}`; a container is only healthy when the database answers and the migration version matches the code.
 
 ## 3. Backups
