@@ -2,6 +2,12 @@
 
 All notable changes to this project. Format follows Keep a Changelog; versions follow semantic versioning.
 
+## API 0.2.1 (services/api)
+
+### Security
+- An API token can no longer exceed its own privileges. Creating, listing or revoking API tokens while authenticated with a token now requires the `admin` scope, and a token cannot grant a scope it does not hold; both refusals are 403. A session JWT keeps full token management.
+- Production refuses to start when `JWT_SECRET` is the built-in default or shorter than 32 characters. Development and test are unaffected, and the refusal never prints the secret.
+
 ## API 0.2.0 (services/api)
 
 ### Added
