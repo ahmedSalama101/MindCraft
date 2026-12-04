@@ -82,7 +82,10 @@ export default function App() {
     const t = notes.some((n) => n.id !== id && norm(n.title) === norm(title)) ? uniqueTitle(notes, title) : title;
     const oldN = norm(cur.title);
     setNotes((ns) => ns.map((n) => {
-      if (n.id === id) return { ...n, title: t, updated: Date.now() };
+      if (n.id === id) {
+        const content = n.content.replace(/^#\s+(.+)$/m, (m, h: string) => (norm(h.trim()) === oldN ? "# " + t : m));
+        return { ...n, title: t, content, updated: Date.now() };
+      }
       const c = n.content.replace(LINK_RE, (m, target: string, alias?: string) => (norm(target) === oldN ? `[[${t}${alias ? "|" + alias : ""}]]` : m));
       return c === n.content ? n : { ...n, content: c, updated: Date.now() };
     }));
