@@ -74,7 +74,16 @@ jobs:
       - name: API tests against the live database
         env:
           DATABASE_URL: postgresql+psycopg://mindcraft:mindcraft@localhost:5432/mindcraft
-        run: python -m pytest -q
+        run: |
+          set +e
+          python -m pytest -q --tb=line 2>&1 | tee /tmp/pytest.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "^(FAILED|ERROR)|^/.*:[0-9]+:" /tmp/pytest.log | head -40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+          exit "$status"
       - name: Health is ready with a live database
         env:
           DATABASE_URL: postgresql+psycopg://mindcraft:mindcraft@localhost:5432/mindcraft
