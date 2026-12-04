@@ -40,8 +40,12 @@ Status codes: 400 validation, 401 missing or bad token, 403 wrong workspace or r
 | GET | `/workspaces/{wid}` | read settings and counts |
 | PATCH | `/workspaces/{wid}` | rename or update settings |
 | DELETE | `/workspaces/{wid}` | soft delete, owner only |
-| GET | `/workspaces/{wid}/export` | streaming export, same JSON shape as the PWA backup |
-| POST | `/workspaces/{wid}/import` | import a PWA backup (notes, folders, attachment bytes) |
+| GET | `/workspaces/{wid}/export` | the PWA backup shape (`app`, `version: 2`, `notes`, `folders`, `files`), downloaded as a file |
+| POST | `/workspaces/{wid}/import` | multipart `file` with a PWA backup (version 1 or 2) |
+
+Export is the app's own format, so a file exported here restores on the phone and a phone backup imports here. A note carries `{id, title, folder, content, created, updated}` in epoch milliseconds; a file carries `{id, name, type, size, data}` with base64 bytes; a note body refers to a file as `attach:<id>`, and those ids survive the round trip.
+
+Import is idempotent by note id: the PWA id is stored as the note's `external_id`, so importing the same backup twice updates nothing the second time, and an edited note in a newer backup updates in place instead of duplicating. The response reports `notes_created`, `notes_updated`, `notes_unchanged`, `attachments_created`, `attachments_skipped` and `files_without_bytes`. A backup larger than 300 MB is refused with 413; a file that is not a MindCraft backup, a note without an id or title, or base64 that does not decode is refused with 422.
 
 ## Notes
 

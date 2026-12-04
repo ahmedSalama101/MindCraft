@@ -14,6 +14,7 @@ All notable changes to this project. Format follows Keep a Changelog; versions f
 - Search: `GET /workspaces/{id}/search` with ranked full text, plain-text snippets, `tag:` and `path:` operators (subfolders included), plus saved searches that can be listed, run and deleted. Soft-deleted notes are excluded. `mode=hybrid` is refused with a reason until embeddings exist.
 - Migrations `0002_refresh_tokens`, `0003_note_explicit_tags` and `0004_saved_searches`; 61 new tests, 47 of them running against a real Postgres in CI.
 - Search latency is measured on every push on a 10k-note corpus: p50 12.1 ms, p95 13.5 ms, published as a CI annotation and recorded in `docs/TESTING.md`.
+- Import and export of the PWA version 2 backup: `GET /workspaces/{id}/export` writes the app's own JSON shape (notes, folders, attachment bytes as base64), and `POST /workspaces/{id}/import` reads a version 1 or 2 backup, idempotent by note id, with attachment bytes restored and content-addressed. Migration `0005_external_ids` keeps the PWA ids.
 - Attachments: upload to a note with a size cap (413), magic-byte type detection (422 on anything else, HTML refused outright), sha256 content addressing so duplicate bytes are stored once, download that is always `Content-Disposition: attachment` with `nosniff`, soft delete and purge that keeps shared bytes.
 
 ## 0.7.2

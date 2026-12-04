@@ -41,3 +41,9 @@ Health endpoint returns `{status, database, migration}`; a container is only hea
 ## 5. What the owner must never have to do
 
 Run a server, hold a database, or manage a certificate. The phone app works with none of this. The server exists for people who want it.
+
+## The compose stack is tested, not just documented
+
+The `compose` job in `.github/workflows/ci.yml` runs `docker compose up -d --build` against the real `services/api/docker-compose.yml`, waits for `GET /api/v1/ready` to answer 200 with the migration version, then registers a user and writes a note through the running container before tearing the stack down. It needs `POSTGRES_PASSWORD` and `JWT_SECRET` set, exactly as a real deployment does.
+
+This check exists because a compose file that nobody runs is a guess. It runs on every push, and a failure prints the container logs.

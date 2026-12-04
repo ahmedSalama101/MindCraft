@@ -103,3 +103,48 @@ jobs:
         run: |
           python -m alembic -c alembic.ini downgrade base
           python -c "import os, psycopg; dsn=os.environ['DATABASE_URL'].replace('postgresql+psycopg://','postgresql://'); c=psycopg.connect(dsn); n=c.execute(\"select count(*) from information_schema.tables where table_schema='public' and table_name <> 'alembic_version'\").fetchone()[0]; print('tables left:', n); assert n == 0, n"
+
+  compose:
+    name: Docker Compose stack (real up, health, register)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    env:
+      POSTGRES_PASSWORD: compose-password
+      JWT_SECRET: compose-secret-not-for-production
+      API_PORT: '8000'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bring the stack up
+        run: docker compose up -d --build
+      - name: Wait for /ready and show it
+        run: |
+          set +e
+          code=000
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /tmp/ready.json -w '%{http_code}' http://localhost:8000/api/v1/ready)
+            if [ "$code" = "200" ]; then break; fi
+            sleep 3
+          done
+          cat /tmp/ready.json; echo
+          echo "::notice title=compose-ready::HTTP $code $(cat /tmp/ready.json)"
+          test "$code" = "200"
+      - name: Health, register and a note through the real container
+        run: |
+          set +e
+          curl -fsS http://localhost:8000/api/v1/health; echo
+          reg=$(curl -s -X POST http://localhost:8000/api/v1/auth/register -H 'content-type: application/json' \
+            -d '{"email":"compose@example.com","password":"compose password 123","workspace_name":"Compose"}' -w '\n%{http_code}')
+          echo "$reg"
+          body=$(echo "$reg" | head -n 1)
+          token=$(python3 -c "import json,sys;print(json.loads(sys.argv[1])['access_token'])" "$body")
+          wid=$(curl -s http://localhost:8000/api/v1/workspaces -H "authorization: Bearer $token" | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['id'])")
+          curl -s -X POST "http://localhost:8000/api/v1/workspaces/$wid/notes" -H "authorization: Bearer $token" \
+            -H 'content-type: application/json' -d '{"title":"Compose check","body":"written through the container"}' -w '\n%{http_code}\n'
+      - name: Container logs on failure
+        if: failure()
+        run: docker compose logs --tail 120
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
