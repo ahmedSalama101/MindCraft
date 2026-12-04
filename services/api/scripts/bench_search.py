@@ -62,6 +62,9 @@ def main() -> int:
             rows,
         )
         seed_seconds = time.perf_counter() - started
+        # Production tables are kept analysed by autovacuum; without this the planner works from
+        # stale statistics and the measurement says more about the planner than about search.
+        connection.execute(text("analyze notes"))
 
     timings: list[float] = []
     with Session() as session:
