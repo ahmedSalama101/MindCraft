@@ -16,7 +16,7 @@ for (const file of walk("out").filter((f) => f.endsWith(".html"))) {
     `script-src 'self' ${[...new Set(hashes)].join(" ")}`,
     "style-src 'self'",
     "style-src-attr 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: blob:",
     "font-src 'self'",
     `connect-src 'self' ${hosts.map((h) => "https://" + h).join(" ")}`,
     "manifest-src 'self'",

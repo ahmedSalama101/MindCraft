@@ -4,7 +4,7 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 
 **Live app:** https://ahmedsalama101.github.io/MindCraft/
 
-## What works in v0.5
+## What works in v0.6
 
 - Markdown editor with a phone-friendly toolbar (links, bold, italic, heading, list, task, quote, code) and a Read mode (GFM: tables, task lists, code blocks)
 - Notes and nested folders (`Work/Ideas`), move a note between folders
@@ -15,6 +15,10 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 - **Command palette** (Ctrl/⌘ K or the ⌘K button): run actions or jump to any note, with a Quick capture mode that writes straight into today's note
 - **Daily notes:** "Open today's daily note" creates `YYYY-MM-DD` in a Daily folder the first time and opens it after that
 - **Light and dark themes:** switch in the More tab or from the palette; the choice is saved on the device and applied before the first paint
+- **Attachments:** attach an image or any file to a note; the bytes are kept on the device (IndexedDB), images render in Read mode, other files download on tap, and the markdown only ever holds a local reference
+- **Outline:** a pane listing every heading in the note; tap one to jump to it
+- **Graph filters:** filter the graph by title, folder or tag, or show only notes with no links
+- **Templates:** notes in a `Templates` folder appear in the command palette as "New note from template", which creates a copy with a fresh title
 - **Search operators:** `tag:work`, `path:Work/Ideas`, `"exact phrase"`, and plain words that must all match, across titles, content and folders
 - Graph view of how your notes link (tap a node to open, drag to move)
 - Local persistence in the browser, offline use through a service worker, installable to the home screen

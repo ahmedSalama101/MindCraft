@@ -1,15 +1,17 @@
 import { Marked, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 import { Note, findByTitle } from "./notes";
+import { urlFor } from "./attachments";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 let ctx: Note[] = [];
 
 /**
- * Raw HTML in markdown is never rendered (it is shown as text), images are never rendered
- * (they would let a note or a model answer leak data through image URLs), and wiki links
- * are produced by a tokenizer, not by string substitution.
+ * Raw HTML in markdown is never rendered (it is shown as text), remote images are never rendered
+ * (they would let a note or a model answer leak data through image URLs), and wiki links are
+ * produced by a tokenizer, not by string substitution. The only image that can render is a file
+ * stored on this device, referenced as `attach:<id>`, which becomes a blob: URL we created ourselves.
  */
 const md = new Marked({ gfm: true, breaks: true, async: false });
 md.use({
@@ -28,13 +30,31 @@ md.use({
   }],
   renderer: {
     html(t: Tokens.HTML | Tokens.Tag) { return esc(t.text); },
-    image(t: Tokens.Image) { return esc(t.text || ""); },
+    image(t: Tokens.Image) {
+      const src = t.href || "";
+      const alt = esc(t.text || "");
+      if (src.startsWith("attach:")) {
+        const url = urlFor(src.slice(7));
+        if (url) return `<img src="${esc(url)}" alt="${alt}" class="attach-img">`;
+        return `<span class="attach-missing">[missing file: ${alt || "attachment"}]</span>`;
+      }
+      return alt;
+    },
+    link(t: Tokens.Link) {
+      const href = t.href || "";
+      if (href.startsWith("attach:")) {
+        const url = urlFor(href.slice(7));
+        if (!url) return `<span class="attach-missing">[missing file: ${esc(t.text || "attachment")}]</span>`;
+        return `<a href="${esc(url)}" download="${esc(t.text || "file")}">${this.parser.parseInline(t.tokens)}</a>`;
+      }
+      return `<a href="${esc(href)}">${this.parser.parseInline(t.tokens)}</a>`;
+    },
   },
 });
 
-const TAGS = ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "em", "strong", "del", "a", "span", "table", "thead", "tbody", "tr", "th", "td", "input"];
-const ATTRS = ["href", "title", "class", "data-wiki", "type", "checked", "disabled", "align", "start", "role", "tabindex"];
-const CLASS_OK = /^(wikilink|missing|language-[\w-]{1,30})$/;
+const TAGS = ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "em", "strong", "del", "a", "span", "table", "thead", "tbody", "tr", "th", "td", "input", "img"];
+const ATTRS = ["href", "title", "class", "data-wiki", "type", "checked", "disabled", "align", "start", "role", "tabindex", "src", "alt", "download"];
+const CLASS_OK = /^(wikilink|missing|language-[\w-]{1,30}|attach-img|attach-missing)$/;
 
 let hooked = false;
 function hook() {
@@ -47,8 +67,19 @@ function hook() {
       const keep = (el.getAttribute("class") || "").split(/\s+/).filter((c) => CLASS_OK.test(c));
       keep.length ? el.setAttribute("class", keep.join(" ")) : el.removeAttribute("class");
     }
+    if (tag === "IMG") {
+      // Only blob: URLs that this app created for a file stored on this device.
+      const src = el.getAttribute("src") || "";
+      if (!/^blob:/i.test(src)) { el.remove(); return; }
+      el.setAttribute("loading", "lazy");
+    }
     if (tag === "A") {
-      if (!el.getAttribute("href")) { el.replaceWith(...Array.from(el.childNodes)); return; }
+      const href = el.getAttribute("href") || "";
+      if (!href) { el.replaceWith(...Array.from(el.childNodes)); return; }
+      if (/^blob:/i.test(href)) {
+        if (!el.hasAttribute("download")) el.setAttribute("download", "");
+        return;
+      }
       el.setAttribute("target", "_blank");
       el.setAttribute("rel", "noopener noreferrer nofollow");
     }
@@ -70,6 +101,6 @@ export function renderMarkdown(content: string, notes: Note[]): string {
   const html = md.parse(content.slice(0, 500_000)) as string;
   return DOMPurify.sanitize(html, {
     ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
-    ALLOWED_URI_REGEXP: /^(?:https?:|mailto:)/i, FORBID_ATTR: ["style", "id", "name"], FORBID_TAGS: ["style", "script", "img", "form", "iframe", "svg", "math"],
+    ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|blob:)/i, FORBID_ATTR: ["style", "id", "name"], FORBID_TAGS: ["style", "script", "form", "iframe", "svg", "math"],
   });
 }

@@ -4,11 +4,12 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
-import { Note, WELCOME, LINK_RE, findByTitle, norm, snippet, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
+import { Note, WELCOME, LINK_RE, extractLinks, findByTitle, norm, snippet, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
+import { clearFiles, loadAllUrls, putFile } from "@/lib/attachments";
 
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
 const KEY = "mindcraft:v1";
@@ -49,6 +50,7 @@ export default function App() {
     } catch { /* corrupt storage: start empty */ }
     setCfg(loadConfig());
     setTheme(loadTheme());
+    loadAllUrls();
     setReady(true);
     navigator.storage?.persist?.();
     if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
@@ -95,6 +97,23 @@ export default function App() {
   const tags = useMemo(() => tagCounts(notes), [notes]);
   const tagged = useMemo(() => (tagFilter ? notes.filter((n) => hasTag(n, tagFilter)) : []), [notes, tagFilter]);
 
+  const [gq, setGq] = useState("");
+  const [gFolder, setGFolder] = useState("");
+  const [gTag, setGTag] = useState("");
+  const [orphans, setOrphans] = useState(false);
+
+  const graphNotes = useMemo(() => {
+    const linked = new Set<string>();
+    for (const n of notes) for (const l of extractLinks(n.content)) { const t = findByTitle(notes, l); if (t) { linked.add(n.id); linked.add(t.id); } }
+    return notes.filter((n) => {
+      if (gq && !norm(n.title).includes(norm(gq))) return false;
+      if (gFolder && !(n.folder === gFolder || n.folder.startsWith(gFolder + "/"))) return false;
+      if (gTag && !hasTag(n, gTag)) return false;
+      if (orphans && linked.has(n.id)) return false;
+      return true;
+    });
+  }, [notes, gq, gFolder, gTag, orphans]);
+
   const toggleTheme = () => { const t: Theme = theme === "dark" ? "light" : "dark"; setTheme(t); applyTheme(t); };
 
   const dayTitle = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -119,11 +138,25 @@ export default function App() {
     return () => window.removeEventListener("keydown", h);
   }, []);
 
+  const templates = useMemo(() => notes.filter((n) => n.folder === "Templates"), [notes]);
+  const fromTemplate = (t: Note) => {
+    const title = uniqueTitle(notes, t.title);
+    create(title, "", t.content.replace(/^#\s+.*$/m, "# " + title));
+  };
+  const newTemplate = () => {
+    const name = prompt("Template name", "Meeting notes")?.trim();
+    if (!name) return;
+    if (!folders.includes("Templates")) setFolders((f) => [...f, "Templates"]);
+    create(name, "Templates", "# " + name + "\n\n## When to use\n\n## Sections\n\n- \n");
+  };
+
   const actions: PaletteAction[] = [
     { id: "new", label: "New note", hint: "note", run: () => create() },
     { id: "folder", label: "New folder", run: newFolder },
     { id: "today", label: "Open today's daily note", hint: dayTitle(), run: openDaily },
     { id: "theme", label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, run: toggleTheme },
+    { id: "tplnew", label: "New template", hint: "Templates", run: newTemplate },
+    ...templates.map((t) => ({ id: "tpl:" + t.id, label: "New note from template: " + t.title, hint: "template", run: () => fromTemplate(t) })),
     { id: "search", label: "Search notes", run: () => { setTab("search"); setOpen(false); } },
     { id: "graph", label: "Open graph", run: () => { setTab("graph"); setOpen(false); } },
     { id: "ai", label: "Open AI", run: () => { setTab("ai"); setOpen(false); } },
@@ -131,6 +164,14 @@ export default function App() {
     { id: "export", label: "Export backup (.json)", run: exportAll },
     { id: "import", label: "Import backup or .md file", run: () => fileRef.current?.click() },
   ];
+
+  const attachTo = async (id: string, f: File) => {
+    const a = await putFile(f);
+    const isImg = (f.type || "").startsWith("image/");
+    const ref = "attach:" + a.id;
+    const md = isImg ? "\n![](" + ref + ")\n" : "\n[" + a.name.replace(/[\[\]]/g, "") + "](" + ref + ")\n";
+    setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, content: n.content.replace(/\s+$/, "") + md, updated: Date.now() } : n)));
+  };
 
   function exportAll() {
     const blob = new Blob([JSON.stringify({ app: "mindcraft", version: 1, notes, folders }, null, 2)], { type: "application/json" });
@@ -153,6 +194,7 @@ export default function App() {
   const eraseAll = async () => {
     if (!confirm("Erase ALL notes, folders and the saved AI key from this device? This cannot be undone.")) return;
     try { Object.keys(localStorage).filter((k) => k.startsWith("mindcraft:") || LEGACY_KEYS.includes(k)).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { /* ignore */ }
+    try { await clearFiles(); } catch { /* ignore */ }
     try { for (const k of await caches.keys()) await caches.delete(k); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* ignore */ }
     location.reload();
   };
@@ -271,11 +313,26 @@ export default function App() {
         {tab === "ai" ? (
           <AIPanel notes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
         ) : tab === "graph" ? (
-          <div className="flex h-full flex-col"><div className="safe-t px-4 pb-1 pt-4 text-sm text-dim">Tap a note to open it · drag to move</div><div className="min-h-0 flex-1"><Graph notes={notes} activeId={activeId} onOpen={openNote} /></div></div>
+          <div className="flex h-full flex-col">
+            <div className="safe-t flex flex-wrap items-center gap-2 px-3 pb-1 pt-3 text-sm">
+              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="min-w-0 flex-1 rounded-md bg-panel px-2 py-1.5 outline-none" />
+              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
+                <option value="">All folders</option>
+                {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}
+              </select>
+              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
+                <option value="">All tags</option>
+                {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
+              </select>
+              <button onClick={() => setOrphans(!orphans)} className={`rounded-md px-2 py-1.5 ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
+            </div>
+            <div className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {notes.length} notes · tap to open · drag to move</div>
+            <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} /></div>
+          </div>
         ) : tab === "settings" ? settings : open && active ? (
           <Editor key={active.id} note={active} notes={notes} folders={allFolders}
             onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
-            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} />
+            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(f) => attachTo(active.id, f)} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}

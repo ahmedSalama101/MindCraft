@@ -15,16 +15,19 @@ type Props = {
   onBack: () => void;
   cfg: AIConfig;
   onSetup: () => void;
+  onAttach: (f: File) => void;
 };
 
-export default function Editor({ note, notes, folders, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup }: Props) {
+export default function Editor({ note, notes, folders, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
+  const [outline, setOutline] = useState(false);
   const [title, setTitle] = useState(note.title);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const filePick = useRef<HTMLInputElement>(null);
   const back = useMemo(() => backlinks(notes, note), [notes, note]);
   const html = useMemo(() => (mode === "read" ? renderMarkdown(note.content, notes) : ""), [mode, note.content, notes]);
 
@@ -60,6 +63,28 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${safeFileName(note.title)}.md`; a.click(); URL.revokeObjectURL(a.href);
   };
 
+  const headings = useMemo(() => {
+    const out: { text: string; level: number; offset: number }[] = [];
+    let off = 0;
+    for (const line of note.content.split("\n")) {
+      const m = /^(#{1,4})\s+(.*)$/.exec(line);
+      if (m) out.push({ text: m[2].trim(), level: m[1].length, offset: off });
+      off += line.length + 1;
+    }
+    return out;
+  }, [note.content]);
+
+  const jumpTo = (offset: number) => {
+    setMode("edit");
+    requestAnimationFrame(() => {
+      ta.current?.focus();
+      ta.current?.setSelectionRange(offset, offset);
+      setSel(offset);
+      ta.current?.scrollIntoView({ block: "center" });
+    });
+    setOutline(false);
+  };
+
   const Btn = ({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) => (
     <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="min-w-10 shrink-0 rounded-md px-2.5 py-2 text-sm text-ink active:bg-line">{children}</button>
   );
@@ -78,6 +103,9 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
         <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{mode === "edit" ? "Read" : "Edit"}</button>
         <button onClick={() => setAi(true)} aria-label="AI" className="rounded-md bg-panel px-3 py-2 text-sm text-accent active:bg-line">✦</button>
         <button onClick={() => setLinks(!links)} className={`rounded-md px-3 py-2 text-sm active:bg-line ${links ? "bg-line" : "bg-panel"}`}>Links {back.length ? `(${back.length})` : ""}</button>
+        <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`rounded-md px-3 py-2 text-sm active:bg-line ${outline ? "bg-line" : "bg-panel"}`}>≡</button>
+        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">📎</button>
+        <input ref={filePick} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) onAttach(f); e.target.value = ""; }} />
         <div className="relative">
           <button onClick={() => setMenu(!menu)} aria-label="More" className="rounded-md px-3 py-2 text-lg active:bg-line">⋯</button>
           {menu && (
@@ -104,6 +132,16 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
           <div className="mb-1 text-xs uppercase tracking-wide text-dim">Backlinks</div>
           {back.length === 0 && <div className="text-dim">No notes link here yet. Use [[{note.title}]] in another note.</div>}
           {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent">{b.title}</button>)}
+        </div>
+      )}
+
+      {outline && (
+        <div className="max-h-48 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
+          <div className="mb-1 text-xs uppercase tracking-wide text-dim">Outline</div>
+          {headings.length === 0 && <div className="text-dim">No headings yet. Start a line with # to add one.</div>}
+          {headings.map((h, i) => (
+            <button key={i} onClick={() => jumpTo(h.offset)} className="block w-full truncate py-1 text-start text-ink active:bg-line" style={{ paddingInlineStart: (h.level - 1) * 12 }} dir="auto">{h.text}</button>
+          ))}
         </div>
       )}
 
