@@ -4,7 +4,7 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 
 **Live app:** https://ahmedsalama101.github.io/MindCraft/
 
-## What works in v0.6
+## What works in v0.7
 
 - Markdown editor with a phone-friendly toolbar (links, bold, italic, heading, list, task, quote, code) and a Read mode (GFM: tables, task lists, code blocks)
 - Notes and nested folders (`Work/Ideas`), move a note between folders
@@ -18,7 +18,7 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 - **Attachments:** attach an image or any file to a note; the bytes are kept on the device (IndexedDB), images render in Read mode, other files download on tap, and the markdown only ever holds a local reference
 - **Outline:** a pane listing every heading in the note; tap one to jump to it
 - **Graph filters:** filter the graph by title, folder or tag, or show only notes with no links
-- **Backups:** export/import a JSON file of notes and folders; attached files stay on the device and are not in the backup
+- **Backups:** export/import one JSON file holding your notes, folders and the attachment bytes themselves, so a new phone restores everything; backups written before attachments existed still import
 - **Templates:** notes in a `Templates` folder appear in the command palette as "New note from template", which creates a copy with a fresh title
 - **Search operators:** `tag:work`, `path:Work/Ideas`, `"exact phrase"`, and plain words that must all match, across titles, content and folders
 - Graph view of how your notes link (tap a node to open, drag to move)

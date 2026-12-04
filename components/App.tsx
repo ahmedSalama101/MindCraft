@@ -9,7 +9,8 @@ import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
-import { clearFiles, loadAllUrls, putFile } from "@/lib/attachments";
+import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile } from "@/lib/attachments";
+import { buildBackup } from "@/lib/backup";
 
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
 const KEY = "mindcraft:v1";
@@ -172,21 +173,49 @@ export default function App() {
     setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, content: n.content.replace(/\s+$/, "") + md, updated: Date.now() } : n)));
   };
 
-  function exportAll() {
-    const blob = new Blob([JSON.stringify({ app: "mindcraft", version: 1, notes, folders }, null, 2)], { type: "application/json" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `mindcraft-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+  async function exportAll() {
+    try {
+      const stored = await allFiles();
+      const total = stored.reduce((n, f) => n + f.size, 0);
+      const approx = Math.round((total * 1.34) / 1_048_576);
+      if (total > 50 * 1_048_576 && !confirm(`Your attachments add up to ${(total / 1_048_576).toFixed(1)} MB, so the backup will be about ${approx} MB and may take a while to write on a phone. Include the attachments anyway?`)) return;
+      const { blob, fileCount, bytes } = await buildBackup(notes, folders);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `mindcraft-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 120_000);
+      if (fileCount) alert(`Backup saved: ${notes.length} notes and ${fileCount} attached files (${(bytes / 1024).toFixed(0)} KB).`);
+    } catch {
+      alert("Could not build the backup. Free some space on the device and try again.");
+    }
   };
   const importAll = async (f: File) => {
     try {
-      const text = await f.text();
-      if (f.name.endsWith(".md") || f.name.endsWith(".txt")) { create(f.name.replace(/\.(md|txt)$/, "").slice(0, 200), "", text.slice(0, 2_000_000)); return; }
-      if (f.size > 20_000_000) throw new Error();
-      const d = JSON.parse(text);
+      if (f.name.endsWith(".md") || f.name.endsWith(".txt")) {
+        const text = await f.text();
+        create(f.name.replace(/\.(md|txt)$/, "").slice(0, 200), "", text.slice(0, 2_000_000));
+        return;
+      }
+      if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }
+      const d = JSON.parse(await f.text());
       if (!d || (d.app !== "mindcraft" && d.app !== "mdcraft")) throw new Error();
+      const packed = Array.isArray(d.files) ? d.files : [];
+      let restored = 0;
+      for (const rec of packed) {
+        try {
+          if (!rec || typeof rec.id !== "string" || typeof rec.data !== "string") continue;
+          const type = typeof rec.type === "string" ? rec.type : "";
+          await restoreFile({ id: rec.id, name: String(rec.name || "file").slice(0, 200), type, blob: base64ToBlob(rec.data, type) });
+          restored++;
+        } catch { /* one bad file must not lose the rest of the backup */ }
+      }
+      if (restored) await loadAllUrls();
       const have = new Set(notes.map((n) => n.id));
       const add = sanitizeNotes(d.notes).filter((n) => !have.has(n.id));
       setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...sanitizeFolders(d.folders)])));
-      alert(`Imported ${add.length} notes`);
+      const skipped = packed.length - restored;
+      alert(`Imported ${add.length} notes${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}`);
     } catch { alert("Could not read that file."); }
   };
 
@@ -274,7 +303,7 @@ export default function App() {
         <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
         <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
         <input ref={fileRef} type="file" accept=".json,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAll(f); e.target.value = ""; }} />
-        <p className="pt-3 text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes and folders; attached files stay on this device, so re-attach them after moving to a new phone.</p>
+        <p className="pt-3 text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders and attached files, so restoring it on a new phone brings everything back.</p>
         <button onClick={eraseAll} className="w-full rounded-lg bg-red-950 px-4 py-3 text-start text-red-300 active:bg-red-900">Erase all data on this device</button>
       </div>
     </div>

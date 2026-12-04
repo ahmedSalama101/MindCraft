@@ -83,3 +83,34 @@ export async function downloadFile(id: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 }
+
+export type StoredFile = { id: string; name: string; type: string; size: number; blob: Blob };
+
+/** Every stored file with its bytes, for backups. */
+export async function allFiles(): Promise<StoredFile[]> {
+  const all = await tx<StoredFile[]>("readonly", (s) => s.getAll() as IDBRequest<StoredFile[]>);
+  return all.filter((r) => r && r.blob);
+}
+
+/** Puts a file back under its original id, so `attach:<id>` references in notes keep resolving. */
+export async function restoreFile(rec: { id: string; name: string; type: string; blob: Blob }) {
+  const size = rec.blob.size;
+  await tx("readwrite", (s) => s.put({ id: rec.id, name: rec.name, type: rec.type, size, blob: rec.blob }));
+  if (!urls.has(rec.id)) urls.set(rec.id, URL.createObjectURL(rec.blob));
+}
+
+export function blobToBase64(b: Blob): Promise<string> {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => { const s = String(r.result || ""); res(s.slice(s.indexOf(",") + 1)); };
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(b);
+  });
+}
+
+export function base64ToBlob(b64: string, type: string): Blob {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: type || "application/octet-stream" });
+}
