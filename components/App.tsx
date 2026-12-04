@@ -146,7 +146,7 @@ export default function App() {
   const newTemplate = () => {
     const name = uniqueTitle(notes, "New template");
     if (!folders.includes("Templates")) setFolders((f) => [...f, "Templates"]);
-    create(name, "Templates", "# " + name + "\n\n## When to use\n\n## Sections\n\n- \n");
+    create(name, "Templates", "## When to use\n\n\n## Sections\n\n- \n");
   };
 
   const actions: PaletteAction[] = [
