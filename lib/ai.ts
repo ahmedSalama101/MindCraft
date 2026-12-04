@@ -7,8 +7,22 @@ export type Msg = { role: "user" | "assistant"; content: string };
 export const AI_KEY = "mdcraft:ai:v1";
 export const DEFAULTS: Record<Provider, { baseUrl: string; model: string; label: string }> = {
   openai: { baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", label: "OpenAI-compatible" },
-  gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.5-flash", label: "Google Gemini" },
+  gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-3.5-flash-lite", label: "Google Gemini" },
 };
+
+/** Gemini models Google has retired, mapped to the replacement named in its deprecation notices
+ *  (ai.google.dev/gemini-api/docs/models). A saved config pointing at one is moved forward on load,
+ *  so an older install does not fail with a 404 on the first question. */
+export const RETIRED_MODELS: Record<string, string> = {
+  "gemini-2.5-flash": "gemini-3.5-flash-lite",
+  "gemini-2.5-pro": "gemini-3.8-flash",
+  "gemini-2.0-flash": "gemini-3.5-flash-lite",
+  "gemini-2.0-flash-lite": "gemini-3.5-flash-lite",
+  "gemini-1.5-flash": "gemini-3.5-flash-lite",
+  "gemini-1.5-flash-8b": "gemini-3.5-flash-lite",
+  "gemini-1.5-pro": "gemini-3.5-flash-lite",
+};
+export const currentModel = (model: string) => RETIRED_MODELS[model.trim().toLowerCase()] ?? model;
 
 export const emptyConfig = (): AIConfig => ({ provider: "gemini", apiKey: "", baseUrl: DEFAULTS.gemini.baseUrl, model: DEFAULTS.gemini.model, remember: true });
 export const hasKey = (c: AIConfig) => c.apiKey.trim().length > 0;
@@ -22,7 +36,8 @@ export function loadConfig(): AIConfig {
         const base = emptyConfig();
         const provider: Provider = j.provider === "openai" ? "openai" : "gemini";
         const str = (v: unknown, d: string) => (typeof v === "string" ? v.slice(0, 300) : d);
-        return { provider, apiKey: str(j.apiKey, ""), baseUrl: str(j.baseUrl, DEFAULTS[provider].baseUrl), model: str(j.model, base.model), remember: store === localStorage };
+        const model = str(j.model, base.model);
+        return { provider, apiKey: str(j.apiKey, ""), baseUrl: str(j.baseUrl, DEFAULTS[provider].baseUrl), model: provider === "gemini" ? currentModel(model) : model, remember: store === localStorage };
       }
     } catch { /* ignore */ }
   }
@@ -36,16 +51,36 @@ export function saveConfig(c: AIConfig) {
   } catch { /* storage full or blocked */ }
 }
 
-export class AIError extends Error {}
+export class AIError extends Error {
+  /** When a 404 names a replacement model, this holds it so the UI can offer a one-tap switch. */
+  suggestedModel?: string;
+}
 
-async function readError(res: Response): Promise<string> {
+/** Pulls the replacement model out of a provider's 404 text, e.g. "use models/gemini-3.5-flash-lite". */
+export function modelFromMessage(text: string): string | undefined {
+  // "…update your code to use models/X", "…route to models/X", "use X instead"
+  const use = text.match(/(?:to use|use|switch to|route to|instead use)\s+`?models\/([a-z0-9][a-z0-9._-]{1,60})/i)
+    || text.match(/(?:use|switch to)\s+`?([a-z][a-z0-9._-]{2,60})`?\s+instead/i);
+  if (use) return use[1].replace(/[._-]+$/, "");
+  const all = Array.from(text.matchAll(/models\/([a-z0-9][a-z0-9._-]{1,60})/gi)).map((m) => m[1]);
+  // A 404 that names two models is naming the one that failed first and the replacement second.
+  return all.length > 1 ? all[all.length - 1].replace(/[._-]+$/, "") : undefined;
+}
+
+async function readError(res: Response): Promise<AIError> {
   let detail = "";
   try { const j = await res.json(); detail = j?.error?.message || j?.message || ""; } catch { /* no json */ }
-  if (res.status === 401 || res.status === 403) return `The provider rejected your API key (${res.status}). Check the key in AI settings.${detail ? " " + detail : ""}`;
-  if (res.status === 400 && /api key/i.test(detail)) return "The provider says the API key is not valid. Check the key in AI settings.";
-  if (res.status === 404) return `Model or endpoint not found (404). Check the model name and base URL.${detail ? " " + detail : ""}`;
-  if (res.status === 429) return "Rate limit or quota reached (429). Wait a bit or check your plan.";
-  return `Provider error ${res.status}. ${detail}`.trim();
+  const fail = (msg: string) => new AIError(detail ? `${msg} ${detail}` : msg);
+  if (res.status === 401 || res.status === 403) return fail(`The provider rejected your API key (${res.status}). Check the key in AI settings.`);
+  if (res.status === 400 && /api key/i.test(detail)) return new AIError("The provider says the API key is not valid. Check the key in AI settings.");
+  if (res.status === 404) {
+    const e = fail("Model or endpoint not found (404). Check the model name and base URL.");
+    const next = modelFromMessage(detail);
+    if (next) e.suggestedModel = next;
+    return e;
+  }
+  if (res.status === 429) return new AIError("Rate limit or quota reached (429). Wait a bit or check your plan.");
+  return fail(`Provider error ${res.status}.`);
 }
 
 /** Sends the conversation to the configured provider straight from the browser. No MDCraft server is involved. */
@@ -70,7 +105,7 @@ export async function complete(cfg: AIConfig, system: string, messages: Msg[], s
           contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
         }),
       });
-      if (!res.ok) throw new AIError(await readError(res));
+      if (!res.ok) throw await readError(res);
       const j = await res.json();
       const text = j?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || "").join("") || "";
       if (!text) throw new AIError(j?.promptFeedback?.blockReason ? `The request was blocked (${j.promptFeedback.blockReason}).` : "The model returned an empty answer.");
@@ -81,7 +116,7 @@ export async function complete(cfg: AIConfig, system: string, messages: Msg[], s
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey.trim()}` },
       body: JSON.stringify({ model: cfg.model.trim(), messages: [{ role: "system", content: system }, ...messages] }),
     });
-    if (!res.ok) throw new AIError(await readError(res));
+    if (!res.ok) throw await readError(res);
     const j = await res.json();
     const text = j?.choices?.[0]?.message?.content || "";
     if (!text) throw new AIError("The model returned an empty answer.");

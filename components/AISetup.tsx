@@ -1,10 +1,10 @@
 "use client";
 import { useState } from "react";
-import { ALLOWED_HOSTS, AIConfig, AIError, DEFAULTS, Provider, complete, hasKey, emptyConfig, saveConfig } from "@/lib/ai";
+import { ALLOWED_HOSTS, AIConfig, AIError, DEFAULTS, Provider, complete, currentModel, hasKey, emptyConfig, saveConfig } from "@/lib/ai";
 
 export default function AISetup({ cfg, onChange }: { cfg: AIConfig; onChange: (c: AIConfig) => void }) {
   const [draft, setDraft] = useState<AIConfig>(cfg);
-  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; text: string; fix?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [show, setShow] = useState(false);
 
@@ -13,7 +13,10 @@ export default function AISetup({ cfg, onChange }: { cfg: AIConfig; onChange: (c
   const test = async () => {
     setBusy(true); setStatus(null);
     try { const r = await complete(draft, "You are a connection test.", [{ role: "user", content: "Reply with the single word OK." }]); saveConfig(draft); onChange(draft); setStatus({ ok: true, text: `Connected. Model replied: ${r.slice(0, 40)}` }); }
-    catch (e) { setStatus({ ok: false, text: e instanceof AIError ? e.message : "Unexpected error." }); }
+    catch (e) {
+      const fix = e instanceof AIError ? e.suggestedModel : undefined;
+      setStatus({ ok: false, text: e instanceof AIError ? e.message : "Unexpected error.", fix: fix && fix !== draft.model.trim() ? fix : undefined });
+    }
     setBusy(false);
   };
   const remove = () => { const e = emptyConfig(); saveConfig(e); onChange(e); setDraft(e); setStatus({ ok: true, text: "Key removed from this device." }); };
@@ -35,6 +38,7 @@ export default function AISetup({ cfg, onChange }: { cfg: AIConfig; onChange: (c
       </label>
       <label className="block text-xs text-dim">Model
         <input value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} autoCapitalize="off" spellCheck={false} className={`${field} mt-1`} />
+        {draft.provider === "gemini" && <span className="mt-1 block text-[11px] text-dim">Current default: {DEFAULTS.gemini.model}. Google retires model names now and then; if you get a 404, the error names the replacement.</span>}
       </label>
       <label className="block text-xs text-dim">Base URL
         <input value={draft.baseUrl} onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })} autoCapitalize="off" spellCheck={false} className={`${field} mt-1`} />
@@ -46,7 +50,10 @@ export default function AISetup({ cfg, onChange }: { cfg: AIConfig; onChange: (c
         <button disabled={busy || !hasKey(draft)} onClick={test} className="flex-1 rounded-lg bg-accent px-4 py-3 font-medium text-black disabled:opacity-40">{busy ? "Testing…" : "Save and test"}</button>
         <button disabled={!hasKey(draft)} onClick={save} className="rounded-lg bg-panel px-4 py-3 disabled:opacity-40">Save</button>
       </div>
-      {status && <p className={`rounded-lg p-3 text-sm ${status.ok ? "bg-panel text-ink" : "bg-red-950 text-red-300"}`}>{status.text}</p>}
+      {status && <div className={`rounded-lg p-3 text-sm ${status.ok ? "bg-panel text-ink" : "bg-red-950 text-red-300"}`}>
+        <p>{status.text}</p>
+        {status.fix && <button onClick={() => { setDraft({ ...draft, model: status.fix! }); setStatus({ ok: true, text: `Model set to ${status.fix}. Tap "Save and test".` }); }} className="mt-2 rounded-lg bg-accent px-3 py-2 font-medium text-black">Use {status.fix}</button>}
+      </div>}
       {hasKey(cfg) && <button onClick={remove} className="text-sm text-red-400">Remove key from this device</button>}
     </div>
   );
