@@ -1,4 +1,4 @@
-import type { Note } from "./notes";
+import { type Note, sanitizeNotes, sanitizeFolders } from "./notes";
 import { allFiles, blobToBase64 } from "./attachments";
 
 /** One file, everything in it: notes, folders and the attachment bytes.
@@ -35,4 +35,63 @@ export async function buildBackup(notes: Note[], folders: string[]): Promise<{ b
   };
   const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
   return { blob, fileCount: files.length, bytes };
+}
+
+/** A file inside a backup, as it is written to disk: base64 bytes, nothing else. */
+export type PackedFile = { id: string; name: string; type: string; data: string };
+
+export type ParsedBackup = {
+  version: 1 | 2;
+  notes: Note[];
+  folders: string[];
+  files: PackedFile[];
+  /** Files that were in the backup but could not be used (bad id, no bytes, or too large). */
+  skippedFiles: number;
+};
+
+/** Anything wrong with an imported file, in words a person can read. */
+export class BackupError extends Error {}
+
+const FILE_ID = /^[a-z0-9]{4,64}$/i;
+const MAX_FILE_CHARS = 200_000_000;
+
+/** Reads a backup file, old or new, without touching the device. Version 1 backups (notes and folders
+ *  only) and version 2 backups (with attachment bytes) both work; a corrupt file says why instead of
+ *  half-importing. Every field is validated, so a hostile file cannot carry anything else in. */
+export function parseBackup(text: string): ParsedBackup {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new BackupError("That file is not a MindCraft backup: it is not valid JSON.");
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new BackupError("That file is not a MindCraft backup.");
+  }
+  const d = raw as Record<string, unknown>;
+  if (d.app !== "mindcraft" && d.app !== "mdcraft") {
+    throw new BackupError("That file is not a MindCraft backup.");
+  }
+  if (!Array.isArray(d.notes)) {
+    throw new BackupError("That backup has no notes in it.");
+  }
+  const version: 1 | 2 = d.version === 2 ? 2 : 1;
+  const files: PackedFile[] = [];
+  let skippedFiles = 0;
+  if (version === 2 && Array.isArray(d.files)) {
+    for (const rec of d.files.slice(0, 2000)) {
+      if (!rec || typeof rec !== "object") { skippedFiles++; continue; }
+      const r = rec as Record<string, unknown>;
+      const id = typeof r.id === "string" && FILE_ID.test(r.id) ? r.id : "";
+      const data = typeof r.data === "string" && r.data.length <= MAX_FILE_CHARS ? r.data : "";
+      if (!id || !data) { skippedFiles++; continue; }
+      files.push({
+        id,
+        name: (typeof r.name === "string" ? r.name : "file").slice(0, 200),
+        type: (typeof r.type === "string" ? r.type : "").slice(0, 120),
+        data,
+      });
+    }
+  }
+  return { version, notes: sanitizeNotes(d.notes), folders: sanitizeFolders(d.folders), files, skippedFiles };
 }
