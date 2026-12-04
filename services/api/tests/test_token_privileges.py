@@ -43,13 +43,23 @@ def test_an_admin_token_can_manage_tokens(db_client):
     body = register(db_client, "adminmanage@example.com")
     admin = make_token(db_client, body["access_token"], ["admin"], "admin").json()["token"]
 
-    child = make_token(db_client, admin, ["read"], "child")
+    child = make_token(db_client, admin, ["admin"], "child")
     assert child.status_code == 201
     listed = db_client.get("/api/v1/tokens", headers=auth(admin))
     assert listed.status_code == 200
     assert {item["name"] for item in listed.json()} == {"admin", "child"}
     assert db_client.delete(f"/api/v1/tokens/{child.json()['id']}", headers=auth(admin)).status_code == 204
     assert {item["name"] for item in db_client.get("/api/v1/tokens", headers=auth(admin)).json()} == {"admin"}
+
+
+def test_an_admin_token_can_pass_on_a_scope_it_holds(db_client):
+    """Delegation stays inside the creating token's own scopes: admin plus read mints a read token."""
+    body = register(db_client, "admindelegate@example.com")
+    admin_read = make_token(db_client, body["access_token"], ["admin", "read"], "admin-read").json()["token"]
+
+    child = make_token(db_client, admin_read, ["read"], "child-read")
+    assert child.status_code == 201
+    assert child.json()["scopes"] == ["read"]
 
 
 def test_an_admin_token_still_cannot_grant_a_scope_it_lacks(db_client):
