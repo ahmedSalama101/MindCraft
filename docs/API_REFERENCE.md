@@ -139,7 +139,18 @@ Chat response: `{ message, citations: [{note_id, title, chunk_id, quote}], prove
 
 ## Rate limits
 
-Per token: 120 requests per minute, 10 AI requests per minute, 20 uploads per hour. `429` includes `Retry-After`.
+Implemented today, on the auth endpoints only:
+
+- `POST /auth/login` is limited per client address (`LOGIN_IP_LIMIT` requests per `AUTH_RATE_WINDOW_SECONDS`), and repeated failures lock that address and account pair for `LOGIN_LOCKOUT_SECONDS`.
+- `POST /auth/register` is limited per client address (`REGISTER_IP_LIMIT` per window).
+
+A refusal is `429` with the usual error body, `{"error": {"code": "rate_limited", "message": "...", "details": {"retry_after": <seconds>}}}`, and a `Retry-After` header. The lock is checked before the account is read, so a `429` says nothing about whether the account exists.
+
+Planned, not implemented yet: per-token quotas (120 requests per minute), per-token AI limits and per-workspace daily budgets.
+
+## Response headers
+
+Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` and `Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'; object-src 'none'`. `Strict-Transport-Security` is added only when the request arrived over HTTPS or through a trusted proxy that says so.
 
 ## Compatibility
 

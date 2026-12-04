@@ -8,6 +8,9 @@ import os
 
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://mindcraft:mindcraft@127.0.0.1:1/mindcraft")
 os.environ.setdefault("ENVIRONMENT", "test")
+# The suite registers dozens of users from one client address, which a realistic auth limit would
+# refuse. tests/test_rate_limit.py turns rate limiting on explicitly and drives the limits itself.
+os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 
 import pytest
 from fastapi.testclient import TestClient
