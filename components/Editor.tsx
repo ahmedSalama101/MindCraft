@@ -2,6 +2,8 @@
 import { useMemo, useRef, useState } from "react";
 import { Note, backlinks, norm } from "@/lib/notes";
 import { renderMarkdown } from "@/lib/markdown";
+import { AIConfig } from "@/lib/ai";
+import AssistSheet from "./AssistSheet";
 
 type Props = {
   note: Note; notes: Note[]; folders: string[];
@@ -11,12 +13,15 @@ type Props = {
   onOpen: (id: string) => void;
   onDelete: () => void;
   onBack: () => void;
+  cfg: AIConfig;
+  onSetup: () => void;
 };
 
-export default function Editor({ note, notes, folders, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack }: Props) {
+export default function Editor({ note, notes, folders, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
+  const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
   const [title, setTitle] = useState(note.title);
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -71,6 +76,7 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
           className="min-w-0 flex-1 bg-transparent px-2 text-lg font-semibold outline-none"
         />
         <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{mode === "edit" ? "Read" : "Edit"}</button>
+        <button onClick={() => setAi(true)} aria-label="AI" className="rounded-md bg-panel px-3 py-2 text-sm text-accent active:bg-line">✦</button>
         <button onClick={() => setLinks(!links)} className={`rounded-md px-3 py-2 text-sm active:bg-line ${links ? "bg-line" : "bg-panel"}`}>Links {back.length ? `(${back.length})` : ""}</button>
         <div className="relative">
           <button onClick={() => setMenu(!menu)} aria-label="More" className="rounded-md px-3 py-2 text-lg active:bg-line">⋯</button>
@@ -88,6 +94,11 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
         </div>
       </header>
 
+      {ai && (
+        <AssistSheet note={note} notes={notes} cfg={cfg} onClose={() => setAi(false)} onSetup={() => { setAi(false); onSetup(); }}
+          onInsert={(t, where) => onChange({ content: where === "top" ? t + note.content : note.content.replace(/\s+$/, "") + t })}
+          onLink={(t) => onChange({ content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${t}]]\n` })} />
+      )}
       {links && (
         <div className="max-h-40 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
           <div className="mb-1 text-xs uppercase tracking-wide text-dim">Backlinks</div>

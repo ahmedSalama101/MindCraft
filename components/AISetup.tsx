@@ -1,0 +1,52 @@
+"use client";
+import { useState } from "react";
+import { AIConfig, AIError, DEFAULTS, Provider, complete, hasKey, emptyConfig, saveConfig } from "@/lib/ai";
+
+export default function AISetup({ cfg, onChange }: { cfg: AIConfig; onChange: (c: AIConfig) => void }) {
+  const [draft, setDraft] = useState<AIConfig>(cfg);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [show, setShow] = useState(false);
+
+  const setProvider = (p: Provider) => setDraft({ ...draft, provider: p, baseUrl: DEFAULTS[p].baseUrl, model: DEFAULTS[p].model });
+  const save = () => { saveConfig(draft); onChange(draft); setStatus({ ok: true, text: "Saved on this device." }); };
+  const test = async () => {
+    setBusy(true); setStatus(null);
+    try { const r = await complete(draft, "You are a connection test.", [{ role: "user", content: "Reply with the single word OK." }]); saveConfig(draft); onChange(draft); setStatus({ ok: true, text: `Connected. Model replied: ${r.slice(0, 40)}` }); }
+    catch (e) { setStatus({ ok: false, text: e instanceof AIError ? e.message : "Unexpected error." }); }
+    setBusy(false);
+  };
+  const remove = () => { const e = emptyConfig(); saveConfig(e); onChange(e); setDraft(e); setStatus({ ok: true, text: "Key removed from this device." }); };
+  const field = "w-full rounded-lg bg-bg px-3 py-3 text-[15px] outline-none";
+
+  return (
+    <div className="space-y-3 p-4">
+      <p className="text-sm text-dim">Bring your own key. It is stored only in this browser and sent only to the provider you pick, directly from your phone. MDCraft has no server.</p>
+      <div className="flex gap-2">
+        {(["gemini", "openai"] as Provider[]).map((p) => (
+          <button key={p} onClick={() => setProvider(p)} className={`flex-1 rounded-lg px-3 py-3 text-sm ${draft.provider === p ? "bg-accent font-medium text-black" : "bg-panel"}`}>{DEFAULTS[p].label}</button>
+        ))}
+      </div>
+      <label className="block text-xs text-dim">API key
+        <div className="mt-1 flex gap-2">
+          <input type={show ? "text" : "password"} value={draft.apiKey} onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })} placeholder={draft.provider === "gemini" ? "AIza…" : "sk-…"} autoComplete="off" autoCapitalize="off" spellCheck={false} className={field} />
+          <button onClick={() => setShow(!show)} className="rounded-lg bg-panel px-3 text-sm">{show ? "Hide" : "Show"}</button>
+        </div>
+      </label>
+      <label className="block text-xs text-dim">Model
+        <input value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} autoCapitalize="off" spellCheck={false} className={`${field} mt-1`} />
+      </label>
+      <label className="block text-xs text-dim">Base URL
+        <input value={draft.baseUrl} onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })} autoCapitalize="off" spellCheck={false} className={`${field} mt-1`} />
+      </label>
+      {draft.provider === "openai" && <p className="text-xs text-dim">Works with OpenAI and any OpenAI-compatible endpoint (OpenRouter, Groq, Together, a local server) that allows browser requests (CORS).</p>}
+      {draft.provider === "gemini" && <p className="text-xs text-dim">Get a free key at aistudio.google.com/apikey.</p>}
+      <div className="flex gap-2">
+        <button disabled={busy || !hasKey(draft)} onClick={test} className="flex-1 rounded-lg bg-accent px-4 py-3 font-medium text-black disabled:opacity-40">{busy ? "Testing…" : "Save and test"}</button>
+        <button disabled={!hasKey(draft)} onClick={save} className="rounded-lg bg-panel px-4 py-3 disabled:opacity-40">Save</button>
+      </div>
+      {status && <p className={`rounded-lg p-3 text-sm ${status.ok ? "bg-panel text-ink" : "bg-red-950 text-red-300"}`}>{status.text}</p>}
+      {hasKey(cfg) && <button onClick={remove} className="text-sm text-red-400">Remove key from this device</button>}
+    </div>
+  );
+}

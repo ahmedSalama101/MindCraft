@@ -4,7 +4,7 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 
 **Live app:** https://ahmedsalama101.github.io/MDCraft/
 
-## What works in v0.1
+## What works in v0.2
 
 - Markdown editor with a phone-friendly toolbar (links, bold, italic, heading, list, task, quote, code) and a Read mode (GFM: tables, task lists, code blocks)
 - Notes and nested folders (`Work/Ideas`), move a note between folders
@@ -15,7 +15,13 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 - Graph view of how your notes link (tap a node to open, drag to move)
 - Local persistence in the browser, offline use through a service worker, installable to the home screen
 - Backup export and import (`.json`), import single `.md` files, download a note as `.md`
+- **Second brain (bring your own key):** Ask your notes in a chat with citations, summarize a note, turn a note into tasks, draft a new note from a prompt plus chosen notes. Works with Google Gemini (free key from aistudio.google.com/apikey) or any OpenAI-compatible endpoint that allows browser (CORS) requests
+- **Related notes** (no key needed): local TF-IDF similarity suggests unlinked notes and inserts the link for you
 - Right-to-left text works (auto text direction), including Arabic
+
+## Privacy of the AI features
+
+There is no MDCraft server. Your API key is stored only in this browser's localStorage and goes only to the provider you choose. Notes leave your device only when you ask a question or run an action, and only the notes picked by the local search (up to 6, trimmed) or the note you are working on. The answer shows which notes were sent.
 
 ## Not yet built
 

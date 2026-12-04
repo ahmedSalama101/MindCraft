@@ -2,9 +2,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Editor from "./Editor";
 import Graph from "./Graph";
+import AIPanel from "./AIPanel";
+import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
 import { Note, WELCOME, LINK_RE, findByTitle, norm, snippet, uid, uniqueTitle } from "@/lib/notes";
 
-type Tab = "notes" | "search" | "graph" | "settings";
+type Tab = "notes" | "search" | "graph" | "ai" | "settings";
 const KEY = "mdcraft:v1";
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
@@ -18,6 +20,7 @@ export default function App() {
   const [q, setQ] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [installEvt, setInstallEvt] = useState<any>(null);
+  const [cfg, setCfg] = useState<AIConfig>(emptyConfig());
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -30,6 +33,7 @@ export default function App() {
         setNotes(seed); setFolders(["Projects"]);
       }
     } catch { /* corrupt storage: start empty */ }
+    setCfg(loadConfig());
     setReady(true);
     navigator.storage?.persist?.();
     if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
@@ -47,7 +51,7 @@ export default function App() {
   const active = notes.find((n) => n.id === activeId) || null;
   const allFolders = useMemo(() => Array.from(new Set([...folders, ...notes.map((n) => n.folder).filter(Boolean)])).sort(), [folders, notes]);
 
-  const openNote = useCallback((id: string) => { setActiveId(id); setOpen(true); setTab((t) => (t === "graph" || t === "settings" ? "notes" : t)); }, []);
+  const openNote = useCallback((id: string) => { setActiveId(id); setOpen(true); setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t)); }, []);
   const create = (title?: string, folder = "", content?: string) => {
     const now = Date.now();
     const t = uniqueTitle(notes, title || "Untitled");
@@ -154,8 +158,8 @@ export default function App() {
   if (!ready) return <div className="h-dvh bg-bg" />;
 
   const showSidebar = (tab === "notes" || tab === "search") && !open;
-  const showMain = open || tab === "graph" || tab === "settings";
-  const tabs: [Tab, string, string][] = [["notes", "Notes", "☰"], ["search", "Search", "⌕"], ["graph", "Graph", "◉"], ["settings", "More", "⋯"]];
+  const showMain = open || tab === "graph" || tab === "settings" || tab === "ai";
+  const tabs: [Tab, string, string][] = [["notes", "Notes", "☰"], ["search", "Search", "⌕"], ["graph", "Graph", "◉"], ["ai", "AI", "✦"], ["settings", "More", "⋯"]];
 
   return (
     <div className="flex h-dvh flex-col bg-bg text-ink md:flex-row">
@@ -179,12 +183,14 @@ export default function App() {
       </aside>
 
       <main className={`${showMain ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
-        {tab === "graph" ? (
+        {tab === "ai" ? (
+          <AIPanel notes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
+        ) : tab === "graph" ? (
           <div className="flex h-full flex-col"><div className="safe-t px-4 pb-1 pt-4 text-sm text-dim">Tap a note to open it · drag to move</div><div className="min-h-0 flex-1"><Graph notes={notes} activeId={activeId} onOpen={openNote} /></div></div>
         ) : tab === "settings" ? settings : open && active ? (
           <Editor key={active.id} note={active} notes={notes} folders={allFolders}
             onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
-            onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} />
+            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}
