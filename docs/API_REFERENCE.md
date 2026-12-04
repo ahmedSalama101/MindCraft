@@ -1,0 +1,130 @@
+# MindCraft API Contract v1
+
+Status: draft v0.1 (2026-12-04). **[PLANNED]** in full: no endpoint below is implemented yet. This file is the contract the Phase 1 implementation is built against and tested with.
+
+Base path `/api/v1`. JSON in, JSON out, UTF-8. Timestamps are RFC 3339 UTC. Errors follow one shape.
+
+```json
+{ "error": { "code": "note_not_found", "message": "Note does not exist in this workspace", "details": {} } }
+```
+
+Status codes: 400 validation, 401 missing or bad token, 403 wrong workspace or role, 404 missing, 409 conflict or duplicate, 413 payload too large, 422 semantic validation, 429 rate limited, 500 server error.
+
+## Conventions
+
+- Auth: `Authorization: Bearer <jwt>` for the app, `Authorization: Bearer mc_<token>` for API tokens. Every request resolves to one user and one workspace; the workspace comes from the path and is checked against membership.
+- Writes accept `Idempotency-Key: <uuid>`; the server stores the key with the response for 24 hours and replays the response on a repeat.
+- Pagination: `?limit=50&cursor=<opaque>`, response `{ "items": [...], "next_cursor": "..." }`.
+- Optimistic concurrency: `PATCH /notes/{id}` accepts `If-Match: <revision>`. A stale revision returns 409 with the current note.
+- Every response that includes AI output carries `provenance` with provider, model and source ids.
+
+## Auth
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/auth/register` | create user, first workspace; body `{email, password, workspace_name}` |
+| POST | `/auth/login` | returns `{access_token, refresh_token, expires_in}` |
+| POST | `/auth/refresh` | rotate refresh token |
+| POST | `/auth/logout` | revoke refresh token |
+| GET | `/auth/me` | current user and workspace memberships |
+| POST | `/tokens` | create an API token, returns the plaintext once |
+| GET | `/tokens` | list tokens without secrets |
+| DELETE | `/tokens/{id}` | revoke |
+
+## Workspaces
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/workspaces` | list workspaces for the caller |
+| POST | `/workspaces` | create |
+| GET | `/workspaces/{wid}` | read settings and counts |
+| PATCH | `/workspaces/{wid}` | rename or update settings |
+| DELETE | `/workspaces/{wid}` | soft delete, owner only |
+| GET | `/workspaces/{wid}/export` | streaming export, same JSON shape as the PWA backup |
+| POST | `/workspaces/{wid}/import` | import a PWA backup (notes, folders, attachment bytes) |
+
+## Notes
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/workspaces/{wid}/notes` | list with `folder`, `tag`, `q`, `updated_after`, cursor |
+| POST | `/workspaces/{wid}/notes` | create `{title, body, folder, properties}` |
+| GET | `/notes/{id}` | read, includes tags, links, backlinks, attachment metadata |
+| PATCH | `/notes/{id}` | update title, body, folder, properties, pinned; bumps revision |
+| DELETE | `/notes/{id}` | soft delete; `?purge=true` hard deletes |
+| POST | `/notes/{id}/restore` | undelete |
+| GET | `/notes/{id}/history` | revisions, later phase |
+| GET | `/notes/{id}/backlinks` | notes linking here |
+
+## Tags, links, search
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/workspaces/{wid}/tags` | tags with counts |
+| POST | `/workspaces/{wid}/tags` | create or rename |
+| DELETE | `/tags/{id}` | delete, removes note_tags |
+| GET | `/workspaces/{wid}/search` | `?q=` full text, `?mode=fts|hybrid`, returns notes with snippets and score |
+| GET | `/workspaces/{wid}/search/saved` | saved searches |
+| POST | `/workspaces/{wid}/search/saved` | save a query |
+
+Search response item: `{ note_id, title, snippet, score, matched_chunks: [{chunk_id, heading_path, score}] }`.
+
+## Attachments
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/notes/{id}/attachments` | multipart upload; validates type and size; returns metadata |
+| GET | `/attachments/{id}` | stream bytes with `Content-Disposition` |
+| DELETE | `/attachments/{id}` | soft delete metadata, purge bytes on hard delete |
+
+Limits: 25 MB per file by default, configurable; allowed types checked by extension and sniffed magic bytes; images, PDF, plain text, Markdown, DOCX, ZIP accepted.
+
+## AI
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/ai/providers` | configured providers and capabilities, never secrets |
+| POST | `/ai/chat` | `{conversation_id?, messages, note_ids?, mode}` returns answer plus citations |
+| POST | `/ai/embed` | enqueue embedding for notes or chunks, returns job |
+| POST | `/ai/extract` | enqueue entity and relationship extraction for a note |
+| GET | `/ai/runs/{id}` | provenance record for one run |
+| POST | `/ai/runs/{id}/feedback` | accept or reject an output |
+
+Chat response: `{ message, citations: [{note_id, title, chunk_id, quote}], provenance: {provider, model, run_id} }`.
+
+## Memory
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/workspaces/{wid}/memories` | filter by kind, subject, valid_at, reviewed |
+| POST | `/workspaces/{wid}/memories` | create, `created_by=user` or `ai` with `reviewed=false` |
+| PATCH | `/memories/{id}` | edit statement, confidence, importance, valid_to |
+| POST | `/memories/{id}/review` | mark reviewed or rejected |
+| GET | `/memories/{id}/versions` | version history |
+| DELETE | `/memories/{id}` | soft delete |
+
+## Graph
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/workspaces/{wid}/entities` | list with type filter |
+| GET | `/entities/{id}` | profile, mentions, relationships with evidence |
+| POST | `/entities/{id}/merge` | merge a duplicate into this entity |
+| GET | `/workspaces/{wid}/graph` | nodes and edges for visualisation, `?depth=1` |
+| GET | `/workspaces/{wid}/relationships` | filter by type and confidence |
+
+## Jobs and health
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/jobs/{id}` | status, progress, error |
+| GET | `/health` | liveness, database reachability, migration version |
+| GET | `/openapi.json` | generated schema, served by FastAPI |
+
+## Rate limits
+
+Per token: 120 requests per minute, 10 AI requests per minute, 20 uploads per hour. `429` includes `Retry-After`.
+
+## Compatibility
+
+`v1` is additive: new optional fields and new endpoints are allowed; removing a field or changing a type requires `v2`. The PWA pins `v1` and treats unknown fields as absent.

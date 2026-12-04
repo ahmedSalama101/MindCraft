@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to this project. Format follows Keep a Changelog; versions follow semantic versioning.
+
+## Unreleased
+
+### Added
+- Discovery set in `docs/`: PRD, architecture, data model with ERD, API contract, AI pipeline, retrieval design, memory system, knowledge graph, security model, MVP scope, roadmap, risk register, Phase 1 plan, testing and deployment notes, and six ADRs.
+- Repository governance files: CONTRIBUTING, CODE_OF_CONDUCT, CHANGELOG.
+
+## 0.7.1
+
+### Fixed
+- Renaming a note now updates a body heading that still matches the old title, so Read mode no longer shows the stale name.
+
+## 0.7.0
+
+### Added
+- Backups include attachment bytes, so restoring on a new phone brings images and files back. Format version 2; version 1 backups still import.
+- Size warning above 50 MB of attachments, clear refusal above 300 MB, and a per-file skip with a count instead of losing the whole restore.
+
+## 0.6.0
+
+### Added
+- Attachments stored on the device in IndexedDB, rendered inline or as download links.
+- Outline pane listing note headings with jump to heading.
+- Graph filters by title, folder and tag, plus an orphans toggle.
+- Templates folder and new note from template.
+
+## 0.5.0
+
+### Added
+- Tags pane with counts, tag filtering, command palette, daily notes, quick capture, search operators, light and dark themes.
+
+## 0.4.0
+
+### Changed
+- Renamed MDCraft to MindCraft across app, repository and deployment path.
+
+## 0.3.0
+
+### Security
+- Strict Content Security Policy, sanitized Markdown and imports, pinned dependencies, private vulnerability reporting.
+
+## 0.2.0
+
+### Added
+- Bring-your-own-key AI chat with Gemini and OpenAI-compatible providers, key stored on the device only.
+
+## 0.1.0
+
+### Added
+- First working app: markdown notes, folders, wiki links, backlinks, search, graph, import and export, installable PWA.

@@ -61,3 +61,23 @@ Notes are stored in your browser's `localStorage`. Clearing site data deletes th
 ## License
 
 MIT
+
+## Direction
+
+MindCraft is growing from a phone-first notes app into an open-source personal knowledge and memory platform: local-first, bring-your-own-model, with retrieval, memory and a knowledge graph that keep their sources.
+
+The current app is the foundation and stays fully usable with no server and no account. The server, AI retrieval, memory and graph are designed and scheduled, not built. The plan of record is in `docs/`:
+
+- `docs/PRD.md` product requirements and what exists versus what is planned
+- `docs/ARCHITECTURE.md` how the static app and the optional server fit together
+- `docs/DATABASE_SCHEMA.md` Postgres schema with an ERD
+- `docs/API_REFERENCE.md` the v1 API contract
+- `docs/RETRIEVAL_DESIGN.md`, `docs/AI_PIPELINE.md` how answers are found and cited
+- `docs/MEMORY_SYSTEM.md`, `docs/KNOWLEDGE_GRAPH.md` memory and graph design
+- `docs/SECURITY_MODEL.md` threat model and controls
+- `docs/MVP_SCOPE.md`, `docs/ROADMAP.md`, `docs/PLAN_PHASE1.md`, `docs/RISK_REGISTER.md`
+- `docs/TESTING.md`, `docs/DEPLOYMENT.md`, `docs/adr/`
+
+## License
+
+MIT today. The master plan prefers Apache-2.0 for its patent grant; the change is recorded as ADR-0002 and is pending.
