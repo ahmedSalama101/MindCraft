@@ -140,7 +140,7 @@ export default function App() {
 
   const templates = useMemo(() => notes.filter((n) => n.folder === "Templates"), [notes]);
   const fromTemplate = (t: Note) => {
-    const title = uniqueTitle(notes, t.title);
+    const title = uniqueTitle(notes, t.title + " " + dayTitle());
     create(title, "", t.content.replace(/^#\s+.*$/m, "# " + title));
   };
   const newTemplate = () => {
