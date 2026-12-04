@@ -1,0 +1,194 @@
+"use client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Editor from "./Editor";
+import Graph from "./Graph";
+import { Note, WELCOME, LINK_RE, findByTitle, norm, snippet, uid, uniqueTitle } from "@/lib/notes";
+
+type Tab = "notes" | "search" | "graph" | "settings";
+const KEY = "mdcraft:v1";
+const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
+
+export default function App() {
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
+  const [ready, setReady] = useState(false);
+  const [tab, setTab] = useState<Tab>("notes");
+  const [open, setOpen] = useState(false);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [installEvt, setInstallEvt] = useState<any>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) { const d = JSON.parse(raw); setNotes(d.notes || []); setFolders(d.folders || []); }
+      else {
+        const now = Date.now();
+        const seed = WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i }));
+        setNotes(seed); setFolders(["Projects"]);
+      }
+    } catch { /* corrupt storage: start empty */ }
+    setReady(true);
+    navigator.storage?.persist?.();
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
+    const h = (e: Event) => { e.preventDefault(); setInstallEvt(e); };
+    window.addEventListener("beforeinstallprompt", h);
+    return () => window.removeEventListener("beforeinstallprompt", h);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => localStorage.setItem(KEY, JSON.stringify({ notes, folders })), 250);
+    return () => clearTimeout(t);
+  }, [notes, folders, ready]);
+
+  const active = notes.find((n) => n.id === activeId) || null;
+  const allFolders = useMemo(() => Array.from(new Set([...folders, ...notes.map((n) => n.folder).filter(Boolean)])).sort(), [folders, notes]);
+
+  const openNote = useCallback((id: string) => { setActiveId(id); setOpen(true); setTab((t) => (t === "graph" || t === "settings" ? "notes" : t)); }, []);
+  const create = (title?: string, folder = "", content?: string) => {
+    const now = Date.now();
+    const t = uniqueTitle(notes, title || "Untitled");
+    const n: Note = { id: uid(), title: t, folder, content: content ?? `# ${t}\n\n`, created: now, updated: now };
+    setNotes((p) => [n, ...p]); openNote(n.id); return n;
+  };
+  const patch = (id: string, p: Partial<Note>) => setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, ...p, updated: Date.now() } : n)));
+  const rename = (id: string, title: string) => {
+    const cur = notes.find((n) => n.id === id)!;
+    const t = notes.some((n) => n.id !== id && norm(n.title) === norm(title)) ? uniqueTitle(notes, title) : title;
+    const oldN = norm(cur.title);
+    setNotes((ns) => ns.map((n) => {
+      if (n.id === id) return { ...n, title: t, updated: Date.now() };
+      const c = n.content.replace(LINK_RE, (m, target: string, alias?: string) => (norm(target) === oldN ? `[[${t}${alias ? "|" + alias : ""}]]` : m));
+      return c === n.content ? n : { ...n, content: c, updated: Date.now() };
+    }));
+  };
+  const remove = (id: string) => { setNotes((ns) => ns.filter((n) => n.id !== id)); setOpen(false); setActiveId(null); };
+  const openTitle = (t: string) => { const f = findByTitle(notes, t); f ? openNote(f.id) : create(t); };
+  const newFolder = () => {
+    const name = prompt("Folder name (use / for nested, e.g. Work/Ideas)")?.trim().replace(/^\/+|\/+$/g, "");
+    if (name) setFolders((f) => (f.includes(name) ? f : [...f, name]));
+  };
+
+  const results = useMemo(() => {
+    const s = norm(q); if (!s) return [];
+    return notes.filter((n) => norm(n.title).includes(s) || norm(n.content).includes(s)).slice(0, 50);
+  }, [q, notes]);
+
+  const exportAll = () => {
+    const blob = new Blob([JSON.stringify({ app: "mdcraft", version: 1, notes, folders }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `mdcraft-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+  };
+  const importAll = async (f: File) => {
+    try {
+      const text = await f.text();
+      if (f.name.endsWith(".md") || f.name.endsWith(".txt")) { create(f.name.replace(/\.(md|txt)$/, ""), "", text); return; }
+      const d = JSON.parse(text);
+      if (!Array.isArray(d.notes)) throw new Error();
+      const have = new Set(notes.map((n) => n.id));
+      const add = (d.notes as Note[]).filter((n) => n.id && n.title && !have.has(n.id));
+      setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...(d.folders || [])])));
+      alert(`Imported ${add.length} notes`);
+    } catch { alert("Could not read that file."); }
+  };
+
+  const NoteRow = ({ n }: { n: Note }) => (
+    <button onClick={() => openNote(n.id)} className={`block w-full truncate rounded-md px-3 py-2.5 text-start text-[15px] active:bg-line ${n.id === activeId && open ? "bg-line text-accent" : ""}`} dir="auto">{n.title}</button>
+  );
+
+  const tree = (
+    <div className="flex-1 overflow-auto px-2 pb-4">
+      {notes.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title)).map((n) => <NoteRow key={n.id} n={n} />)}
+      {allFolders.map((f) => {
+        const depth = f.split("/").length - 1;
+        const hidden = [...collapsed].some((c) => f.startsWith(c + "/"));
+        if (hidden) return null;
+        const items = notes.filter((n) => n.folder === f).sort((a, b) => a.title.localeCompare(b.title));
+        const isC = collapsed.has(f);
+        return (
+          <div key={f} style={{ paddingInlineStart: depth * 12 }}>
+            <div className="flex items-center">
+              <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex-1 truncate rounded-md px-3 py-2.5 text-start text-[15px] font-medium text-dim active:bg-line">{isC ? "▸" : "▾"} {f.split("/").pop()} <span className="text-xs">({items.length})</span></button>
+              <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="rounded-md px-3 py-2 text-dim active:bg-line">+</button>
+            </div>
+            {!isC && items.map((n) => <NoteRow key={n.id} n={n} />)}
+          </div>
+        );
+      })}
+      {notes.length === 0 && <p className="p-4 text-sm text-dim">No notes yet. Tap + to write your first one.</p>}
+    </div>
+  );
+
+  const searchPane = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="px-3 pb-2"><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all notes" dir="auto" className="w-full rounded-lg bg-panel px-3 py-3 outline-none" /></div>
+      <div className="flex-1 overflow-auto px-2 pb-4">
+        {q && results.length === 0 && <p className="p-4 text-sm text-dim">Nothing found.</p>}
+        {results.map((n) => (
+          <button key={n.id} onClick={() => openNote(n.id)} className="block w-full rounded-md px-3 py-2.5 text-start active:bg-line" dir="auto">
+            <div className="text-[15px]">{n.title}</div>
+            <div className="truncate text-xs text-dim">{snippet(n.content, q)}</div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  const settings = (
+    <div className="safe-t flex-1 overflow-auto p-5">
+      <h2 className="mb-1 text-xl font-semibold">MDCraft</h2>
+      <p className="mb-5 text-sm text-dim">{notes.length} notes · stored only on this device · open source (MIT)</p>
+      <div className="space-y-3">
+        {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg bg-accent px-4 py-3 font-medium text-black">Install app</button>}
+        <p className="rounded-lg bg-panel p-3 text-sm text-dim">To install: Chrome menu ⋮ → <b>Add to Home screen</b> (iPhone Safari: Share → Add to Home Screen).</p>
+        <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
+        <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
+        <input ref={fileRef} type="file" accept=".json,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAll(f); e.target.value = ""; }} />
+        <p className="pt-3 text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then.</p>
+      </div>
+    </div>
+  );
+
+  if (!ready) return <div className="h-dvh bg-bg" />;
+
+  const showSidebar = (tab === "notes" || tab === "search") && !open;
+  const showMain = open || tab === "graph" || tab === "settings";
+  const tabs: [Tab, string, string][] = [["notes", "Notes", "☰"], ["search", "Search", "⌕"], ["graph", "Graph", "◉"], ["settings", "More", "⋯"]];
+
+  return (
+    <div className="flex h-dvh flex-col bg-bg text-ink md:flex-row">
+      <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-16 md:flex-col md:border-r md:border-t-0">
+        {tabs.map(([t, label, icon]) => (
+          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-xs md:flex-none md:py-4 ${tab === t ? "text-accent" : "text-dim"}`}>
+            <span className="text-lg leading-none">{icon}</span>{label}
+          </button>
+        ))}
+      </nav>
+
+      <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:border-r md:border-line ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
+        <div className="safe-t flex items-center justify-between px-4 pb-2 pt-4">
+          <h1 className="text-lg font-bold tracking-tight">MD<span className="text-accent">Craft</span></h1>
+          <div className="flex gap-1">
+            <button onClick={newFolder} aria-label="New folder" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
+            <button onClick={() => create()} aria-label="New note" className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
+          </div>
+        </div>
+        {tab === "search" ? searchPane : tree}
+      </aside>
+
+      <main className={`${showMain ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
+        {open && active ? (
+          <Editor key={active.id} note={active} notes={notes} folders={allFolders}
+            onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
+            onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} />
+        ) : tab === "graph" ? (
+          <div className="flex h-full flex-col"><div className="safe-t px-4 pb-1 pt-4 text-sm text-dim">Tap a note to open it · drag to move</div><div className="min-h-0 flex-1"><Graph notes={notes} activeId={activeId} onOpen={openNote} /></div></div>
+        ) : tab === "settings" ? settings : (
+          <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
+        )}
+      </main>
+    </div>
+  );
+}

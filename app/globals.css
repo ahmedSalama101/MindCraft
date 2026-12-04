@@ -1,0 +1,31 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body { height: 100%; background: #1e1e1e; color: #dadada; overscroll-behavior: none; }
+body { -webkit-tap-highlight-color: transparent; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.safe-b { padding-bottom: env(safe-area-inset-bottom); }
+.safe-t { padding-top: env(safe-area-inset-top); }
+button { touch-action: manipulation; }
+
+.prose-md { line-height: 1.7; font-size: 16px; overflow-wrap: anywhere; }
+.prose-md h1 { font-size: 1.75rem; font-weight: 700; margin: 1.2rem 0 .6rem; }
+.prose-md h2 { font-size: 1.4rem; font-weight: 700; margin: 1.1rem 0 .5rem; }
+.prose-md h3 { font-size: 1.2rem; font-weight: 600; margin: 1rem 0 .4rem; }
+.prose-md p { margin: .6rem 0; }
+.prose-md ul { list-style: disc; padding-inline-start: 1.4rem; margin: .5rem 0; }
+.prose-md ol { list-style: decimal; padding-inline-start: 1.4rem; margin: .5rem 0; }
+.prose-md li > ul, .prose-md li > ol { margin: .1rem 0; }
+.prose-md li:has(> input[type=checkbox]) { list-style: none; margin-inline-start: -1.2rem; }
+.prose-md input[type=checkbox] { margin-inline-end: .5rem; accent-color: #a78bfa; }
+.prose-md blockquote { border-inline-start: 3px solid #a78bfa; padding-inline-start: .9rem; color: #a8a8a8; margin: .7rem 0; }
+.prose-md code { background: #2e2e2e; padding: .1rem .35rem; border-radius: 4px; font-size: .9em; font-family: ui-monospace, Menlo, monospace; }
+.prose-md pre { background: #151515; padding: .8rem; border-radius: 8px; overflow-x: auto; margin: .7rem 0; }
+.prose-md pre code { background: none; padding: 0; }
+.prose-md a { color: #a78bfa; text-decoration: underline; }
+.prose-md a.wikilink { text-decoration: none; border-bottom: 1px dashed #a78bfa; }
+.prose-md a.wikilink.missing { color: #f59e8b; border-bottom-color: #f59e8b; }
+.prose-md hr { border-color: #363636; margin: 1rem 0; }
+.prose-md table { border-collapse: collapse; display: block; overflow-x: auto; }
+.prose-md th, .prose-md td { border: 1px solid #363636; padding: .35rem .6rem; }
+.prose-md img { max-width: 100%; border-radius: 6px; }

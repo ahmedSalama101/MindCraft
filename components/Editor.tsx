@@ -1,0 +1,139 @@
+"use client";
+import { useMemo, useRef, useState } from "react";
+import { Note, backlinks, norm } from "@/lib/notes";
+import { renderMarkdown } from "@/lib/markdown";
+
+type Props = {
+  note: Note; notes: Note[]; folders: string[];
+  onChange: (patch: Partial<Note>) => void;
+  onRename: (title: string) => void;
+  onOpenTitle: (title: string) => void;
+  onOpen: (id: string) => void;
+  onDelete: () => void;
+  onBack: () => void;
+};
+
+export default function Editor({ note, notes, folders, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack }: Props) {
+  const [mode, setMode] = useState<"edit" | "read">("edit");
+  const [menu, setMenu] = useState(false);
+  const [links, setLinks] = useState(false);
+  const [sel, setSel] = useState(0);
+  const [title, setTitle] = useState(note.title);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const back = useMemo(() => backlinks(notes, note), [notes, note]);
+  const html = useMemo(() => (mode === "read" ? renderMarkdown(note.content, notes) : ""), [mode, note.content, notes]);
+
+  // [[ autocomplete
+  const before = note.content.slice(0, sel);
+  const m = /\[\[([^\]\n|]*)$/.exec(before);
+  const suggestions = m
+    ? notes.filter((n) => n.id !== note.id && norm(n.title).includes(norm(m[1]))).slice(0, 6)
+    : [];
+
+  const setContent = (content: string, caret?: number) => {
+    onChange({ content });
+    if (caret !== undefined) requestAnimationFrame(() => { ta.current?.focus(); ta.current?.setSelectionRange(caret, caret); setSel(caret); });
+  };
+  const insert = (left: string, right = "", placeholder = "") => {
+    const el = ta.current!; const s = el.selectionStart, e = el.selectionEnd;
+    const mid = note.content.slice(s, e) || placeholder;
+    const next = note.content.slice(0, s) + left + mid + right + note.content.slice(e);
+    setContent(next, s + left.length + mid.length);
+  };
+  const linePrefix = (p: string) => {
+    const el = ta.current!; const s = el.selectionStart;
+    const ls = note.content.lastIndexOf("\n", s - 1) + 1;
+    setContent(note.content.slice(0, ls) + p + note.content.slice(ls), s + p.length);
+  };
+  const pick = (t: string) => {
+    const start = sel - m![1].length;
+    const next = note.content.slice(0, start) + t + "]]" + note.content.slice(sel);
+    setContent(next, start + t.length + 2);
+  };
+  const download = () => {
+    const blob = new Blob([note.content], { type: "text/markdown" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${note.title}.md`; a.click(); URL.revokeObjectURL(a.href);
+  };
+
+  const Btn = ({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) => (
+    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="min-w-10 shrink-0 rounded-md px-2.5 py-2 text-sm text-ink active:bg-line">{children}</button>
+  );
+
+  return (
+    <div className="flex h-full flex-col bg-bg">
+      <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2">
+        <button onClick={onBack} aria-label="Back" className="rounded-md px-3 py-2 text-lg active:bg-line md:hidden">←</button>
+        <input
+          value={title} dir="auto" aria-label="Note title"
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => { if (title.trim() && title !== note.title) onRename(title.trim()); else setTitle(note.title); }}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          className="min-w-0 flex-1 bg-transparent px-2 text-lg font-semibold outline-none"
+        />
+        <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{mode === "edit" ? "Read" : "Edit"}</button>
+        <button onClick={() => setLinks(!links)} className={`rounded-md px-3 py-2 text-sm active:bg-line ${links ? "bg-line" : "bg-panel"}`}>Links {back.length ? `(${back.length})` : ""}</button>
+        <div className="relative">
+          <button onClick={() => setMenu(!menu)} aria-label="More" className="rounded-md px-3 py-2 text-lg active:bg-line">⋯</button>
+          {menu && (
+            <div className="absolute right-0 top-11 z-20 w-56 rounded-lg border border-line bg-panel p-2 shadow-xl">
+              <label className="block px-2 py-1 text-xs text-dim">Folder</label>
+              <select value={note.folder} onChange={(e) => { onChange({ folder: e.target.value }); setMenu(false); }} className="mb-1 w-full rounded bg-bg p-2 text-sm">
+                <option value="">(root)</option>
+                {folders.map((f) => <option key={f} value={f}>{f}</option>)}
+              </select>
+              <button onClick={() => { download(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Download .md</button>
+              <button onClick={() => { if (confirm(`Delete "${note.title}"?`)) onDelete(); }} className="block w-full rounded px-2 py-2 text-start text-sm text-red-400 active:bg-line">Delete note</button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {links && (
+        <div className="max-h-40 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
+          <div className="mb-1 text-xs uppercase tracking-wide text-dim">Backlinks</div>
+          {back.length === 0 && <div className="text-dim">No notes link here yet. Use [[{note.title}]] in another note.</div>}
+          {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent">{b.title}</button>)}
+        </div>
+      )}
+
+      {mode === "edit" ? (
+        <>
+          <textarea
+            ref={ta} value={note.content} dir="auto" spellCheck={false}
+            onChange={(e) => { onChange({ content: e.target.value }); setSel(e.target.selectionStart); }}
+            onSelect={(e) => setSel((e.target as HTMLTextAreaElement).selectionStart)}
+            placeholder="Start writing… link notes with [[double brackets]]"
+            className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none"
+          />
+          {suggestions.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
+              {suggestions.map((s) => <button key={s.id} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.title)} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent">{s.title}</button>)}
+            </div>
+          )}
+          <div className="safe-b flex overflow-x-auto border-t border-line bg-panel px-1 py-1">
+            <Btn label="Link" onClick={() => insert("[[", "]]")}>[[ ]]</Btn>
+            <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><b>B</b></Btn>
+            <Btn label="Italic" onClick={() => insert("*", "*", "italic")}><i>I</i></Btn>
+            <Btn label="Heading" onClick={() => linePrefix("## ")}>H</Btn>
+            <Btn label="List" onClick={() => linePrefix("- ")}>• List</Btn>
+            <Btn label="Task" onClick={() => linePrefix("- [ ] ")}>☐ Task</Btn>
+            <Btn label="Quote" onClick={() => linePrefix("> ")}>❝</Btn>
+            <Btn label="Code" onClick={() => insert("`", "`", "code")}>{"</>"}</Btn>
+          </div>
+        </>
+      ) : (
+        <div
+          className="prose-md min-h-0 flex-1 overflow-auto p-4" dir="auto"
+          onClick={(e) => {
+            const a = (e.target as HTMLElement).closest("a");
+            if (!a) return;
+            const w = a.getAttribute("data-wiki");
+            if (w) { e.preventDefault(); onOpenTitle(w); }
+            else { a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener noreferrer"); }
+          }}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      )}
+    </div>
+  );
+}
