@@ -23,8 +23,8 @@ button { touch-action: manipulation; }
 .prose-md pre { background: #151515; padding: .8rem; border-radius: 8px; overflow-x: auto; margin: .7rem 0; }
 .prose-md pre code { background: none; padding: 0; }
 .prose-md a { color: #a78bfa; text-decoration: underline; }
-.prose-md a.wikilink { text-decoration: none; border-bottom: 1px dashed #a78bfa; }
-.prose-md a.wikilink.missing { color: #f59e8b; border-bottom-color: #f59e8b; }
+.prose-md .wikilink { color: #a78bfa; cursor: pointer; border-bottom: 1px dashed #a78bfa; }
+.prose-md .wikilink.missing { color: #f59e8b; border-bottom-color: #f59e8b; }
 .prose-md hr { border-color: #363636; margin: 1rem 0; }
 .prose-md table { border-collapse: collapse; display: block; overflow-x: auto; }
 .prose-md th, .prose-md td { border: 1px solid #363636; padding: .35rem .6rem; }

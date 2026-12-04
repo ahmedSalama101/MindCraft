@@ -4,7 +4,7 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 
 **Live app:** https://ahmedsalama101.github.io/MDCraft/
 
-## What works in v0.2
+## What works in v0.3
 
 - Markdown editor with a phone-friendly toolbar (links, bold, italic, heading, list, task, quote, code) and a Read mode (GFM: tables, task lists, code blocks)
 - Notes and nested folders (`Work/Ideas`), move a note between folders
@@ -21,7 +21,11 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 
 ## Privacy of the AI features
 
-There is no MDCraft server. Your API key is stored only in this browser's localStorage and goes only to the provider you choose. Notes leave your device only when you ask a question or run an action, and only the notes picked by the local search (up to 6, trimmed) or the note you are working on. The answer shows which notes were sent.
+There is no MDCraft server. Your API key is stored only in this browser (localStorage, or sessionStorage if you uncheck "Remember the key on this device") and goes only to the provider you choose. Requests to any host outside the allowlist in `lib/allowed-hosts.json` are refused before the key is sent. Notes leave your device only when you ask a question or run an action, and only the notes picked by the local search (up to 6, trimmed) or the note you are working on. The answer shows which notes were sent.
+
+## Security
+
+Hardened in v0.3: strict Content-Security-Policy injected at build time, all markdown sanitized through one DOMPurify path (raw HTML escaped, images blocked, links restricted to `http(s)`/`mailto`), untrusted imports and stored data validated field by field, API key restricted to an allowlist of https provider hosts with an optional session-only mode, and an "Erase all data on this device" control. See [SECURITY.md](SECURITY.md) for the threat model, the exact policy, and what was tested.
 
 ## Not yet built
 

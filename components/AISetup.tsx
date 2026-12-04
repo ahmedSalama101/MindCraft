@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { AIConfig, AIError, DEFAULTS, Provider, complete, hasKey, emptyConfig, saveConfig } from "@/lib/ai";
+import { ALLOWED_HOSTS, AIConfig, AIError, DEFAULTS, Provider, complete, hasKey, emptyConfig, saveConfig } from "@/lib/ai";
 
 export default function AISetup({ cfg, onChange }: { cfg: AIConfig; onChange: (c: AIConfig) => void }) {
   const [draft, setDraft] = useState<AIConfig>(cfg);
@@ -39,7 +39,8 @@ export default function AISetup({ cfg, onChange }: { cfg: AIConfig; onChange: (c
       <label className="block text-xs text-dim">Base URL
         <input value={draft.baseUrl} onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })} autoCapitalize="off" spellCheck={false} className={`${field} mt-1`} />
       </label>
-      {draft.provider === "openai" && <p className="text-xs text-dim">Works with OpenAI and any OpenAI-compatible endpoint (OpenRouter, Groq, Together, a local server) that allows browser requests (CORS).</p>}
+      <label className="flex items-center gap-3 rounded-lg bg-panel px-3 py-3 text-sm"><input type="checkbox" checked={draft.remember} onChange={(e) => setDraft({ ...draft, remember: e.target.checked })} className="accent-[#a78bfa]" />Remember the key on this device<span className="ms-auto text-xs text-dim">{draft.remember ? "saved" : "this session only"}</span></label>
+      {draft.provider === "openai" && <p className="text-xs text-dim">Works with OpenAI-compatible endpoints over https that allow browser requests (CORS). For safety only these hosts are allowed: {ALLOWED_HOSTS.filter((h) => !h.includes("googleapis")).join(", ")}.</p>}
       {draft.provider === "gemini" && <p className="text-xs text-dim">Get a free key at aistudio.google.com/apikey.</p>}
       <div className="flex gap-2">
         <button disabled={busy || !hasKey(draft)} onClick={test} className="flex-1 rounded-lg bg-accent px-4 py-3 font-medium text-black disabled:opacity-40">{busy ? "Testing…" : "Save and test"}</button>

@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
-import { Note, backlinks, norm } from "@/lib/notes";
+import { Note, backlinks, norm, safeFileName } from "@/lib/notes";
 import { renderMarkdown } from "@/lib/markdown";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
@@ -57,7 +57,7 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
   };
   const download = () => {
     const blob = new Blob([note.content], { type: "text/markdown" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${note.title}.md`; a.click(); URL.revokeObjectURL(a.href);
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${safeFileName(note.title)}.md`; a.click(); URL.revokeObjectURL(a.href);
   };
 
   const Btn = ({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) => (
@@ -136,12 +136,11 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
         <div
           className="prose-md min-h-0 flex-1 overflow-auto p-4" dir="auto"
           onClick={(e) => {
-            const a = (e.target as HTMLElement).closest("a");
-            if (!a) return;
-            const w = a.getAttribute("data-wiki");
+            const el = (e.target as HTMLElement).closest("[data-wiki]");
+            const w = el?.getAttribute("data-wiki");
             if (w) { e.preventDefault(); onOpenTitle(w); }
-            else { a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener noreferrer"); }
           }}
+          onKeyDown={(e) => { if (e.key === "Enter") { const w = (e.target as HTMLElement).getAttribute?.("data-wiki"); if (w) onOpenTitle(w); } }}
           dangerouslySetInnerHTML={{ __html: html }}
         />
       )}

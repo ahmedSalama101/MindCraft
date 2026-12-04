@@ -1,5 +1,7 @@
 export type Provider = "openai" | "gemini";
-export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; model: string };
+import hosts from "./allowed-hosts.json";
+export const ALLOWED_HOSTS: string[] = hosts;
+export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; model: string; remember: boolean };
 export type Msg = { role: "user" | "assistant"; content: string };
 
 export const AI_KEY = "mdcraft:ai:v1";
@@ -8,17 +10,31 @@ export const DEFAULTS: Record<Provider, { baseUrl: string; model: string; label:
   gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.5-flash", label: "Google Gemini" },
 };
 
-export const emptyConfig = (): AIConfig => ({ provider: "gemini", apiKey: "", baseUrl: DEFAULTS.gemini.baseUrl, model: DEFAULTS.gemini.model });
+export const emptyConfig = (): AIConfig => ({ provider: "gemini", apiKey: "", baseUrl: DEFAULTS.gemini.baseUrl, model: DEFAULTS.gemini.model, remember: true });
 export const hasKey = (c: AIConfig) => c.apiKey.trim().length > 0;
 
 export function loadConfig(): AIConfig {
-  try {
-    const raw = localStorage.getItem(AI_KEY);
-    if (raw) return { ...emptyConfig(), ...JSON.parse(raw) };
-  } catch { /* ignore */ }
+  for (const store of [sessionStorage, localStorage]) {
+    try {
+      const raw = store.getItem(AI_KEY);
+      if (raw) {
+        const j = JSON.parse(raw);
+        const base = emptyConfig();
+        const provider: Provider = j.provider === "openai" ? "openai" : "gemini";
+        const str = (v: unknown, d: string) => (typeof v === "string" ? v.slice(0, 300) : d);
+        return { provider, apiKey: str(j.apiKey, ""), baseUrl: str(j.baseUrl, DEFAULTS[provider].baseUrl), model: str(j.model, base.model), remember: store === localStorage };
+      }
+    } catch { /* ignore */ }
+  }
   return emptyConfig();
 }
-export function saveConfig(c: AIConfig) { localStorage.setItem(AI_KEY, JSON.stringify(c)); }
+export function saveConfig(c: AIConfig) {
+  const data = JSON.stringify({ provider: c.provider, apiKey: c.apiKey, baseUrl: c.baseUrl, model: c.model });
+  try {
+    if (c.remember) { localStorage.setItem(AI_KEY, data); sessionStorage.removeItem(AI_KEY); }
+    else { sessionStorage.setItem(AI_KEY, data); localStorage.removeItem(AI_KEY); }
+  } catch { /* storage full or blocked */ }
+}
 
 export class AIError extends Error {}
 
@@ -35,6 +51,10 @@ async function readError(res: Response): Promise<string> {
 /** Sends the conversation to the configured provider straight from the browser. No MDCraft server is involved. */
 export async function complete(cfg: AIConfig, system: string, messages: Msg[], signal?: AbortSignal): Promise<string> {
   if (!hasKey(cfg)) throw new AIError("No API key set. Add one in AI settings.");
+  let u: URL;
+  try { u = new URL(cfg.baseUrl.trim()); } catch { throw new AIError("The base URL is not valid."); }
+  if (u.protocol !== "https:") throw new AIError("Only https:// endpoints are allowed, so your key is never sent in plain text.");
+  if (!ALLOWED_HOSTS.includes(u.hostname)) throw new AIError(`${u.hostname} is not on the allowed list. Allowed: ${ALLOWED_HOSTS.join(", ")}. The app's security policy blocks other hosts so a bug can never send your key somewhere else.`);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 90_000);
   signal?.addEventListener("abort", () => ctl.abort());

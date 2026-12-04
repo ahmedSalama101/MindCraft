@@ -4,7 +4,7 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
-import { Note, WELCOME, LINK_RE, findByTitle, norm, snippet, uid, uniqueTitle } from "@/lib/notes";
+import { Note, WELCOME, LINK_RE, findByTitle, norm, snippet, uid, uniqueTitle, sanitizeNotes, sanitizeFolders } from "@/lib/notes";
 
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
 const KEY = "mdcraft:v1";
@@ -26,7 +26,7 @@ export default function App() {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) { const d = JSON.parse(raw); setNotes(d.notes || []); setFolders(d.folders || []); }
+      if (raw) { const d = JSON.parse(raw); setNotes(sanitizeNotes(d.notes)); setFolders(sanitizeFolders(d.folders)); }
       else {
         const now = Date.now();
         const seed = WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i }));
@@ -44,7 +44,7 @@ export default function App() {
 
   useEffect(() => {
     if (!ready) return;
-    const t = setTimeout(() => localStorage.setItem(KEY, JSON.stringify({ notes, folders })), 250);
+    const t = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify({ notes, folders })); } catch { /* quota or blocked */ } }, 250);
     return () => clearTimeout(t);
   }, [notes, folders, ready]);
 
@@ -88,14 +88,22 @@ export default function App() {
   const importAll = async (f: File) => {
     try {
       const text = await f.text();
-      if (f.name.endsWith(".md") || f.name.endsWith(".txt")) { create(f.name.replace(/\.(md|txt)$/, ""), "", text); return; }
+      if (f.name.endsWith(".md") || f.name.endsWith(".txt")) { create(f.name.replace(/\.(md|txt)$/, "").slice(0, 200), "", text.slice(0, 2_000_000)); return; }
+      if (f.size > 20_000_000) throw new Error();
       const d = JSON.parse(text);
-      if (!Array.isArray(d.notes)) throw new Error();
+      if (!d || d.app !== "mdcraft") throw new Error();
       const have = new Set(notes.map((n) => n.id));
-      const add = (d.notes as Note[]).filter((n) => n.id && n.title && !have.has(n.id));
-      setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...(d.folders || [])])));
+      const add = sanitizeNotes(d.notes).filter((n) => !have.has(n.id));
+      setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...sanitizeFolders(d.folders)])));
       alert(`Imported ${add.length} notes`);
     } catch { alert("Could not read that file."); }
+  };
+
+  const eraseAll = async () => {
+    if (!confirm("Erase ALL notes, folders and the saved AI key from this device? This cannot be undone.")) return;
+    try { Object.keys(localStorage).filter((k) => k.startsWith("mdcraft:")).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { /* ignore */ }
+    try { for (const k of await caches.keys()) await caches.delete(k); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* ignore */ }
+    location.reload();
   };
 
   const NoteRow = ({ n }: { n: Note }) => (
@@ -151,6 +159,7 @@ export default function App() {
         <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
         <input ref={fileRef} type="file" accept=".json,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAll(f); e.target.value = ""; }} />
         <p className="pt-3 text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then.</p>
+        <button onClick={eraseAll} className="w-full rounded-lg bg-red-950 px-4 py-3 text-start text-red-300 active:bg-red-900">Erase all data on this device</button>
       </div>
     </div>
   );
