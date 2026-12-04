@@ -2,6 +2,14 @@
 
 All notable changes to this project. Format follows Keep a Changelog; versions follow semantic versioning.
 
+## API 0.2.0 (services/api)
+
+### Added
+- `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me`. Passwords are argon2id; access tokens are short-lived HS256 JWTs; refresh tokens are opaque, stored only as a SHA-256 hash, and rotate on every use so a replayed token fails.
+- API tokens (`POST /tokens`, `GET /tokens`, `DELETE /tokens/{id}`) with `read`/`write`/`admin` scopes, shown once, stored hashed, revoked immediately on delete.
+- Workspaces API (`GET /workspaces`, `POST /workspaces`, `GET|PATCH|DELETE /workspaces/{id}`) behind one `require_workspace()` dependency that enforces membership, role and token scope in one place.
+- Migration `0002_refresh_tokens`; 18 new tests that run against a real Postgres in CI.
+
 ## 0.7.2
 
 ### Changed

@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from api.core.config import get_settings
 from api.core.errors import install_error_handlers
 from api.core.logging import configure_logging
-from api.routers import health
+from api.routers import auth, health, tokens, workspaces
 
 API_PREFIX = "/api/v1"
 
@@ -16,7 +16,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title=settings.app_name,
-        version="0.1.0",
+        version="0.2.0",
         description="MindCraft knowledge API. See docs/API_REFERENCE.md for the contract.",
         docs_url="/docs",
         openapi_url="/openapi.json",
@@ -24,6 +24,9 @@ def create_app() -> FastAPI:
     install_error_handlers(app)
     app.include_router(health.router, prefix=API_PREFIX, tags=["health"])
     app.include_router(health.root_router, tags=["health"])
+    app.include_router(auth.router, prefix=API_PREFIX, tags=["auth"])
+    app.include_router(tokens.router, prefix=API_PREFIX, tags=["tokens"])
+    app.include_router(workspaces.router, prefix=API_PREFIX, tags=["workspaces"])
 
     @app.middleware("http")
     async def request_id(request: Request, call_next):

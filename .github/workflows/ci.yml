@@ -71,6 +71,10 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg://mindcraft:mindcraft@localhost:5432/mindcraft
         run: python -m alembic -c alembic.ini upgrade head
+      - name: API tests against the live database
+        env:
+          DATABASE_URL: postgresql+psycopg://mindcraft:mindcraft@localhost:5432/mindcraft
+        run: python -m pytest -q
       - name: Health is ready with a live database
         env:
           DATABASE_URL: postgresql+psycopg://mindcraft:mindcraft@localhost:5432/mindcraft

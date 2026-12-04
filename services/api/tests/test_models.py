@@ -6,6 +6,7 @@ EXPECTED_TABLES = {
     "workspaces",
     "memberships",
     "api_tokens",
+    "refresh_tokens",
     "notes",
     "tags",
     "note_tags",
