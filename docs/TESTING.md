@@ -35,14 +35,19 @@ The PWA has no automated unit tests and no end-to-end suite in the repository. V
 
 ## Search performance, measured
 
-`services/api/scripts/bench_search.py` seeds a corpus and times real searches through the same function the endpoint uses. The api-postgres CI job runs it on every push and publishes the result as a check annotation named `search-latency`, so the number below is reproducible rather than remembered.
-
-Result on 2026-12-05, GitHub Actions runner, PostgreSQL 16:
-
-```
-notes=10000 queries=50 seed_seconds=1.1 p50_ms=12.1 p95_ms=13.5
-```
+`services/api/scripts/bench_search.py` seeds a corpus and times real searches through the same function the endpoint uses. The api-postgres CI job runs it on every push and publishes the result as a check annotation named `search-latency`, so the numbers below are reproducible rather than remembered.
 
 Corpus: 10,000 notes of about 60 words drawn from 3,016 distinct terms, so a query term appears in roughly 2 percent of notes. The Phase 1 target for p95 was under 200 ms on 10k notes.
 
-An earlier run of the same script measured p95 604 ms. That run's corpus drew its 60 words from a 25-word vocabulary, so nearly every note matched every query and `ts_headline` ran for thousands of rows. It exposed a real inefficiency: snippets were built for every match before the page was cut. Search now ranks and pages first and builds headlines only for the returned page, which is why the current number is 13 ms rather than 604 ms. The slow case is still slow by nature (a query that matches most of the corpus costs more), and that is stated here rather than averaged away.
+Three runs of the same script, GitHub Actions runners, PostgreSQL 16:
+
+| Run | p50 | p95 | What changed |
+| --- | --- | --- | --- |
+| first | 591 ms | 604 ms | snippets built for every match, corpus with a 25-word vocabulary |
+| second | 12.1 ms | 13.5 ms | rank and page first, then build headlines for the page only; realistic corpus |
+| third | 445 ms | 452 ms | nothing changed in search; the same code measured 33 times slower |
+| fourth | 16.0 ms | 17.7 ms | the benchmark now runs `ANALYZE notes` after seeding |
+
+The third run is the interesting one. Nothing in the search code changed between the second and third runs, so the 33x difference was not a regression in the query path: a freshly bulk-inserted table has no statistics, the planner had no idea how many rows matched, and it fell back to a sequential scan. Production tables are kept analysed by autovacuum; the benchmark now does the same before it starts timing, which is why the fourth run is back in the same range as the second.
+
+Two lessons are recorded here rather than smoothed over. A single benchmark number without the corpus and the table statistics behind it is not evidence. And a query that matches a large share of the corpus is still slow by nature: this number describes normal search, not the worst case.
