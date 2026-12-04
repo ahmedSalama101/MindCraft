@@ -274,7 +274,7 @@ export default function App() {
         <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
         <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
         <input ref={fileRef} type="file" accept=".json,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAll(f); e.target.value = ""; }} />
-        <p className="pt-3 text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then.</p>
+        <p className="pt-3 text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes and folders; attached files stay on this device, so re-attach them after moving to a new phone.</p>
         <button onClick={eraseAll} className="w-full rounded-lg bg-red-950 px-4 py-3 text-start text-red-300 active:bg-red-900">Erase all data on this device</button>
       </div>
     </div>
