@@ -55,9 +55,9 @@ def test_upload_stores_bytes_and_metadata(db_client, storage):
 def test_oversized_file_is_413(db_client, storage, monkeypatch):
     body = register(db_client, "toobig@example.com")
     note = make_note(db_client, body["access_token"], body["workspace_id"])
-    monkeypatch.setenv("MAX_UPLOAD_MB", "0.001")
-    get_settings.cache_clear()
-    response = upload(db_client, body["access_token"], note["id"], "big.png", PNG + b"\x00" * 2048)
+    monkeypatch.setattr(get_settings(), "max_upload_mb", 1)
+    too_big = PNG + b"\x00" * (1024 * 1024)
+    response = upload(db_client, body["access_token"], note["id"], "big.png", too_big)
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "payload_too_large"
 

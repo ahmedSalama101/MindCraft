@@ -41,10 +41,15 @@ def _meta(row: Attachment) -> AttachmentMeta:
 
 
 def _attachment_for(
-    session: Session, principal: Principal, attachment_id: uuid.UUID, *, min_role: str = "viewer"
+    session: Session,
+    principal: Principal,
+    attachment_id: uuid.UUID,
+    *,
+    min_role: str = "viewer",
+    allow_deleted: bool = False,
 ) -> Attachment:
     row = session.get(Attachment, attachment_id)
-    if row is None or row.deleted_at is not None:
+    if row is None or (row.deleted_at is not None and not allow_deleted):
         raise NotFound("Attachment not found")
     workspace = session.get(Workspace, row.workspace_id)
     if workspace is None or workspace.deleted_at is not None:
@@ -129,7 +134,7 @@ def delete_attachment(
     session: Session = Depends(get_session),
     purge: bool = Query(default=False),
 ) -> Response:
-    row = _attachment_for(session, principal, attachment_id, min_role="editor")
+    row = _attachment_for(session, principal, attachment_id, min_role="editor", allow_deleted=purge)
     if not purge:
         row.deleted_at = datetime.now(timezone.utc)
         session.commit()
