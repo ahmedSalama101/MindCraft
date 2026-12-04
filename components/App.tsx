@@ -4,10 +4,12 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
-import { Note, WELCOME, LINK_RE, findByTitle, norm, snippet, uid, uniqueTitle, sanitizeNotes, sanitizeFolders } from "@/lib/notes";
+import { Note, WELCOME, LINK_RE, findByTitle, norm, snippet, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
-const KEY = "mdcraft:v1";
+const KEY = "mindcraft:v1";
+/** Storage keys from releases before the rename, read once so existing notes are not lost. */
+const LEGACY_KEYS = ["mdcraft:v1"];
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 export default function App() {
@@ -25,8 +27,13 @@ export default function App() {
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(KEY);
-      if (raw) { const d = JSON.parse(raw); setNotes(sanitizeNotes(d.notes)); setFolders(sanitizeFolders(d.folders)); }
+      const legacy = LEGACY_KEYS.map((k) => localStorage.getItem(k)).find(Boolean) || null;
+      const raw = localStorage.getItem(KEY) || legacy;
+      if (raw) {
+        const d = JSON.parse(raw);
+        setNotes(migrateBrand(sanitizeNotes(d.notes))); setFolders(sanitizeFolders(d.folders));
+        if (!localStorage.getItem(KEY)) { try { localStorage.setItem(KEY, raw); LEGACY_KEYS.forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ } }
+      }
       else {
         const now = Date.now();
         const seed = WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i }));
@@ -82,8 +89,8 @@ export default function App() {
   }, [q, notes]);
 
   const exportAll = () => {
-    const blob = new Blob([JSON.stringify({ app: "mdcraft", version: 1, notes, folders }, null, 2)], { type: "application/json" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `mdcraft-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+    const blob = new Blob([JSON.stringify({ app: "mindcraft", version: 1, notes, folders }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `mindcraft-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   };
   const importAll = async (f: File) => {
     try {
@@ -91,7 +98,7 @@ export default function App() {
       if (f.name.endsWith(".md") || f.name.endsWith(".txt")) { create(f.name.replace(/\.(md|txt)$/, "").slice(0, 200), "", text.slice(0, 2_000_000)); return; }
       if (f.size > 20_000_000) throw new Error();
       const d = JSON.parse(text);
-      if (!d || d.app !== "mdcraft") throw new Error();
+      if (!d || (d.app !== "mindcraft" && d.app !== "mdcraft")) throw new Error();
       const have = new Set(notes.map((n) => n.id));
       const add = sanitizeNotes(d.notes).filter((n) => !have.has(n.id));
       setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...sanitizeFolders(d.folders)])));
@@ -101,7 +108,7 @@ export default function App() {
 
   const eraseAll = async () => {
     if (!confirm("Erase ALL notes, folders and the saved AI key from this device? This cannot be undone.")) return;
-    try { Object.keys(localStorage).filter((k) => k.startsWith("mdcraft:")).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { /* ignore */ }
+    try { Object.keys(localStorage).filter((k) => k.startsWith("mindcraft:") || LEGACY_KEYS.includes(k)).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { /* ignore */ }
     try { for (const k of await caches.keys()) await caches.delete(k); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* ignore */ }
     location.reload();
   };
@@ -150,7 +157,7 @@ export default function App() {
 
   const settings = (
     <div className="safe-t flex-1 overflow-auto p-5">
-      <h2 className="mb-1 text-xl font-semibold">MDCraft</h2>
+      <h2 className="mb-1 text-xl font-semibold">MindCraft</h2>
       <p className="mb-5 text-sm text-dim">{notes.length} notes · stored only on this device · open source (MIT)</p>
       <div className="space-y-3">
         {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg bg-accent px-4 py-3 font-medium text-black">Install app</button>}
@@ -182,7 +189,7 @@ export default function App() {
 
       <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:border-r md:border-line ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
         <div className="safe-t flex items-center justify-between px-4 pb-2 pt-4">
-          <h1 className="text-lg font-bold tracking-tight">MD<span className="text-accent">Craft</span></h1>
+          <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
           <div className="flex gap-1">
             <button onClick={newFolder} aria-label="New folder" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
             <button onClick={() => create()} aria-label="New note" className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>

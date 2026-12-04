@@ -4,7 +4,9 @@ export const ALLOWED_HOSTS: string[] = hosts;
 export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; model: string; remember: boolean };
 export type Msg = { role: "user" | "assistant"; content: string };
 
-export const AI_KEY = "mdcraft:ai:v1";
+export const AI_KEY = "mindcraft:ai:v1";
+/** Keys used by releases before the rename. Read once so an existing key is not lost. */
+export const LEGACY_AI_KEYS = ["mdcraft:ai:v1"];
 export const DEFAULTS: Record<Provider, { baseUrl: string; model: string; label: string }> = {
   openai: { baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", label: "OpenAI-compatible" },
   gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-3.5-flash-lite", label: "Google Gemini" },
@@ -30,7 +32,7 @@ export const hasKey = (c: AIConfig) => c.apiKey.trim().length > 0;
 export function loadConfig(): AIConfig {
   for (const store of [sessionStorage, localStorage]) {
     try {
-      const raw = store.getItem(AI_KEY);
+      const raw = store.getItem(AI_KEY) || LEGACY_AI_KEYS.map((k) => store.getItem(k)).find(Boolean) || null;
       if (raw) {
         const j = JSON.parse(raw);
         const base = emptyConfig();
@@ -83,7 +85,7 @@ async function readError(res: Response): Promise<AIError> {
   return fail(`Provider error ${res.status}.`);
 }
 
-/** Sends the conversation to the configured provider straight from the browser. No MDCraft server is involved. */
+/** Sends the conversation to the configured provider straight from the browser. No MindCraft server is involved. */
 export async function complete(cfg: AIConfig, system: string, messages: Msg[], signal?: AbortSignal): Promise<string> {
   if (!hasKey(cfg)) throw new AIError("No API key set. Add one in AI settings.");
   let u: URL;

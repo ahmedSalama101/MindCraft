@@ -24,7 +24,7 @@ export default function AISetup({ cfg, onChange }: { cfg: AIConfig; onChange: (c
 
   return (
     <div className="space-y-3 p-4">
-      <p className="text-sm text-dim">Bring your own key. It is stored only in this browser and sent only to the provider you pick, directly from your phone. MDCraft has no server.</p>
+      <p className="text-sm text-dim">Bring your own key. It is stored only in this browser and sent only to the provider you pick, directly from your phone. MindCraft has no server.</p>
       <div className="flex gap-2">
         {(["gemini", "openai"] as Provider[]).map((p) => (
           <button key={p} onClick={() => setProvider(p)} className={`flex-1 rounded-lg px-3 py-3 text-sm ${draft.provider === p ? "bg-accent font-medium text-black" : "bg-panel"}`}>{DEFAULTS[p].label}</button>

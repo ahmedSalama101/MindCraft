@@ -1,10 +1,10 @@
-# MDCraft
+# MindCraft
 
 A local-first markdown notes app in the spirit of Obsidian. It runs in the browser, installs on your phone as a PWA, works offline, and keeps every note on your own device.
 
-**Live app:** https://ahmedsalama101.github.io/MDCraft/
+**Live app:** https://ahmedsalama101.github.io/MindCraft/
 
-## What works in v0.3
+## What works in v0.4
 
 - Markdown editor with a phone-friendly toolbar (links, bold, italic, heading, list, task, quote, code) and a Read mode (GFM: tables, task lists, code blocks)
 - Notes and nested folders (`Work/Ideas`), move a note between folders
@@ -15,17 +15,17 @@ A local-first markdown notes app in the spirit of Obsidian. It runs in the brows
 - Graph view of how your notes link (tap a node to open, drag to move)
 - Local persistence in the browser, offline use through a service worker, installable to the home screen
 - Backup export and import (`.json`), import single `.md` files, download a note as `.md`
-- **Second brain (bring your own key):** Ask your notes in a chat with citations, summarize a note, turn a note into tasks, draft a new note from a prompt plus chosen notes. Works with Google Gemini (free key from aistudio.google.com/apikey; the default model is `gemini-3.5-flash-lite`, and the field is editable) or any OpenAI-compatible endpoint that allows browser (CORS) requests
+- **AI (bring your own key):** Ask your notes in a chat with citations, summarize a note, turn a note into tasks, draft a new note from a prompt plus chosen notes. Works with Google Gemini (free key from aistudio.google.com/apikey; the default model is `gemini-3.5-flash-lite`, and the field is editable) or any OpenAI-compatible endpoint that allows browser (CORS) requests
 - **Related notes** (no key needed): local TF-IDF similarity suggests unlinked notes and inserts the link for you
 - Right-to-left text works (auto text direction), including Arabic
 
 ## Privacy of the AI features
 
-There is no MDCraft server. Your API key is stored only in this browser (localStorage, or sessionStorage if you uncheck "Remember the key on this device") and goes only to the provider you choose. Requests to any host outside the allowlist in `lib/allowed-hosts.json` are refused before the key is sent. Notes leave your device only when you ask a question or run an action, and only the notes picked by the local search (up to 6, trimmed) or the note you are working on. The answer shows which notes were sent.
+There is no MindCraft server. Your API key is stored only in this browser (localStorage, or sessionStorage if you uncheck "Remember the key on this device") and goes only to the provider you choose. Requests to any host outside the allowlist in `lib/allowed-hosts.json` are refused before the key is sent. Notes leave your device only when you ask a question or run an action, and only the notes picked by the local search (up to 6, trimmed) or the note you are working on. The answer shows which notes were sent.
 
 ## Security
 
-Hardened in v0.3: strict Content-Security-Policy injected at build time, all markdown sanitized through one DOMPurify path (raw HTML escaped, images blocked, links restricted to `http(s)`/`mailto`), untrusted imports and stored data validated field by field, API key restricted to an allowlist of https provider hosts with an optional session-only mode, and an "Erase all data on this device" control. See [SECURITY.md](SECURITY.md) for the threat model, the exact policy, and what was tested.
+Hardened in v0.3, renamed to MindCraft in v0.4: strict Content-Security-Policy injected at build time, all markdown sanitized through one DOMPurify path (raw HTML escaped, images blocked, links restricted to `http(s)`/`mailto`), untrusted imports and stored data validated field by field, API key restricted to an allowlist of https provider hosts with an optional session-only mode, and an "Erase all data on this device" control. See [SECURITY.md](SECURITY.md) for the threat model, the exact policy, and what was tested.
 
 ## Not yet built
 
@@ -39,7 +39,7 @@ npm run dev        # http://localhost:3000
 npm run build      # static export in ./out
 ```
 
-For a sub-path deployment such as GitHub Pages: `NEXT_PUBLIC_BASE_PATH=/MDCraft npm run build`.
+For a sub-path deployment such as GitHub Pages: `NEXT_PUBLIC_BASE_PATH=/MindCraft npm run build`.
 
 ## Stack
 

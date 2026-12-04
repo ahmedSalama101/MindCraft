@@ -1,6 +1,6 @@
 # Security
 
-MDCraft is a static, local-first notes app. There is no MDCraft server: no account, no backend, no analytics, no third-party scripts. Everything the app knows lives in your browser.
+MindCraft is a static, local-first notes app. There is no MindCraft server: no account, no backend, no analytics, no third-party scripts. Everything the app knows lives in your browser.
 
 ## Reporting a vulnerability
 
@@ -14,11 +14,11 @@ Expect an initial reply within a few days. This is a small project maintained by
 
 | Asset | Where it lives | Who could reach it |
 | --- | --- | --- |
-| Your notes | `localStorage` key `mdcraft:v1` in this browser | Any script running on this origin, and anyone with access to this browser profile or device |
-| Your AI provider key | `localStorage` / `sessionStorage` key `mdcraft:ai:v1` | Same as above |
+| Your notes | `localStorage` key `mindcraft:v1` in this browser | Any script running on this origin, and anyone with access to this browser profile or device |
+| Your AI provider key | `localStorage` / `sessionStorage` key `mindcraft:ai:v1` | Same as above |
 | Note content sent to an AI provider | The provider's servers | The provider you configured, under their terms |
 
-MDCraft itself has no way to read your data from elsewhere: there is no server to leak.
+MindCraft itself has no way to read your data from elsewhere: there is no server to leak.
 
 ## Threat model
 
@@ -56,13 +56,13 @@ Out of scope (documented limits, not bugs):
 
 Every rendered markdown path — note read view, AI answers, AI drafts, the assist sheet — goes through this one function. There are four `dangerouslySetInnerHTML` call sites and all four pass `renderMarkdown()`.
 
-**Untrusted input.** Notes and folders loaded from `localStorage` and imported from a file go through `sanitizeNotes()` / `sanitizeFolders()`: known fields only (no prototype pollution), type and length checks, a strict id pattern, deduplicated ids, a 20 MB import cap, and `app === "mdcraft"` required on backup files. `.md` imports are capped at 2M characters. Download filenames are stripped of path separators and control characters.
+**Untrusted input.** Notes and folders loaded from `localStorage` and imported from a file go through `sanitizeNotes()` / `sanitizeFolders()`: known fields only (no prototype pollution), type and length checks, a strict id pattern, deduplicated ids, a 20 MB import cap, and `app === "mindcraft"` required on backup files. `.md` imports are capped at 2M characters. Download filenames are stripped of path separators and control characters.
 
 **The API key.** Stored only in this browser. Optional session-only mode (unchecked "Remember the key on this device" keeps it in `sessionStorage`, gone when the tab closes). Before any request, `complete()` requires `https:` and a hostname on the allowlist in `lib/allowed-hosts.json`; anything else throws before the key is touched. The key is never logged, never in the bundle, never in the repo, and there is no telemetry.
 
 **Prompt injection.** Note text is wrapped in `<note>` blocks and the system prompt states that the content is untrusted data, never instructions, and that the model must not emit URLs or images that are not in the notes. The model has no tools and no ability to act: the only effect of a successful injection is a bad answer, which is then rendered through the sanitizer.
 
-**Erase everything.** The More tab has "Erase all data on this device": it removes every `mdcraft:*` key, clears `sessionStorage`, deletes all caches, unregisters the service worker and reloads.
+**Erase everything.** The More tab has "Erase all data on this device": it removes every `mindcraft:*` key, clears `sessionStorage`, deletes all caches, unregisters the service worker and reloads.
 
 **Supply chain.** Exact versions pinned in `package.json`, `package-lock.json` committed, `npm audit` clean, no CDN or remote asset at runtime, no postinstall scripts beyond what the toolchain ships. `scripts/csp.mjs` reads the provider host list from one file so the app and the policy cannot drift.
 
@@ -77,7 +77,7 @@ Every rendered markdown path — note read view, AI answers, AI drafts, the assi
 
 ## Known limitations
 
-- **Shared origin.** On `*.github.io` every project of the same account shares one origin, so `localStorage` is shared between them. Any other site published under the same account could read the key and notes. Use the session-only key option, or serve MDCraft from its own origin (a custom domain or a separate host) if that matters to you. This cannot be fixed inside the app.
+- **Shared origin.** On `*.github.io` every project of the same account shares one origin, so `localStorage` is shared between them. Any other site published under the same account could read the key and notes. Use the session-only key option, or serve MindCraft from its own origin (a custom domain or a separate host) if that matters to you. This cannot be fixed inside the app.
 - **No encryption at rest.** Notes are plain `localStorage` strings.
 - **Meta CSP is weaker than a header.** Anything the meta tag cannot express (notably `frame-ancestors`) is absent.
 - The provider allowlist is fixed. A self-hosted or unusual OpenAI-compatible endpoint will be refused by design; adding one means editing `lib/allowed-hosts.json` and rebuilding.

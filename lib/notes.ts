@@ -35,9 +35,9 @@ export function snippet(content: string, q: string, len = 90) {
 
 export const WELCOME: Omit<Note, "id" | "created" | "updated">[] = [
   {
-    title: "Welcome to MDCraft",
+    title: "Welcome to MindCraft",
     folder: "",
-    content: `# Welcome to MDCraft
+    content: `# Welcome to MindCraft
 
 Your notes live **on this device**. They work offline and nothing is uploaded.
 
@@ -61,7 +61,7 @@ console.log("code blocks too");
 Install it: browser menu, then **Add to Home screen**.
 `,
   },
-  { title: "Ideas", folder: "", content: "# Ideas\n\nA place for loose thoughts. Back to [[Welcome to MDCraft]].\n\n- Build something small\n- Write it down\n", },
+  { title: "Ideas", folder: "", content: "# Ideas\n\nA place for loose thoughts. Back to [[Welcome to MindCraft]].\n\n- Build something small\n- Write it down\n", },
   { title: "Reading list", folder: "Projects", content: "# Reading list\n\nSee [[Ideas]] for what to read next.\n" },
 ];
 
@@ -90,3 +90,20 @@ export function sanitizeFolders(raw: unknown): string[] {
   return Array.isArray(raw) ? Array.from(new Set(raw.slice(0, 2000).map(cleanFolder).filter(Boolean))) : [];
 }
 export const safeFileName = (t: string) => t.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 100) || "note";
+
+/** One-time rename of the old seeded welcome note, so an existing install does not keep showing the
+ *  previous app name inside its own data. Only touches a note titled exactly the old seed title. */
+export function migrateBrand(notes: Note[]): Note[] {
+  const OLD = "Welcome to MDCraft";
+  const NEW = "Welcome to MindCraft";
+  const oldNote = notes.find((n) => n.title === OLD);
+  if (!oldNote || notes.some((n) => n.title === NEW)) return notes;
+  const now = Date.now();
+  return notes.map((n) => {
+    let content = n.content;
+    if (n.id === oldNote.id) content = content.replace(/^# Welcome to MDCraft/m, `# ${NEW}`);
+    content = content.replace(/\[\[Welcome to MDCraft(\|[^\]]*)?\]\]/g, (m, alias) => `[[${NEW}${alias || ""}]]`);
+    const title = n.id === oldNote.id ? NEW : n.title;
+    return title === n.title && content === n.content ? n : { ...n, title, content, updated: now };
+  });
+}

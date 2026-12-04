@@ -1,8 +1,8 @@
 {
-  "name": "mdcraft",
-  "version": "0.3.1",
+  "name": "mindcraft",
+  "version": "0.4.0",
   "private": false,
-  "description": "MDCraft: a local-first, Obsidian-style markdown notes app that installs on your phone.",
+  "description": "MindCraft: a local-first, Obsidian-style markdown notes app that installs on your phone.",
   "license": "MIT",
   "scripts": {
     "dev": "next dev",
