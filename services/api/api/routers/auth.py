@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.core.config import get_settings
 from api.core.deps import Principal, get_principal
-from api.core.errors import Conflict
+from api.core.errors import Conflict, RateLimited
+from api.core.rate_limit import client_address, get_limiter, login_keys
 from api.core.security import (
     TokenError,
     create_access_token,
@@ -54,7 +55,17 @@ def _issue_pair(session: Session, user: User) -> TokenPair:
 
 
 @router.post("/register", response_model=TokenPair, status_code=status.HTTP_201_CREATED)
-def register(body: RegisterRequest, session: Session = Depends(get_session)) -> TokenPair:
+def register(body: RegisterRequest, request: Request, session: Session = Depends(get_session)) -> TokenPair:
+    settings = get_settings()
+    if settings.rate_limit_enabled:
+        decision = get_limiter().hit(
+            f"register:request:{client_address(request, settings)}",
+            settings.register_ip_limit,
+            settings.auth_rate_window_seconds,
+        )
+        if not decision.allowed:
+            raise RateLimited(retry_after=decision.retry_after)
+
     existing = session.scalar(select(User).where(User.email == body.email))
     if existing is not None:
         raise Conflict("An account with this email already exists")
@@ -70,10 +81,35 @@ def register(body: RegisterRequest, session: Session = Depends(get_session)) -> 
 
 
 @router.post("/login", response_model=TokenPair)
-def login(body: LoginRequest, session: Session = Depends(get_session)) -> TokenPair:
+def login(body: LoginRequest, request: Request, session: Session = Depends(get_session)) -> TokenPair:
+    settings = get_settings()
+    limiter = get_limiter()
+    request_key = account_key = ""
+    if settings.rate_limit_enabled:
+        request_key, account_key = login_keys(request, body.email, settings)
+        decision = limiter.hit(request_key, settings.login_ip_limit, settings.auth_rate_window_seconds)
+        if not decision.allowed:
+            raise RateLimited(retry_after=decision.retry_after)
+        # Checked before the account is read, and keyed by address as well as account, so a lock
+        # reveals nothing about whether the account exists and cannot be used to lock a user out.
+        locked = limiter.locked_for(account_key)
+        if locked:
+            raise RateLimited(retry_after=locked)
+
     user = session.scalar(select(User).where(User.email == body.email))
     if user is None or not verify_password(body.password, user.password_hash):
+        if settings.rate_limit_enabled:
+            decision = limiter.failure(
+                account_key,
+                settings.login_account_failure_limit,
+                settings.auth_rate_window_seconds,
+                settings.login_lockout_seconds,
+            )
+            if not decision.allowed:
+                raise RateLimited(retry_after=decision.retry_after)
         raise TokenError("Email or password is incorrect")
+    if settings.rate_limit_enabled:
+        limiter.clear_key(account_key)
     if needs_rehash(user.password_hash or ""):
         user.password_hash = hash_password(body.password)
     return _issue_pair(session, user)

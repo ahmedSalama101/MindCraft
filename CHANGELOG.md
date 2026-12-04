@@ -2,6 +2,14 @@
 
 All notable changes to this project. Format follows Keep a Changelog; versions follow semantic versioning.
 
+## API 0.3.0 (services/api)
+
+### Added
+- Rate limiting and lockout on the auth endpoints. `POST /auth/login` is limited per client address, and repeated wrong passwords lock that address and account pair for a configurable window, answering `429` with `Retry-After`. `POST /auth/register` is limited per address. The lock is keyed by caller and account together and checked before the account is read, so it cannot be used to lock a real user out or to learn whether an account exists. Limits are set by environment (`LOGIN_IP_LIMIT`, `LOGIN_ACCOUNT_FAILURE_LIMIT`, `LOGIN_LOCKOUT_SECONDS`, `REGISTER_IP_LIMIT`, `AUTH_RATE_WINDOW_SECONDS`) and can be switched off with `RATE_LIMIT_ENABLED=false`.
+- CORS is configured by `CORS_ORIGINS`, an explicit list of origins. No wildcard is accepted while credentials are allowed, and preflight is answered for listed origins only.
+- A security headers middleware adds `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` and a `frame-ancestors 'none'` policy to every response, including errors, without changing any JSON body. `Strict-Transport-Security` is sent only over HTTPS or behind a trusted proxy (`TRUST_PROXY_HEADERS=true`).
+- 30 new tests: 23 run without a database (limiter windows and lockouts, headers, CORS), 7 run against a real Postgres in CI (lockout, reset, register limit, per-address isolation, limits off).
+
 ## API 0.2.0 (services/api)
 
 ### Added

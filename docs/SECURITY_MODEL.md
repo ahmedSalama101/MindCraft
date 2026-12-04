@@ -28,7 +28,8 @@ Notes and attachments (private user content), AI provider keys, API tokens, pass
 | Path traversal | attachment names, storage keys | server-generated storage keys, original name kept as metadata only |
 | Malicious upload | attachment | size cap, magic-byte sniffing, content type allowlist, served with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff` |
 | Credential theft | token in logs | tokens hashed at rest, never logged, redacted in errors |
-| Rate abuse | AI endpoints | per-token limits, per-workspace daily budget |
+| Rate abuse | login and register | per-address request limits, lockout after repeated failures keyed by caller and account, `429` with `Retry-After`, counters in the API process |
+| Rate abuse | AI endpoints | per-token limits, per-workspace daily budget (planned) |
 | Data loss | device wipe | export with attachments, documented restore, server backup with pg_dump |
 | Supply chain | dependency | pinned versions, lockfile committed, audit in CI, no postinstall scripts from untrusted packages |
 | Model data leakage | sending private notes to a provider | user chooses provider and key, per-note AI access flag, no provider-side retention assumed beyond their terms, clear warning in setup |

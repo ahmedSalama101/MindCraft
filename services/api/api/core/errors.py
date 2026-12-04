@@ -46,6 +46,17 @@ class Invalid(AppError):
     code = "invalid_input"
 
 
+class RateLimited(AppError):
+    """Too many attempts. `Retry-After` tells the caller how many seconds to wait."""
+
+    status_code = 429
+    code = "rate_limited"
+
+    def __init__(self, message: str = "Too many attempts. Try again later.", *, retry_after: int) -> None:
+        super().__init__(message, details={"retry_after": retry_after})
+        self.retry_after = retry_after
+
+
 def _clean_validation_errors(errors: list[dict]) -> list[dict]:
     """Pydantic puts the raised exception itself in ctx, which is not JSON. Keep the readable parts."""
     cleaned = []
@@ -63,7 +74,15 @@ def _body(code: str, message: str, details: dict | None = None) -> dict:
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content=_body(exc.code, exc.message, exc.details))
+        headers = {}
+        retry_after = getattr(exc, "retry_after", None)
+        if retry_after:
+            headers["Retry-After"] = str(retry_after)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=_body(exc.code, exc.message, exc.details),
+            headers=headers,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
