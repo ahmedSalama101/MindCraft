@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
-import { Note, backlinks, norm, safeFileName } from "@/lib/notes";
+import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
 import { renderMarkdown } from "@/lib/markdown";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
@@ -33,7 +33,7 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
   const [outline, setOutline] = useState(false);
-  const [title, setTitle] = useState(note.title);
+  const [title, setTitle] = useState(editableTitle(note.title, note.content));
   const ta = useRef<HTMLTextAreaElement>(null);
   const filePick = useRef<HTMLInputElement>(null);
   const back = useMemo(() => backlinks(notes, note), [notes, note]);
@@ -98,7 +98,7 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
       <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2">
         <button onClick={onBack} aria-label="Back" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:hidden">←</button>
         <input
-          value={title} dir="auto" aria-label="Note title"
+          value={title} dir="auto" aria-label="Note title" placeholder="Untitled"
           onChange={(e) => setTitle(e.target.value)}
           onBlur={() => { if (title.trim() && title !== note.title) onRename(title.trim()); else setTitle(note.title); }}
           onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
