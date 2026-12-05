@@ -259,3 +259,25 @@ describe("a backup that lists the same note id twice", () => {
     expect(parsed.keptDuplicates).toEqual([{ title: "Ideas" }]);
   });
 });
+
+describe("a file that claims a note is a copy", () => {
+  it("strips the provenance fields, so a real import is not mistaken for a repeat", () => {
+    const v1 = JSON.stringify({
+      app: "mindcraft",
+      version: 1,
+      notes: [{
+        id: "abcd1234",
+        title: "Claiming to be a copy",
+        content: "the real text",
+        importedFrom: "realnote",
+        importedHash: "a".repeat(64),
+        importedLength: 13,
+      }],
+    });
+    const parsed = parseBackup(v1);
+    expect(parsed.notes).toHaveLength(1);
+    expect(parsed.notes[0].importedFrom).toBeUndefined();
+    expect(parsed.notes[0].importedHash).toBeUndefined();
+    expect(parsed.notes[0].importedLength).toBeUndefined();
+  });
+});

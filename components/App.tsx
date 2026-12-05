@@ -370,14 +370,19 @@ export default function App() {
         } catch { /* one bad file must not lose the rest of the backup */ }
       }
       if (restored) await loadAllUrls();
-      const { added: add, keptBoth, alreadyImported } = adoptIncoming(notes, parsed.notes, Date.now());
+      const { added: add, keptBoth, keptFileCopies, restored: backFromTrash, alreadyImported } = adoptIncoming(notes, parsed.notes, Date.now());
       if (Object.keys(parsed.revisions).length) await importRevisions(parsed.revisions).catch(() => 0);
-      setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
+      const back = new Map(backFromTrash.map((n) => [n.id, n]));
+      setNotes((p) => [...add, ...p.map((n) => back.get(n.id) ?? n)]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
       const skipped = parsed.skippedFiles + (parsed.files.length - restored);
       const kept = keptSeparately ? ` (${keptSeparately} files were already here, so the incoming copy was kept under a new id)` : "";
-      const dup = parsed.keptDuplicates;
+      // one report per note, and each says which case it was
+      const dup = keptFileCopies;
       const dupText = dup.length
-        ? ` (${dup.length} ${dup.length === 1 ? "note in the file shared" : "notes in the file shared"} an id with another: ${dup.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${dup.length > 3 ? " and more" : ""} - the extra ones are kept as copies)`
+        ? ` (${dup.length} ${dup.length === 1 ? "note in the file shared" : "notes in the file shared"} an id with another: ${dup.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${dup.length > 3 ? " and more" : ""})`
+        : "";
+      const backText = backFromTrash.length
+        ? ` (${backFromTrash.length} ${backFromTrash.length === 1 ? "note" : "notes"} you had deleted ${backFromTrash.length === 1 ? "was" : "were"} put back from the trash: ${backFromTrash.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${backFromTrash.length > 3 ? " and more" : ""})`
         : "";
       const bothNotes = keptBoth.length
         ? ` (${keptBoth.length} ${keptBoth.length === 1 ? "note was" : "notes were"} already on this device, so both copies are kept: ${keptBoth.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${keptBoth.length > 3 ? " and more" : ""})`
@@ -393,7 +398,7 @@ export default function App() {
       ].join(", ");
       const skippedNotes = parsed.noteSkips.length ? ` (${parsed.noteSkips.length} of ${parsed.noteCount} notes not imported: ${skipText})` : "";
       const alreadyText = alreadyImported ? ` (${alreadyImported} already imported, so not added again)` : "";
-      alert(`Imported ${add.length} notes${alreadyText}${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}${skippedNotes}${dupText}${bothNotes}${kept}`);
+      alert(`Imported ${add.length} notes${alreadyText}${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}${skippedNotes}${dupText}${bothNotes}${backText}${kept}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
 

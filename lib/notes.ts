@@ -121,6 +121,10 @@ export type SanitizeOptions = {
    *  fresh id. Only parseBackup passes this. A load never does: a repeated id in stored data is a broken
    *  record, and importing a copy of a broken record is not a favour. */
   keepDuplicateIds?: boolean;
+  /** An import never believes a file about its own provenance: importedFrom, importedHash and
+   *  importedLength are dropped on the way in, so only adoptIncoming can mark a note as a copy. A file
+   *  that claimed to be a copy of something would otherwise make a real import look already done. */
+  stripProvenance?: boolean;
 };
 
 /** Validates untrusted data (storage, imported files) and reports what it refused.
@@ -178,9 +182,10 @@ export function sanitizeNotesWithReport(
     // never slice: a note read from storage comes back whole, so a load cannot shorten what is stored
     // importedFrom records which note in a backup this row is a kept copy of, so importing the same
     // file again does not add a second copy of it
-    const importedFrom = typeof o.importedFrom === "string" && IMPORTED_FROM_RE.test(o.importedFrom) ? o.importedFrom : undefined;
-    const importedHash = typeof o.importedHash === "string" && CONTENT_HASH_RE.test(o.importedHash) ? o.importedHash : undefined;
-    const importedLength = typeof o.importedLength === "number" && Number.isInteger(o.importedLength) && o.importedLength >= 0 ? o.importedLength : undefined;
+    const keepProvenance = !opts.stripProvenance;
+    const importedFrom = keepProvenance && typeof o.importedFrom === "string" && IMPORTED_FROM_RE.test(o.importedFrom) ? o.importedFrom : undefined;
+    const importedHash = keepProvenance && typeof o.importedHash === "string" && CONTENT_HASH_RE.test(o.importedHash) ? o.importedHash : undefined;
+    const importedLength = keepProvenance && typeof o.importedLength === "number" && Number.isInteger(o.importedLength) && o.importedLength >= 0 ? o.importedLength : undefined;
     notes.push({
       id, title, folder: cleanFolder(o.folder), content, created: n(o.created), updated: n(o.updated),
       ...(deletedAt ? { deletedAt } : {}), ...(importedFrom ? { importedFrom } : {}),
@@ -270,7 +275,18 @@ export function contentHash(text: string) {
   return Array.from(h, (x) => x.toString(16).padStart(8, "0")).join("");
 }
 
-export type ImportAdoption = { added: Note[]; keptBoth: Note[]; alreadyImported: number };
+export type ImportAdoption = {
+  /** Notes added to the device. */
+  added: Note[];
+  /** Copies kept because the device already had a note under that id. */
+  keptBoth: Note[];
+  /** Copies kept because the file itself listed the id twice. */
+  keptFileCopies: Note[];
+  /** Notes that were in the trash and are back because the file asked for them again. */
+  restored: Note[];
+  /** Notes this file already put here, which add nothing. */
+  alreadyImported: number;
+};
 
 /** The id a copy gets: derived from the note it came from, its text hash and its length, so the same
  *  incoming version always lands on the same id instead of a new random one on every parse. */
@@ -284,26 +300,43 @@ function copyId(sourceId: string, hash: string, length: number, taken: Map<strin
 
 /** Works out what an import does with each note in a file, without touching the device.
  *
- *  Three outcomes, checked in this order:
+ *  Outcomes, checked in this order:
  *  1. A copy of this exact incoming version is already here (same source id, same text hash, same
- *     length), so there is nothing to add. This runs first, before any id is looked at, so a file
- *     imported twice, three times or ten times settles at the same notes.
+ *     length). If that copy is in the trash it is put back and reported, because the person deleted it
+ *     and has now asked for that file again. Otherwise there is nothing to add.
  *  2. The id is free on the device: the note is adopted unchanged.
- *  3. The device already has a note under that id. If that note is identical, there is nothing to add;
- *     otherwise the local note keeps its id, title and content and the incoming one is added as a copy
- *     under a derived id, with a title carrying IMPORTED_COPY_MARK made unique against the device.
- */
+ *  3. The device already has a note under that id. If it is identical, nothing is added (or it comes back
+ *     from the trash); otherwise both are kept and the incoming note becomes a copy under a derived id
+ *     with a title carrying IMPORTED_COPY_MARK, made unique against the device.
+ *  A collision with a note added earlier in this same file is reported separately from a collision with
+ *  the device, so the import can say which case it was. */
 export function adoptIncoming(local: Note[], incoming: Note[], now: number): ImportAdoption {
   const all = [...local];
   const taken = new Map(all.map((n) => [n.id, n] as const));
+  const onDevice = new Set(local.map((n) => n.id));
   const added: Note[] = [];
   const keptBoth: Note[] = [];
+  const keptFileCopies: Note[] = [];
+  const restored: Note[] = [];
   let alreadyImported = 0;
+
+  const backFromTrash = (note: Note) => {
+    const back: Note = { ...note, deletedAt: undefined, updated: now };
+    const at = all.findIndex((n) => n.id === note.id);
+    if (at >= 0) all[at] = back;
+    taken.set(back.id, back);
+    restored.push(back);
+  };
+
   for (const rec of incoming) {
     const hash = contentHash(rec.content);
     const length = rec.content.length;
     const kept = all.find((n) => n.importedFrom === rec.id && n.importedHash === hash && n.importedLength === length);
-    if (kept) { alreadyImported++; continue; }
+    if (kept) {
+      if (kept.deletedAt !== undefined) backFromTrash(kept);
+      else alreadyImported++;
+      continue;
+    }
     const same = taken.get(rec.id);
     if (!same) {
       all.push(rec);
@@ -312,7 +345,8 @@ export function adoptIncoming(local: Note[], incoming: Note[], now: number): Imp
       continue;
     }
     if (same.title === rec.title && same.content === rec.content && same.folder === rec.folder) {
-      alreadyImported++;
+      if (same.deletedAt !== undefined) backFromTrash(same);
+      else alreadyImported++;
       continue;
     }
     const id = copyId(rec.id, hash, length, taken);
@@ -323,7 +357,8 @@ export function adoptIncoming(local: Note[], incoming: Note[], now: number): Imp
     all.push(copy);
     taken.set(id, copy);
     added.push(copy);
-    keptBoth.push(copy);
+    if (onDevice.has(rec.id)) keptBoth.push(copy);
+    else keptFileCopies.push(copy);
   }
-  return { added, keptBoth, alreadyImported };
+  return { added, keptBoth, keptFileCopies, restored, alreadyImported };
 }

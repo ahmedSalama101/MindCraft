@@ -387,3 +387,37 @@ describe("a repeated id inside one file", () => {
     expect(imported.keptCopies).toEqual([{ title: "Ideas" }]);
   });
 });
+
+describe("what an import says about a collision", () => {
+  it("says whether a collision came from the device or from inside the file", () => {
+    const file = [mk({ id: "a1", title: "X", content: "one" }), mk({ id: "a1", title: "X", content: "two" })];
+    const empty = adoptIncoming([], file, 99);
+    expect(empty.keptBoth).toHaveLength(0);
+    expect(empty.keptFileCopies).toHaveLength(1);
+
+    const local = [mk({ id: "a1", title: "X", content: "on the phone" })];
+    const one = adoptIncoming(local, [mk({ id: "a1", title: "X", content: "one" })], 99);
+    expect(one.keptBoth).toHaveLength(1);
+    expect(one.keptFileCopies).toHaveLength(0);
+  });
+
+  it("puts a copy back from the trash instead of adding a second one or doing nothing", () => {
+    const local = [mk({ id: "a1", title: "X", content: "on the phone" })];
+    const first = adoptIncoming(local, [mk({ id: "a1", title: "X", content: "from the file" })], 99);
+    const trashed = { ...first.added[0], deletedAt: 500 };
+    const again = adoptIncoming([...local, trashed], [mk({ id: "a1", title: "X", content: "from the file" })], 100);
+    expect(again.added).toHaveLength(0);
+    expect(again.restored).toHaveLength(1);
+    expect(again.restored[0].id).toBe(trashed.id);
+    expect(again.restored[0].deletedAt).toBeUndefined();
+    expect(again.alreadyImported).toBe(0);
+  });
+
+  it("puts a trashed note back when the file has the same note by id", () => {
+    const local = [mk({ id: "a1", title: "X", content: "same text", deletedAt: 500 })];
+    const out = adoptIncoming(local, [mk({ id: "a1", title: "X", content: "same text" })], 100);
+    expect(out.added).toHaveLength(0);
+    expect(out.restored).toHaveLength(1);
+    expect(out.restored[0].deletedAt).toBeUndefined();
+  });
+});

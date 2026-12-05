@@ -118,7 +118,7 @@ export function parseBackup(text: string): ParsedBackup {
   const revisions = version === 3 ? sanitizeRevisions(d.revisions) : {};
   // an import refuses a note it cannot hold instead of keeping a shortened copy of it, and keeps both
   // notes when the file lists the same id twice rather than dropping one without saying which
-  const notesReport = sanitizeNotesWithReport(d.notes, { refuseOversized: true, keepDuplicateIds: true });
+  const notesReport = sanitizeNotesWithReport(d.notes, { refuseOversized: true, keepDuplicateIds: true, stripProvenance: true });
   return {
     version,
     notes: notesReport.notes,
