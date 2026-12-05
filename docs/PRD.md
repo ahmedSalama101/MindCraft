@@ -20,7 +20,7 @@ Secondary: developers and researchers who want a self-hosted knowledge base with
 ## 3. Constraints that shape every decision
 
 1. The owner has no laptop. Every user-facing flow must work on a 390px wide touch screen first.
-2. The live app is a static site on GitHub Pages. It must keep working with no server, no account and no network beyond the first load. **[EXISTS]**
+2. The live app is a static site on Vercel, the canonical origin (https://mindcraft-topaz.vercel.app/). It must keep working with no server, no account and no network beyond the first load. **[EXISTS]**
 3. Any server component is optional and self-hosted by whoever wants it. The owner must never be required to run anything. **[PLANNED]**
 4. Data belongs to the user: plain files out (Markdown, JSON backup with attachments), no lock-in, no telemetry.
 5. AI is bring-your-own-key. No provider is hard-coded into core logic. **[EXISTS for chat; PLANNED for embeddings]**

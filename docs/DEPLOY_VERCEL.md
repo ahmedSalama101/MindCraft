@@ -1,11 +1,11 @@
 # Deploy the PWA on Vercel
 
-Status: prepared 2026-12-05. Nothing here has been run against a live Vercel or Neon account yet; what was
-verified locally is listed at the end.
+Status: live. The Vercel project is deployed and is the canonical origin, https://mindcraft-topaz.vercel.app/.
+What was verified locally is listed at the end. The Neon part below has not been created yet.
 
-This is the first step of the hosting plan. It serves the same static export that runs on GitHub Pages from
-Vercel instead, with real HTTP security headers. The app still needs no server, no account and no database,
-and every note stays in the browser.
+It serves the static export from Vercel, the canonical origin, with real HTTP security headers. The GitHub Pages
+copy it replaced is retired (see [DEPLOYMENT.md](DEPLOYMENT.md)). The app still needs no server, no account and
+no database, and every note stays in the browser.
 
 The Neon part is here because it is free and takes a minute, and it creates the database the next step will
 use. Nothing in this step connects to it or writes to it.
@@ -33,7 +33,7 @@ account is created.
 | File | What it does |
 | --- | --- |
 | `vercel.json` | Committed build settings and headers. Generated, never hand-edited. |
-| `scripts/csp-policy.mjs` | The one policy shared by the meta tag (GitHub Pages) and the HTTP header (Vercel), so they cannot drift. |
+| `scripts/csp-policy.mjs` | The one policy shared by the meta tag injected into every page and the HTTP header, so the two cannot drift. |
 | `scripts/headers.mjs` | Writes `vercel.json` from a root build; `--check` fails when the committed file no longer matches. |
 | `package.json` | `headers:write` and `headers:check`, and `engines.node: 22.x` so Vercel and CI build on the same Node. |
 | `.github/workflows/ci.yml` | The `vercel` job builds with no base path and runs `headers:check` on every push. |
@@ -81,7 +81,7 @@ missing HSTS header there as a failure of this configuration.
 
 | Name | Value on Vercel | Why |
 | --- | --- | --- |
-| `NEXT_PUBLIC_BASE_PATH` | Do not add it, or leave it empty | The app is served at the domain root. `/MindCraft` is only for the GitHub Pages sub-path. Setting it on Vercel produces a blank page. |
+| `NEXT_PUBLIC_BASE_PATH` | Do not add it, or leave it empty | The app is served at the domain root. `/MindCraft` was only for the retired GitHub Pages sub-path. Setting it on Vercel produces a blank page. |
 | `DATABASE_URL` | Not in this project | It belongs to the API project when the API is deployed, is server-side only, and is never prefixed `NEXT_PUBLIC_`. |
 
 There is nothing to paste into the repository and no secret involved in this deploy. The AI key is typed into
@@ -99,8 +99,8 @@ from `scripts/headers.mjs`.
    **Adjust GitHub App Permissions** and tick the repository, then come back.
 3. Confirm the settings: Framework Preset **Other**, Root Directory **./**, Install Command **npm ci**, Build
    Command **npm run build**, Output Directory **out**. Leave Environment Variables empty.
-4. Choose **Deploy** and wait about a minute. The production URL looks like
-   `https://mindcraft-<random>.vercel.app`.
+4. Choose **Deploy** and wait about a minute. The production URL is
+   `https://mindcraft-topaz.vercel.app`.
 
 Send back: the production URL, and the build log if the build fails. Nothing else is needed.
 
@@ -139,8 +139,8 @@ On the phone, at the production URL:
 
 ## Rolling back
 
-Vercel keeps every deployment: **Deployments**, pick the previous one, **Promote**. GitHub Pages keeps serving
-https://ahmedsalama101.github.io/MindCraft/ throughout; this is a second host, not a replacement.
+Vercel keeps every deployment: **Deployments**, pick the previous one, **Promote**. Vercel is the only host now:
+the GitHub Pages copy is retired, so there is no second copy to fall back to.
 
 ## What was verified locally, and what was not
 

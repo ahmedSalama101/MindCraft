@@ -15,6 +15,12 @@ All notable changes to this project. Format follows Keep a Changelog; versions f
 - `docs/DEPLOY_VERCEL.md`: the Vercel and Neon signup steps, the environment variables (none required for the PWA), build settings, how to verify the deploy, and how to roll back.
 
 ### Changed
+- Vercel is the canonical origin: https://mindcraft-topaz.vercel.app/. The GitHub Pages copy at
+  https://ahmedsalama101.github.io/MindCraft/ is retired. It last served v0.7.2 and is no longer deployed to, so a
+  link to it is out of date. The README, the deployment notes, the architecture, the PRD and the security notes now
+  name the Vercel origin and say which address is real; the Pages paragraphs stay as the record of what that host
+  could not do (it could set no HTTP response headers). `NEXT_PUBLIC_BASE_PATH` stays supported for anyone hosting
+  the export under a path.
 - `engines.node` is `22.x` so Vercel and CI build on the same Node version.
 
 ## 0.9.0
