@@ -368,6 +368,8 @@ export default function App() {
   const [gFolder, setGFolder] = useState("");
   const [gTag, setGTag] = useState("");
   const [orphans, setOrphans] = useState(false);
+  /** How many links out from the open note the graph shows. 0 is the whole notebook. */
+  const [gDepth, setGDepth] = useState(0);
 
   /** Only the graph tab draws this, and building it scans every note's content, so it is computed only
    *  while the graph is on screen: typing happens on the notes tab, where this now costs nothing. It
@@ -806,9 +808,27 @@ export default function App() {
                 {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
               </select>
               <button onClick={() => setOrphans(!orphans)} className={`rounded-md px-2 py-1.5 ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
+              {/* The local graph: how many links out from the open note to draw. At the size this app
+                  allows, the whole picture is a hairball, and the useful question is "what is around
+                  this note". 0 keeps the whole notebook. */}
+              <label className="flex items-center gap-1 rounded-md bg-panel px-2 py-1.5 text-dim">
+                <span>Depth</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={3}
+                  step={1}
+                  value={gDepth}
+                  onChange={(e) => setGDepth(Number(e.target.value))}
+                  aria-label="Graph depth"
+                  className="w-16"
+                />
+                <span className="w-7 text-center tabular-nums text-ink">{gDepth === 0 ? "All" : gDepth}</span>
+              </label>
             </div>
-            <div className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
-            <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} /></div>
+            {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
+            <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
+            <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} depth={gDepth} /></div>
           </div>
         ) : tab === "settings" ? settings : trashOpen ? (
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />

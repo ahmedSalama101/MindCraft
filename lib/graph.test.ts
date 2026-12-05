@@ -5,11 +5,15 @@ import {
   type GraphNode,
   buildGraph,
   cacheLayout,
+  fitView,
   forgetLayout,
   labelledNodes,
   layoutKey,
+  localGraph,
+  reheat,
   restoreLayout,
   stepSimulation,
+  zoomAt,
 } from "./graph";
 import type { Note } from "./notes";
 
@@ -247,5 +251,108 @@ describe("the layout that survives the tab", () => {
     // Same notes, one more link between them: the shape changed, so the positions are not reused.
     const relinked = [note("a", "A", "[[B]]"), note("b", "B", "[[A]]")];
     expect(layoutKey(buildGraph(relinked))).not.toBe(layoutKey(buildGraph(notes)));
+  });
+});
+
+describe("the local graph", () => {
+  /** a — b — c — d, in one direction only, so an undirected walk has to be what makes it work. */
+  const chain = () =>
+    buildGraph([
+      note("a", "A", "[[B]]"),
+      note("b", "B", "[[C]]"),
+      note("c", "C", "[[D]]"),
+      note("d", "D", ""),
+    ]);
+
+  it("keeps the notes within the given number of links, walking links in both directions", () => {
+    const model = chain();
+    expect(localGraph(model, "b", 1).nodes.map((n) => n.id).sort()).toEqual(["a", "b", "c"]);
+    expect(localGraph(model, "b", 2).nodes.map((n) => n.id).sort()).toEqual(["a", "b", "c", "d"]);
+    expect(localGraph(model, "a", 1).nodes.map((n) => n.id).sort()).toEqual(["a", "b"]);
+  });
+
+  it("keeps only the edges whose two ends are both in the picture", () => {
+    const local = localGraph(chain(), "b", 1);
+    expect(local.edges.map(([a, b]) => [a.title, b.title])).toEqual([
+      ["A", "B"],
+      ["B", "C"],
+    ]);
+  });
+
+  it("is the whole notebook when there is no open note, or no depth", () => {
+    const model = chain();
+    expect(localGraph(model, null, 2)).toBe(model);
+    expect(localGraph(model, "b", 0)).toBe(model);
+  });
+
+  it("puts the subset where the full layout put it, so changing the depth does not throw the picture about", () => {
+    const model = chain();
+    const before = model.nodes.find((n) => n.id === "b")!;
+    before.x = 123;
+    before.y = -45;
+    const after = localGraph(model, "b", 1).nodes.find((n) => n.id === "b")!;
+    expect({ x: after.x, y: after.y }).toEqual({ x: 123, y: -45 });
+    // A copy, not the node itself: see the two cases below for what sharing it cost.
+    expect(after).not.toBe(before);
+  });
+
+  it("hands the view a copy, so dragging in it cannot move the full layout", () => {
+    // The defect this pins: the subset held the same node objects as the full model, a drag simulates
+    // whatever model it is given, and so moving a node in the local view moved it in the whole picture.
+    // Two depth changes were enough to leave the layout thousands of pixels from where it settled.
+    const model = chain();
+    for (const n of model.nodes) { n.x = n.id.charCodeAt(0) * 10; n.y = 0; }
+    const settled = model.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y }));
+    const local = localGraph(model, "b", 1);
+    reheat(local);
+    for (let i = 0; i < 20; i++) stepSimulation(local, GRAPH_DEFAULTS);
+    const after = model.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y }));
+    expect(after, "the full layout must be exactly where it was").toEqual(settled);
+  });
+
+  it("carries no heat of its own, so a depth change is one draw and not a handful of frames", () => {
+    // The loop starts when the model it is handed is hot. A subset inherited the full layout's alpha and
+    // restarted the simulation for a few frames every time the depth changed.
+    expect(localGraph(chain(), "b", 1).alpha).toBe(0);
+  });
+
+  it("gives the same layout back when the depth returns to the whole notebook", () => {
+    const model = chain();
+    const before = model.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y }));
+    // Look at one note, simulate that view, then ask for the whole notebook again.
+    const local = localGraph(model, "b", 1);
+    reheat(local);
+    for (let i = 0; i < 10; i++) stepSimulation(local, GRAPH_DEFAULTS);
+    const back = localGraph(model, "b", 0);
+    expect(back).toBe(model);
+    expect(back.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y }))).toEqual(before);
+  });
+});
+
+describe("the view", () => {
+  it("keeps the point under the fingers still while zooming", () => {
+    const at = { x: 100, y: -40 };
+    const zoomed = zoomAt({ zoom: 1, panX: 0, panY: 0 }, 2, at);
+    expect(zoomed.zoom).toBe(2);
+    // The graph point that was under `at` has to still be under it: screen = pan + world * zoom.
+    expect(zoomed.panX + 100 * zoomed.zoom).toBeCloseTo(at.x, 9);
+    expect(zoomed.panY + -40 * zoomed.zoom).toBeCloseTo(at.y, 9);
+  });
+
+  it("stops at the zoom limits instead of shrinking the graph to nothing", () => {
+    expect(zoomAt({ zoom: 3, panX: 0, panY: 0 }, 4, { x: 0, y: 0 }).zoom).toBe(3);
+    expect(zoomAt({ zoom: 0.2, panX: 0, panY: 0 }, 0.1, { x: 0, y: 0 }).zoom).toBe(0.2);
+  });
+
+  it("fits every node inside the canvas, with a margin", () => {
+    const nodes = [at(-300, -100), at(300, 100)];
+    const view = fitView(nodes, 400, 300, 20);
+    const screens = nodes.map((n) => ({ x: n.x * view.zoom + view.panX, y: n.y * view.zoom + view.panY }));
+    for (const p of screens) {
+      expect(Math.abs(p.x)).toBeLessThanOrEqual(200);
+      expect(Math.abs(p.y)).toBeLessThanOrEqual(150);
+    }
+    // It is the biggest view that still fits: the wider axis sets the scale, so it comes out near the edge.
+    expect(Math.max(...screens.map((p) => Math.abs(p.x)))).toBeGreaterThan(180);
   });
 });

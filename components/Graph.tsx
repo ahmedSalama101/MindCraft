@@ -1,37 +1,58 @@
 "use client";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Note } from "@/lib/notes";
 import {
   GRAPH_DEFAULTS,
   type GraphNode,
+  type GraphView,
+  VIEW_DEFAULTS,
   buildGraph,
   cacheLayout,
+  fitView,
   labelledNodes,
+  localGraph,
   reheat,
   restoreLayout,
   stepSimulation,
+  zoomAt,
 } from "@/lib/graph";
 
 /** The graph view.
  *
- *  The simulation itself lives in `lib/graph.ts`, where it can be measured: at 2,000 notes all-pairs
- *  repulsion was two million distance computations per frame. What is left here is the canvas, the
- *  pointer, and the two rules about when to spend a frame:
+ *  The simulation lives in `lib/graph.ts`, where it can be measured: at 2,000 notes all-pairs repulsion
+ *  was two million distance computations per frame. What is left here is the canvas, the pointer, and
+ *  the rules about what to spend a frame on:
  *
  *  - the loop stops once the layout has stopped moving, and starts again only when something that can
- *    move it happens (a drag, a new set of notes, a resize). A settled graph used to keep animating a
- *    still picture, which on a phone is battery for nothing;
- *  - opening a note no longer rebuilds the layout. `activeId` is read through a ref and the canvas is
- *    redrawn, so looking at a note does not throw the graph across the screen.
+ *    move it happens (a drag, a new set of notes, a resize);
+ *  - opening a note is a repaint, not a rebuild, and the layout outlives the tab: the positions are
+ *    cached on unmount and restored on mount, so coming back shows the picture that was there;
+ *  - `depth` narrows the picture to the notes within that many links of the open one. A global graph at
+ *    the size this app allows is a hairball; the local one is the view that answers a question.
  */
-export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; activeId: string | null; onOpen: (id: string) => void }) {
+export default function Graph({
+  notes,
+  activeId,
+  onOpen,
+  depth = 0,
+}: {
+  notes: Note[];
+  activeId: string | null;
+  onOpen: (id: string) => void;
+  depth?: number;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   /** Read inside the draw and pointer handlers, so a change of active note is a repaint and not a rebuild. */
   const activeRef = useRef(activeId);
-  /** Set by the effect below, called when only the selection changed. */
+  /** The current pan and zoom, read by the frame and written by the controls. */
+  const viewRef = useRef<GraphView>(VIEW_DEFAULTS);
+  /** Set by the effect, called when only the selection or the transform changed. */
   const repaint = useRef<(() => void) | null>(null);
+  /** Fit is only known once the canvas has been measured, so it waits for the first layout. */
+  const fit = useRef<(() => void) | null>(null);
+  const [zoomLabel, setZoomLabel] = useState(100);
 
-  const model = useMemo(() => {
+  const full = useMemo(() => {
     const built = buildGraph(notes);
     // The layout from last time, when this is the same graph: leaving the tab and coming back must show
     // the picture that was there, not the starting ring settled all over again. `restoreLayout` leaves
@@ -39,10 +60,18 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
     restoreLayout(built);
     return built;
   }, [notes]);
+  const model = useMemo(() => localGraph(full, activeId, depth), [full, activeId, depth]);
   const labelled = useMemo(() => labelledNodes(model.nodes, null), [model]);
+  const local = depth > 0 && activeId !== null;
 
-  // The selection is a repaint, not a rebuild: the layout stays where it is and only the colours and
-  // the labels change, so opening a note no longer throws the graph across the screen.
+  const applyView = useCallback((next: GraphView) => {
+    viewRef.current = next;
+    setZoomLabel(Math.round(next.zoom * 100));
+    repaint.current?.();
+  }, []);
+
+  // The selection is a repaint, not a rebuild: the layout stays where it is and only the colours and the
+  // labels change.
   useEffect(() => {
     activeRef.current = activeId;
     repaint.current?.();
@@ -63,8 +92,20 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
     };
 
     let drag: GraphNode | null = null, moved = false, down = { x: 0, y: 0 };
-    const pos = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left - W / 2, y: e.clientY - r.top - H / 2 }; };
-    const hit = (p: { x: number; y: number }) => nodes.find((n) => Math.hypot(n.x - p.x, n.y - p.y) < 14 + n.deg * 1.5) || null;
+    let panning = false;
+    const pinch = new Map<number, { x: number; y: number }>();
+    let pinchSpan = 0;
+    const centre = (e: PointerEvent) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left - W / 2, y: e.clientY - r.top - H / 2 };
+    };
+    /** Screen point (relative to the centre) to graph coordinates, through the current transform. */
+    const toWorld = (p: { x: number; y: number }) => {
+      const v = viewRef.current;
+      return { x: (p.x - v.panX) / v.zoom, y: (p.y - v.panY) / v.zoom };
+    };
+    const hit = (world: { x: number; y: number }) =>
+      nodes.find((n) => Math.hypot(n.x - world.x, n.y - world.y) < (14 + n.deg * 1.5) / viewRef.current.zoom) || null;
 
     // The canvas cannot take a Tailwind class, so it reads the same tokens the rest of the app reads,
     // once per theme change rather than once per frame. Hard-coded hex here was a second palette: it did
@@ -87,21 +128,21 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
       return colours;
     };
 
-    // Three fill colours and one stroke colour, so the frame is drawn in a handful of canvas calls instead
-    // of one per edge and one per node: at 2,000 notes that was 2,000 strokes and 2,000 fills, and the
-    // drawing cost more than the simulation that had just been made linear.
     function draw() {
       const c = palette();
+      const v = viewRef.current;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
-      ctx.translate(W / 2, H / 2);
+      ctx.translate(W / 2 + v.panX, H / 2 + v.panY);
+      ctx.scale(v.zoom, v.zoom);
       const active = activeRef.current;
       ctx.strokeStyle = c.edge;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1 / v.zoom;
       ctx.beginPath();
       for (const [a, b] of edges) { ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
       ctx.stroke();
-      // One path per colour: the nodes that are leaves, the nodes that are hubs, the one that is open.
+      // One path per colour: leaves, hubs, and the one note that is open. At 2,000 notes a call per node
+      // was most of the frame.
       const groups: [string, GraphNode[]][] = [
         [c.leaf, []],
         [c.node, []],
@@ -122,15 +163,16 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
         }
         ctx.fill();
       }
-      ctx.font = "12px system-ui, sans-serif";
+      // A label is the expensive part of a frame and unreadable in a hairball: a large graph labels its
+      // hubs and the note on screen, a small one labels everything. Zoomed far out, no label is legible.
+      ctx.font = `${12 / v.zoom}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.fillStyle = c.label;
       for (const n of nodes) {
-        // A label is the expensive part of a frame and unreadable in a hairball: a large graph labels its
-        // hubs and the note on screen, a small one labels everything.
+        if (v.zoom < 0.45 && nodes.length > 150 && n.id !== active) continue;
         if (!labelled.has(n.id) && n.id !== active) continue;
         const r = 6 + Math.min(8, n.deg * 1.5);
-        ctx.fillText(n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title, n.x, n.y + r + 13);
+        ctx.fillText(n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title, n.x, n.y + r + 13 / v.zoom);
       }
     }
 
@@ -144,8 +186,11 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
       still = meanSpeed <= GRAPH_DEFAULTS.settleSpeed ? still + 1 : 0;
       if (still >= GRAPH_DEFAULTS.settleFrames || drawn >= GRAPH_DEFAULTS.maxFrames) {
         // The layout has stopped moving: the last frame is drawn, so nothing more is asked for until
-        // something that can move it happens.
+        // something that can move it happens. Heat goes to zero, not to its floor: a settled layout that
+        // kept `alphaMin` looked unsettled to the next mount, and every depth change restarted the loop
+        // for a handful of frames that moved the picture for no reason.
         running = false;
+        model.alpha = 0;
         return;
       }
       raf = requestAnimationFrame(frame);
@@ -158,28 +203,75 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
       raf = requestAnimationFrame(frame);
     };
     repaint.current = draw;
+    fit.current = () => {
+      if (!W || !H) return;
+      applyView(fitView(nodes, W, H));
+      draw();
+    };
 
     const onDown = (e: PointerEvent) => {
-      const p = pos(e);
-      drag = hit(p);
+      pinch.set(e.pointerId, centre(e));
+      if (pinch.size === 2) {
+        const [a, b] = [...pinch.values()];
+        pinchSpan = Math.hypot(a.x - b.x, a.y - b.y);
+        drag = null;
+        panning = false;
+        return;
+      }
+      const p = centre(e);
+      const node = hit(toWorld(p));
       moved = false;
       down = p;
-      if (drag) {
+      if (node) {
+        drag = node;
         // A drag is something the person did, so the layout gets its heat back: the rest of the graph
         // makes room for the node being moved.
         reheat(model);
         canvas.setPointerCapture(e.pointerId);
+        start();
+      } else {
+        // Nothing under the finger: drag the picture, not a node.
+        panning = true;
+        canvas.setPointerCapture(e.pointerId);
       }
-      start();
     };
     const onMove = (e: PointerEvent) => {
+      if (pinch.has(e.pointerId)) pinch.set(e.pointerId, centre(e));
+      if (pinch.size === 2) {
+        const [a, b] = [...pinch.values()];
+        const span = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinchSpan > 0 && span > 0) {
+          const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          applyView(zoomAt(viewRef.current, span / pinchSpan, mid));
+          pinchSpan = span;
+          draw();
+        }
+        return;
+      }
+      const p = centre(e);
+      if (panning) {
+        const v = viewRef.current;
+        viewRef.current = { ...v, panX: v.panX + (p.x - down.x), panY: v.panY + (p.y - down.y) };
+        down = p;
+        draw();
+        return;
+      }
       if (!drag) return;
-      const p = pos(e);
       if (Math.hypot(p.x - down.x, p.y - down.y) > 5) moved = true;
-      drag.x = p.x; drag.y = p.y; drag.vx = 0; drag.vy = 0;
+      const world = toWorld(p);
+      drag.x = world.x;
+      drag.y = world.y;
+      drag.vx = 0;
+      drag.vy = 0;
       start();
     };
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
+      pinch.delete(e.pointerId);
+      if (pinch.size < 2) pinchSpan = 0;
+      if (panning) {
+        panning = false;
+        return;
+      }
       if (drag && !moved) onOpen(drag.id);
       // Let go where the finger left it: no force went into it while it was held, and what is left of its
       // velocity goes too, so it does not shoot off the moment it is released.
@@ -190,8 +282,23 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
       drag = null;
       start();
     };
-    canvas.addEventListener("pointerdown", onDown); canvas.addEventListener("pointermove", onMove); canvas.addEventListener("pointerup", onUp);
-    const ro = new ResizeObserver(resize); ro.observe(canvas);
+    const onWheel = (e: WheelEvent) => {
+      // A trackpad pinch arrives as a wheel with ctrlKey set; both are a zoom, and neither may scroll the
+      // page out from under the graph.
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0015);
+      const r = canvas.getBoundingClientRect();
+      const at = { x: e.clientX - r.left - W / 2, y: e.clientY - r.top - H / 2 };
+      applyView(zoomAt(viewRef.current, factor, at));
+      draw();
+    };
+    canvas.addEventListener("pointerdown", onDown);
+    canvas.addEventListener("pointermove", onMove);
+    canvas.addEventListener("pointerup", onUp);
+    canvas.addEventListener("pointercancel", onUp);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    const ro = new ResizeObserver(resize);
+    ro.observe(canvas);
     resize();
     // A layout restored from the last visit is already settled: draw it and leave the loop alone.
     if (model.alpha === 0) draw();
@@ -199,15 +306,41 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
 
     return () => {
       alive = false;
-      cacheLayout(model);
+      cacheLayout(full);
       cancelAnimationFrame(raf);
       ro.disconnect();
       repaint.current = null;
+      fit.current = null;
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("pointercancel", onUp);
+      canvas.removeEventListener("wheel", onWheel);
     };
-  }, [model, labelled, onOpen]);
+  }, [model, labelled, onOpen, full, applyView]);
 
-  return <canvas ref={ref} className="h-full w-full touch-none" />;
+  const zoomBy = (factor: number) => applyView(zoomAt(viewRef.current, factor, { x: 0, y: 0 }));
+
+  return (
+    <div className="relative h-full w-full">
+      <canvas ref={ref} className="h-full w-full touch-none" />
+      <div className="absolute bottom-3 end-3 flex items-center gap-1 rounded-md bg-panel/90 px-1 py-1 text-xs text-dim shadow-sm">
+        <button aria-label="Zoom out" onClick={() => zoomBy(1 / 1.25)} className="rounded px-2 py-1 active:bg-line">−</button>
+        <span aria-live="polite" className="w-10 text-center tabular-nums">{zoomLabel}%</span>
+        <button aria-label="Zoom in" onClick={() => zoomBy(1.25)} className="rounded px-2 py-1 active:bg-line">+</button>
+        <button onClick={() => fit.current?.()} className="rounded px-2 py-1 active:bg-line">Fit</button>
+      </div>
+      {local && (
+        // The badge is positioned with logical properties, so it has to inherit the page direction: a
+        // `dir` on this div would move `start-3` to the other side and drop the badge on top of the zoom
+        // controls in a right-to-left page. The direction fix belongs on the text inside it, where the
+        // numbers were being reordered ("notes within 1 link 2").
+        <div className="absolute bottom-3 start-3 rounded-md bg-panel/90 px-2 py-1 text-xs text-dim shadow-sm">
+          <span dir="auto">
+            <bdi>{model.nodes.length}</bdi> {model.nodes.length === 1 ? "note" : "notes"} within <bdi>{depth}</bdi> {depth === 1 ? "link" : "links"}
+          </span>
+        </div>
+      )}
+    </div>
+  );
 }

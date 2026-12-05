@@ -1,0 +1,145 @@
+import { expect, test } from "@playwright/test";
+import { goToSection, newNote, openApp, openNote, uniqueTitle, waitForWorkspace } from "./helpers";
+
+/**
+ * The graph two ways of looking at it: the whole notebook, and the notes around the one that is open.
+ *
+ * A global graph at the size this app allows is a hairball - every note reaches every other through one
+ * or two links - so the local view is the one that answers "what is around this note". It is also the
+ * view that pairs with the editor: open a note, look at what it touches.
+ *
+ * Zoom and pan are here for the same reason: at 2,000 nodes the interesting part is a few pixels wide.
+ * Both are asserted through what a person can see (the count, the percentage), not through the canvas,
+ * because the canvas has no DOM to ask.
+ */
+test("the local graph shows the notes around the open one, and the zoom controls work", async ({ page }) => {
+  await openApp(page);
+  await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
+
+  // Two leaves and a hub that links to both, so depth 1 around the hub is exactly three notes.
+  const leafA = uniqueTitle("Leaf A");
+  const leafB = uniqueTitle("Leaf B");
+  await newNote(page, leafA, "no links here");
+  await newNote(page, leafB, "no links here either");
+  const hub = uniqueTitle("Hub");
+  await newNote(page, hub, `links out to [[${leafA}]] and [[${leafB}]]`);
+
+  // The hub is the note that is open, so it is the root of the local view.
+  await goToSection(page, "Graph");
+  const depth = page.getByLabel("Graph depth");
+  await expect(depth).toBeVisible();
+
+  // Depth 0 is the whole notebook: no local line, and the canvas is up.
+  await expect(page.locator("canvas")).toBeVisible();
+  await expect(page.getByText(/within \d+ links?/)).toHaveCount(0);
+
+  await depth.fill("1");
+  const local = page.getByText(/within 1 link$/);
+  await expect(local, "the local view has to say what it is showing").toBeVisible();
+  await expect(local).toHaveText("3 notes within 1 link");
+
+  // The leaves link to nothing, so one more link out adds nobody.
+  await depth.fill("2");
+  await expect(page.getByText(/within 2 links$/)).toHaveText("3 notes within 2 links");
+
+  // Zoom is a real transform, and the percentage is what a person can read back.
+  const zoom = page.getByText(/^\d+%$/);
+  await expect(zoom).toHaveText("100%");
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect(zoom, "zooming in has to change the scale, not just the label").toHaveText("125%");
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  await expect(zoom).toHaveText("100%");
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  await expect(zoom).toHaveText("64%");
+
+  // Fit puts the whole local picture back on screen whatever the zoom was.
+  await page.getByRole("button", { name: "Fit" }).click();
+  await expect(zoom).not.toHaveText("64%");
+
+  // Back to the whole notebook.
+  await depth.fill("0");
+  await expect(page.getByText(/within \d+ links?/)).toHaveCount(0);
+});
+
+/** QA measured the depth control as a layout change: every switch restarted the loop and moved the
+ *  picture a little further from where it had settled. The subset is a copy now and carries no heat, so
+ *  switching depth draws once and asks for no frames at all. */
+test("changing the depth does not restart the layout", async ({ page }) => {
+  await openApp(page);
+  await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
+  // A note has to be open for the local view to have a root, and the seeded notes are already linked.
+  await openNote(page, "Welcome to MindCraft");
+
+  // Count every frame the app asks for, from before the graph is opened.
+  await page.evaluate(() => {
+    const state = window as unknown as { __frames?: number };
+    state.__frames = 0;
+    const original = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      state.__frames = (state.__frames ?? 0) + 1;
+      return original(cb);
+    }) as typeof window.requestAnimationFrame;
+  });
+  await goToSection(page, "Graph");
+  await expect(page.locator("canvas")).toBeVisible();
+  // Let the first view finish whatever settling it does.
+  await page.waitForTimeout(1500);
+
+  const before = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
+  const depth = page.getByLabel("Graph depth");
+  await depth.fill("1");
+  await expect(page.getByText(/within 1 link$/)).toBeVisible();
+  await depth.fill("2");
+  await expect(page.getByText(/within 2 links$/)).toBeVisible();
+  await depth.fill("0");
+  await expect(page.getByText(/within \d+ links?/)).toHaveCount(0);
+  await page.waitForTimeout(300);
+  const after = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
+  expect(after - before, "a depth change is a different picture of the same layout, not a simulation").toBe(0);
+});
+
+/** The badge and the count line are English whatever the page direction is. In a right-to-left page the
+ *  bidi algorithm put the trailing numbers in front: "notes within 1 link 2". */
+test("the graph's numbers stay in place in a right-to-left page", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openApp(page);
+  await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
+  await page.evaluate(() => {
+    document.documentElement.dir = "rtl";
+  });
+  await openNote(page, "Welcome to MindCraft");
+  await goToSection(page, "Graph");
+  await page.getByLabel("Graph depth").fill("1");
+
+  const badge = page.getByText(/within 1 link$/);
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText(/^\d+ notes? within 1 link$/);
+  expect(
+    await badge.evaluate((el) => getComputedStyle(el).direction),
+    "the line is English, so it has to be laid out left to right even in a right-to-left page",
+  ).toBe("ltr");
+
+  const counts = page.getByText(/of \d+ notes · tap to open · drag to move/);
+  await expect(counts).toHaveText(/^\d+ of \d+ notes · tap to open · drag to move$/);
+  expect(await counts.evaluate((el) => getComputedStyle(el).direction)).toBe("ltr");
+
+  // The badge sits at the start and the zoom cluster at the end, so in a right-to-left page they swap
+  // sides - but they must not land on top of each other. `dir="auto"` on the positioned badge did exactly
+  // that: it flipped the badge's own direction while the zoom cluster kept the page's, so `start-3` pinned
+  // the badge to the left, over the buttons.
+  const badgeBox = (await badge.boundingBox())!;
+  const zoomBox = (await page.getByRole("button", { name: "Zoom in" }).boundingBox())!;
+  const fitBox = (await page.getByRole("button", { name: "Fit" }).boundingBox())!;
+  const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  expect(overlaps(badgeBox, zoomBox), `the badge must not cover the zoom controls: ${JSON.stringify({ badgeBox, zoomBox })}`).toBe(false);
+  expect(overlaps(badgeBox, fitBox), `the badge must not cover Fit: ${JSON.stringify({ badgeBox, fitBox })}`).toBe(false);
+  // And the badge is on the right, which is the start of a right-to-left page.
+  const viewport = page.viewportSize()!;
+  expect(badgeBox.x + badgeBox.width, "start-3 in a right-to-left page is the right-hand side").toBeGreaterThan(viewport.width / 2);
+
+  // What a person sees, for the record. testInfo.outputPath keeps it inside the run's own directory: an
+  // absolute path from this machine does not exist on a CI runner.
+  await page.screenshot({ path: testInfo.outputPath("graph-rtl-390.png") });
+});
