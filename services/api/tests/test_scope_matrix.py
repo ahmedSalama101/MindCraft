@@ -460,11 +460,17 @@ def test_t4_8_an_unclaimed_session_holds_everything_and_an_unrecognized_claim_ho
 
     world = World(db_client)
     owner_id = uuid.UUID(db_client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"])).json()["id"])
-    session = next(get_session())
-    unclaimed = _session_principal(session, create_access_token(owner_id))
-    assert unclaimed.scopes == ALL_SCOPES
-    bogus = _session_principal(session, create_access_token(owner_id, scopes=["bogus"]))
-    assert bogus.scopes == frozenset()
+    # The generator has to be closed, not just dropped: an open session sits idle in transaction
+    # and its read lock blocks the next case's TRUNCATE, which is what made this file hang.
+    sessions = get_session()
+    try:
+        session = next(sessions)
+        unclaimed = _session_principal(session, create_access_token(owner_id))
+        assert unclaimed.scopes == ALL_SCOPES
+        bogus = _session_principal(session, create_access_token(owner_id, scopes=["bogus"]))
+        assert bogus.scopes == frozenset()
+    finally:
+        sessions.close()
 
 
 def test_t4_9_a_session_token_claiming_read_is_held_to_read_on_the_routes(db_client):
