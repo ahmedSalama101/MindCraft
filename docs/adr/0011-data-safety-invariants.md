@@ -30,6 +30,7 @@ User writing is the product. Phase 1A and 1B change the document model, local st
 - Reviewers block any PR that violates an invariant. QA writes the tests for 3 to 5.
 - Point 9 (export works offline) is verified by reading the code on main (`lib/backup.ts`, `components/App.tsx`, `lib/backup.test.ts`). It has not been run or tested at scale. Do not treat it as tested.
 - Known issues that tests must close: (1) export builds one in-memory JSON with base64 attachments and is untested at thousands of notes or large attachment sets. (2) Import drops untrusted notes and de-duplicates ids with no per-note report to the user. (3) Import behaviour with existing notes (merge or replace) is unverified, and it must never overwrite silently. (4) There is no automatic export before a destructive migration. This one is a gate: the ADR-0008 migration cannot ship without it (step 2a there).
+- Any version bump of the backup format (or any stored shape) must add a fixture for every earlier version and a test that restores each one completely. Reason: `parseBackup` read the files array only for version 2 while `buildBackup` wrote version 3, so a version 3 backup lost every attachment on import until QA found it (fixed on PR #23). A bump without per-version fixtures silently drops whatever the new version added.
 
 ## What this does not decide
 
