@@ -66,6 +66,13 @@ export async function listFiles(): Promise<Attachment[]> {
   return all.map(({ id, name, type, size }) => ({ id, name, type, size }));
 }
 
+/** The file ids a note's text refers to, so deleting a note can release the bytes it was holding. */
+export function attachmentIds(content: string): string[] {
+  const out = new Set<string>();
+  for (const m of content.matchAll(/attach:([A-Za-z0-9_-]+)/g)) out.add(m[1]);
+  return [...out];
+}
+
 export async function removeFile(id: string) {
   await tx("readwrite", (s) => s.delete(id));
   const u = urls.get(id);
