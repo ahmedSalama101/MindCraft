@@ -469,7 +469,17 @@ export default function App() {
   ];
 
   const attachTo = async (id: string, f: File) => {
-    const a = await putFile(f);
+    // Storing the bytes can fail (a full phone, a browser that refuses storage). Nothing may be written
+    // into the note until it has not: a reference to bytes that are not here is a broken note, and the
+    // rejection used to escape unhandled, so the person was told nothing at all.
+    let a: Awaited<ReturnType<typeof putFile>>;
+    try {
+      a = await putFile(f);
+    } catch (err) {
+      setStorageProblem(describeStorageError(err));
+      setToast(`"${f.name}" could not be attached, so the note was left as it was.`);
+      return;
+    }
     const isImg = (f.type || "").startsWith("image/");
     const ref = "attach:" + a.id;
     const md = isImg ? "\n![](" + ref + ")\n" : "\n[" + a.name.replace(/[\[\]]/g, "") + "](" + ref + ")\n";
