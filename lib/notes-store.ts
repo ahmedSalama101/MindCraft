@@ -11,7 +11,6 @@
  */
 import type { Note } from "./notes";
 import {
-  deleteDoc,
   deleteIfRevision,
   docKeys,
   readDoc,
@@ -35,14 +34,35 @@ export type LoadedWorkspace = {
   revs: Record<string, number>;
 };
 
-/** Splits the old snapshot into per-note rows, once. Idempotent: a note already stored on the device wins,
- *  because the row on the device is the one somebody may have been editing. */
-export async function migrateSnapshotToRows(): Promise<void> {
+/** Marks that the old snapshot has been split. The snapshot itself is kept, see below. */
+const MIGRATION_KEY = "migration:snapshot-to-rows";
+
+export type MigrationMarker = { at: number; ids: string[] };
+
+/** Splits the old snapshot into per-note rows, once, and keeps the snapshot.
+ *
+ *  Order matters here, because this is the one place a bug can lose everything a person has:
+ *    1. write one row per note, each in its own transaction,
+ *    2. read every row back and confirm each note is present,
+ *    3. only then write the marker that says the split is done.
+ *  A tab that dies between any two steps leaves no marker, so the next load runs the split again, and every
+ *  step is idempotent because a note already on the device wins over the snapshot.
+ *
+ *  The old document is deliberately NOT removed in this release. This is an offline-first app with a
+ *  service worker, so a person can be running an old cached shell against the new storage: that shell reads
+ *  the old document, and if it were gone it would see an empty notebook and write a fresh one over the real
+ *  notes. Keeping it means an old shell still opens the notes as they were when the split happened. The
+ *  marker is what stops a note deleted since then from being imported back.
+ *
+ *  The service-worker cache version is bumped in the same change, so the update is forced and the frozen
+ *  document is a fallback rather than a second source of truth. It can be dropped a release later. */
+export async function migrateSnapshotToRows(): Promise<MigrationMarker | null> {
+  const done = await readRevisioned<MigrationMarker>(MIGRATION_KEY);
+  if (done) return null;
   const legacy = await readDoc<{ notes?: Note[]; folders?: string[] }>(LEGACY_WORKSPACE_KEY);
-  if (!legacy) return;
-  const notes = Array.isArray(legacy.notes) ? legacy.notes : [];
+  if (!legacy) return null;
+  const notes = (Array.isArray(legacy.notes) ? legacy.notes : []).filter((n) => n && typeof n.id === "string");
   for (const note of notes) {
-    if (!note || typeof note.id !== "string") continue;
     const existing = await readRevisioned<Note>(noteKey(note.id));
     if (existing) continue;
     await writeRevisioned(noteKey(note.id), note, null);
@@ -50,7 +70,14 @@ export async function migrateSnapshotToRows(): Promise<void> {
   if (Array.isArray(legacy.folders) && !(await readRevisioned<string[]>(FOLDERS_KEY))) {
     await writeRevisioned(FOLDERS_KEY, legacy.folders, null);
   }
-  await deleteDoc(LEGACY_WORKSPACE_KEY);
+  // read every note back before anything says the split is finished
+  for (const note of notes) {
+    const row = await readRevisioned<Note>(noteKey(note.id));
+    if (!row || row.value.id !== note.id) throw new Error("The notebook could not be moved to the new storage, so nothing was changed.");
+  }
+  const marker: MigrationMarker = { at: Date.now(), ids: notes.map((n) => n.id) };
+  await writeRevisioned(MIGRATION_KEY, marker, null);
+  return marker;
 }
 
 export async function loadWorkspace(): Promise<LoadedWorkspace> {

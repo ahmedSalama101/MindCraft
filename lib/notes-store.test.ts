@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Note } from "./notes";
 import { loadWorkspace, migrateSnapshotToRows, noteKey, readNoteRow, removeNoteRow, saveNote, watchChanges } from "./notes-store";
 import { WriteConflict, clearDocs, readDoc, readRevisioned, writeDoc } from "./store";
@@ -57,13 +57,40 @@ describe("notes are stored one row each, not as one workspace snapshot", () => {
 });
 
 describe("the old whole-workspace document is split into rows once", () => {
-  it("turns the snapshot into one row per note and removes the snapshot", async () => {
+  it("turns the snapshot into one row per note and keeps the snapshot as a fallback", async () => {
     await writeDoc("workspace", { notes: [mk("a", "One"), mk("b", "Two")], folders: ["Work"] });
     await migrateSnapshotToRows();
-    expect(await readDoc("workspace")).toBeNull();
+    // kept, so an old cached shell still opens the notebook instead of seeing it empty
+    expect(await readDoc("workspace")).not.toBeNull();
     const loaded = await loadWorkspace();
     expect(loaded.notes.map((n) => n.title)).toEqual(["One", "Two"]);
     expect(loaded.folders).toEqual(["Work"]);
+  });
+
+  it("does not import a note back after it was deleted, because the split happens once", async () => {
+    await writeDoc("workspace", { notes: [mk("a", "One"), mk("b", "Two")], folders: [] });
+    await migrateSnapshotToRows();
+    const loaded = await loadWorkspace();
+    await removeNoteRow("b", loaded.revs.b);
+    const after = await loadWorkspace();
+    expect(after.notes.map((n) => n.id)).toEqual(["a"]);
+  });
+
+  it("survives a crash mid-split: no marker, the snapshot intact, and the next load has every note", async () => {
+    await writeDoc("workspace", { notes: [mk("a", "One"), mk("b", "Two"), mk("c", "Three")], folders: [] });
+    const store = await import("./store");
+    const real = store.writeRevisioned;
+    let calls = 0;
+    const spy = vi.spyOn(store, "writeRevisioned").mockImplementation((async (key: string, value: unknown, rev: number | null) => {
+      calls++;
+      if (calls === 2) throw new Error("the tab died here");
+      return real(key as never, value as never, rev as never);
+    }) as never);
+    await expect(migrateSnapshotToRows()).rejects.toThrow();
+    spy.mockRestore();
+    expect(await readDoc("workspace")).not.toBeNull();
+    const loaded = await loadWorkspace();
+    expect(loaded.notes.map((n) => n.title).sort()).toEqual(["One", "Three", "Two"]);
   });
 
   it("does not overwrite a note the device already has, and can run twice", async () => {
