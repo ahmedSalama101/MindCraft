@@ -10,6 +10,7 @@ import {
   labelledNodes,
   layoutKey,
   localGraph,
+  reheat,
   restoreLayout,
   stepSimulation,
   zoomAt,
@@ -284,14 +285,47 @@ describe("the local graph", () => {
     expect(localGraph(model, "b", 0)).toBe(model);
   });
 
-  it("leaves the nodes where they were, so changing the depth does not throw the picture about", () => {
+  it("puts the subset where the full layout put it, so changing the depth does not throw the picture about", () => {
     const model = chain();
     const before = model.nodes.find((n) => n.id === "b")!;
     before.x = 123;
     before.y = -45;
     const after = localGraph(model, "b", 1).nodes.find((n) => n.id === "b")!;
-    expect(after).toBe(before);
     expect({ x: after.x, y: after.y }).toEqual({ x: 123, y: -45 });
+    // A copy, not the node itself: see the two cases below for what sharing it cost.
+    expect(after).not.toBe(before);
+  });
+
+  it("hands the view a copy, so dragging in it cannot move the full layout", () => {
+    // The defect this pins: the subset held the same node objects as the full model, a drag simulates
+    // whatever model it is given, and so moving a node in the local view moved it in the whole picture.
+    // Two depth changes were enough to leave the layout thousands of pixels from where it settled.
+    const model = chain();
+    for (const n of model.nodes) { n.x = n.id.charCodeAt(0) * 10; n.y = 0; }
+    const settled = model.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y }));
+    const local = localGraph(model, "b", 1);
+    reheat(local);
+    for (let i = 0; i < 20; i++) stepSimulation(local, GRAPH_DEFAULTS);
+    const after = model.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y }));
+    expect(after, "the full layout must be exactly where it was").toEqual(settled);
+  });
+
+  it("carries no heat of its own, so a depth change is one draw and not a handful of frames", () => {
+    // The loop starts when the model it is handed is hot. A subset inherited the full layout's alpha and
+    // restarted the simulation for a few frames every time the depth changed.
+    expect(localGraph(chain(), "b", 1).alpha).toBe(0);
+  });
+
+  it("gives the same layout back when the depth returns to the whole notebook", () => {
+    const model = chain();
+    const before = model.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y }));
+    // Look at one note, simulate that view, then ask for the whole notebook again.
+    const local = localGraph(model, "b", 1);
+    reheat(local);
+    for (let i = 0; i < 10; i++) stepSimulation(local, GRAPH_DEFAULTS);
+    const back = localGraph(model, "b", 0);
+    expect(back).toBe(model);
+    expect(back.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y }))).toEqual(before);
   });
 });
 

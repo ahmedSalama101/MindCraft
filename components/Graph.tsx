@@ -186,8 +186,11 @@ export default function Graph({
       still = meanSpeed <= GRAPH_DEFAULTS.settleSpeed ? still + 1 : 0;
       if (still >= GRAPH_DEFAULTS.settleFrames || drawn >= GRAPH_DEFAULTS.maxFrames) {
         // The layout has stopped moving: the last frame is drawn, so nothing more is asked for until
-        // something that can move it happens.
+        // something that can move it happens. Heat goes to zero, not to its floor: a settled layout that
+        // kept `alphaMin` looked unsettled to the next mount, and every depth change restarted the loop
+        // for a handful of frames that moved the picture for no reason.
         running = false;
+        model.alpha = 0;
         return;
       }
       raf = requestAnimationFrame(frame);
@@ -328,8 +331,10 @@ export default function Graph({
         <button onClick={() => fit.current?.()} className="rounded px-2 py-1 active:bg-line">Fit</button>
       </div>
       {local && (
-        <div className="absolute bottom-3 start-3 rounded-md bg-panel/90 px-2 py-1 text-xs text-dim shadow-sm">
-          {model.nodes.length} {model.nodes.length === 1 ? "note" : "notes"} within {depth} {depth === 1 ? "link" : "links"}
+        // The line is English whatever the page direction is, and `dir="auto"` is what keeps the two
+        // numbers where they belong: in a right-to-left page the badge used to read "notes within 1 link 2".
+        <div dir="auto" className="absolute bottom-3 start-3 rounded-md bg-panel/90 px-2 py-1 text-xs text-dim shadow-sm">
+          <bdi>{model.nodes.length}</bdi> {model.nodes.length === 1 ? "note" : "notes"} within <bdi>{depth}</bdi> {depth === 1 ? "link" : "links"}
         </div>
       )}
     </div>

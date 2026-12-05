@@ -826,7 +826,8 @@ export default function App() {
                 <span className="w-7 text-center tabular-nums text-ink">{gDepth === 0 ? "All" : gDepth}</span>
               </label>
             </div>
-            <div className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
+            {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
+            <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
             <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} depth={gDepth} /></div>
           </div>
         ) : tab === "settings" ? settings : trashOpen ? (

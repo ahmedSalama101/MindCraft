@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, newNote, openApp, uniqueTitle, waitForWorkspace } from "./helpers";
+import { goToSection, newNote, openApp, openNote, uniqueTitle, waitForWorkspace } from "./helpers";
 
 /**
  * The graph two ways of looking at it: the whole notebook, and the notes around the one that is open.
@@ -60,4 +60,70 @@ test("the local graph shows the notes around the open one, and the zoom controls
   // Back to the whole notebook.
   await depth.fill("0");
   await expect(page.getByText(/within \d+ links?/)).toHaveCount(0);
+});
+
+/** QA measured the depth control as a layout change: every switch restarted the loop and moved the
+ *  picture a little further from where it had settled. The subset is a copy now and carries no heat, so
+ *  switching depth draws once and asks for no frames at all. */
+test("changing the depth does not restart the layout", async ({ page }) => {
+  await openApp(page);
+  await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
+  // A note has to be open for the local view to have a root, and the seeded notes are already linked.
+  await openNote(page, "Welcome to MindCraft");
+
+  // Count every frame the app asks for, from before the graph is opened.
+  await page.evaluate(() => {
+    const state = window as unknown as { __frames?: number };
+    state.__frames = 0;
+    const original = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      state.__frames = (state.__frames ?? 0) + 1;
+      return original(cb);
+    }) as typeof window.requestAnimationFrame;
+  });
+  await goToSection(page, "Graph");
+  await expect(page.locator("canvas")).toBeVisible();
+  // Let the first view finish whatever settling it does.
+  await page.waitForTimeout(1500);
+
+  const before = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
+  const depth = page.getByLabel("Graph depth");
+  await depth.fill("1");
+  await expect(page.getByText(/within 1 link$/)).toBeVisible();
+  await depth.fill("2");
+  await expect(page.getByText(/within 2 links$/)).toBeVisible();
+  await depth.fill("0");
+  await expect(page.getByText(/within \d+ links?/)).toHaveCount(0);
+  await page.waitForTimeout(300);
+  const after = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
+  expect(after - before, "a depth change is a different picture of the same layout, not a simulation").toBe(0);
+});
+
+/** The badge and the count line are English whatever the page direction is. In a right-to-left page the
+ *  bidi algorithm put the trailing numbers in front: "notes within 1 link 2". */
+test("the graph's numbers stay in place in a right-to-left page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openApp(page);
+  await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
+  await page.evaluate(() => {
+    document.documentElement.dir = "rtl";
+  });
+  await openNote(page, "Welcome to MindCraft");
+  await goToSection(page, "Graph");
+  await page.getByLabel("Graph depth").fill("1");
+
+  const badge = page.getByText(/within 1 link$/);
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText(/^\d+ notes? within 1 link$/);
+  expect(
+    await badge.evaluate((el) => getComputedStyle(el).direction),
+    "the line is English, so it has to be laid out left to right even in a right-to-left page",
+  ).toBe("ltr");
+
+  const counts = page.getByText(/of \d+ notes · tap to open · drag to move/);
+  await expect(counts).toHaveText(/^\d+ of \d+ notes · tap to open · drag to move$/);
+  expect(await counts.evaluate((el) => getComputedStyle(el).direction)).toBe("ltr");
+
+  // What a person sees, for the record: the numbers have to read where they were written.
+  await page.screenshot({ path: "/downloads/graph-rtl-390.png" });
 });

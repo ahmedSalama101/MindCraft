@@ -343,11 +343,20 @@ export function localGraph(model: GraphModel, rootId: string | null, depth: numb
     }
     frontier = next;
   }
+  // The subset is a copy, not a window onto the full layout. It used to share the node objects, and since
+  // a drag simulates the model it is handed, moving a node in the local view moved it in the full layout
+  // too: every depth change left the whole picture a little further from where it had settled. The copies
+  // are what makes "depth 1, then All" return the layout you left.
+  const copy = new Map<string, GraphNode>();
+  for (const n of model.nodes) if (seen.has(n.id)) copy.set(n.id, { ...n });
   return {
-    nodes: model.nodes.filter((n) => seen.has(n.id)),
-    edges: model.edges.filter(([a, b]) => seen.has(a.id) && seen.has(b.id)),
-    // The heat belongs to the full layout, not to the view of it: switching depth must not reset it.
-    alpha: model.alpha,
+    nodes: [...copy.values()],
+    edges: model.edges
+      .filter(([a, b]) => seen.has(a.id) && seen.has(b.id))
+      .map(([a, b]) => [copy.get(a.id)!, copy.get(b.id)!] as GraphEdge),
+    // A subset is drawn where the full layout put it: switching depth is a different picture of the same
+    // positions, not a reason to move anything. Heat 0 says exactly that, so the view draws once.
+    alpha: 0,
   };
 }
 
