@@ -1,10 +1,16 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Note, norm } from "@/lib/notes";
+import { Note } from "@/lib/notes";
+import { moveSelection, rank } from "@/lib/commands/palette";
 
-export type PaletteAction = { id: string; label: string; hint?: string; run: () => void };
+export type PaletteAction = { id: string; label: string; hint?: string; run: () => void; shortcut?: string };
 
-type Item = { key: string; label: string; hint?: string; run: () => void };
+type Item = { key: string; label: string; hint?: string; shortcut?: string; run: () => void };
+
+/** How many commands and how many notes the list shows. The ranking decides which ones; these only stop a
+ *  broad query from turning the palette into a scrolling document. */
+const ACTION_LIMIT = 6;
+const NOTE_LIMIT = 8;
 
 export default function Palette({
   notes, actions, onOpenNote, onCapture, onClose,
@@ -26,27 +32,26 @@ export default function Palette({
     (mode === "capture" ? area : input).current?.focus();
   }, [mode]);
 
+  // The ranking is `lib/commands/palette.ts`, not an inline `includes`: a command whose label starts with
+  // what was typed comes before one that merely contains it, and the order is stable for the same query.
   const items = useMemo<Item[]>(() => {
-    const s = norm(q);
-    const acts = actions
-      .filter((a) => !s || norm(a.label).includes(s))
-      .slice(0, 6)
-      .map((a) => ({ key: "a:" + a.id, label: a.label, hint: a.hint, run: a.run }));
-    const noteItems = notes
-      .filter((n) => (s ? norm(n.title).includes(s) : false))
-      .slice(0, 8)
-      .map((n) => ({ key: "n:" + n.id, label: n.title, hint: n.folder || undefined, run: () => onOpenNote(n.id) }));
-    return [...acts, ...noteItems];
+    const acts: Item[] = actions.map((a) => ({ key: "a:" + a.id, label: a.label, hint: a.hint, shortcut: a.shortcut, run: a.run }));
+    const noteItems: Item[] = notes.map((n) => ({ key: "n:" + n.id, label: n.title, hint: n.folder || undefined, run: () => onOpenNote(n.id) }));
+    return [...rank(acts, q, ACTION_LIMIT), ...(q.trim() ? rank(noteItems, q, NOTE_LIMIT) : [])];
   }, [q, actions, notes, onOpenNote]);
+
+  /** The highlighted row. A stale index (the list shrank after a keystroke) is clamped rather than left
+   *  pointing past the end, where Enter would run nothing. */
+  const at = items.length ? Math.min(idx, items.length - 1) : 0;
 
   const runItem = (it?: Item) => { if (!it) return; onClose(); it.run(); };
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
     if (mode !== "cmd") return;
-    if (e.key === "ArrowDown") { e.preventDefault(); setIdx((i) => Math.min(i + 1, items.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setIdx((i) => Math.max(i - 1, 0)); }
-    else if (e.key === "Enter") { e.preventDefault(); runItem(items[idx]); }
+    if (e.key === "ArrowDown") { e.preventDefault(); setIdx(moveSelection(at, 1, items.length)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setIdx(moveSelection(at, -1, items.length)); }
+    else if (e.key === "Enter") { e.preventDefault(); runItem(items[at]); }
   };
 
   const saveCapture = () => {
@@ -76,9 +81,10 @@ export default function Palette({
                   key={it.key}
                   onMouseEnter={() => setIdx(i)}
                   onClick={() => runItem(it)}
-                  className={`flex w-full items-center gap-2 px-4 py-2.5 text-start text-[15px] ${i === idx ? "bg-line text-accent" : ""}`}
+                  className={`flex w-full items-center gap-2 px-4 py-2.5 text-start text-[15px] ${i === at ? "bg-line text-accent" : ""}`}
                 >
                   <span className="min-w-0 flex-1 truncate" dir="auto">{it.label}</span>
+                  {it.shortcut && <kbd className="shrink-0 rounded border border-line px-1.5 py-0.5 text-xs text-dim">{it.shortcut}</kbd>}
                   {it.hint && <span className="shrink-0 text-xs text-dim" dir="auto">{it.hint}</span>}
                 </button>
               ))}

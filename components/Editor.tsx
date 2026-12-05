@@ -1,11 +1,14 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
 import { renderMarkdown } from "@/lib/markdown";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
 import { assistRefusal, seenOf, withAssistText, type AssistSeen } from "@/lib/assist";
 import { recordRevision } from "@/lib/revisions";
+import FindBar from "./FindBar";
+import { resolve } from "@/lib/commands/keymap";
+import type { CommandCall } from "@/lib/commands/types";
 
 type Props = {
   note: Note; notes: Note[]; folders: string[];
@@ -23,6 +26,12 @@ type Props = {
   cfg: AIConfig;
   onSetup: () => void;
   onAttach: (f: File) => void;
+  /** Writes new bodies for notes other than this one, for a replace across notes. Optional: without it the
+   *  find bar does not offer that button, rather than offering it and doing nothing. */
+  onReplaceAcross?: (changes: { noteId: string; content: string }[]) => void;
+  /** Runs a command through the command layer, for the find bar's replaces. Optional for the same reason
+   *  the one above is: without it the bar still works, and it says so by not offering the command path. */
+  onRun?: (call: CommandCall) => void;
 };
 
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
@@ -33,7 +42,7 @@ function Btn({ children, onClick, label }: { children: React.ReactNode; onClick:
   );
 }
 
-export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach }: Props) {
+export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
@@ -41,6 +50,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
   const [outline, setOutline] = useState(false);
+  const [find, setFind] = useState(false);
   const [title, setTitle] = useState(editableTitle(note.title, note.content));
   const ta = useRef<HTMLTextAreaElement>(null);
   const filePick = useRef<HTMLInputElement>(null);
@@ -104,6 +114,22 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
     }
     return out;
   }, [note.content]);
+
+  /** ⌘F and ⇧⌘F open the find bar, Esc closes it. Resolved through the same table App uses, so the
+   *  shortcut cannot drift from the one the palette shows. Only the commands this component owns are
+   *  acted on; the rest are left to whoever else is listening. */
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const binding = resolve(
+        { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.isComposing },
+        "textField"
+      );
+      if (binding?.command === "find.open" || binding?.command === "find.replaceAll") { e.preventDefault(); setFind(true); return; }
+      if (binding?.command === "panel.close" && find) { e.preventDefault(); setFind(false); }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [find]);
 
   const jumpTo = (offset: number) => {
     setMode("edit");
@@ -186,6 +212,24 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
             <button key={i} onClick={() => jumpTo(h.offset)} className="block w-full truncate py-1 text-start text-ink active:bg-line" style={{ paddingInlineStart: (h.level - 1) * 12 }} dir="auto">{h.text}</button>
           ))}
         </div>
+      )}
+
+      {find && (
+        <FindBar
+          note={note} notes={notes}
+          onSelect={(range) => {
+            setMode("edit");
+            requestAnimationFrame(() => {
+              ta.current?.focus();
+              ta.current?.setSelectionRange(range.start, range.end);
+              setSel(range.start);
+              ta.current?.scrollIntoView({ block: "center" });
+            });
+          }}
+          onReplaceAcross={onReplaceAcross}
+          onRun={onRun}
+          onClose={() => setFind(false)}
+        />
       )}
 
       {mode === "edit" ? (

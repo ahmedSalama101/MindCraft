@@ -7,7 +7,7 @@ import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
 import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, updateDoc, writeDoc } from "@/lib/store";
 import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
-import { NOTE_CONTENT_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
+import { NOTE_CONTENT_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
 import { linkTargets, renameLinks } from "@/lib/links";
 import { tagCounts, hasTag } from "@/lib/tags";
@@ -18,10 +18,39 @@ import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile }
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
-import { confirmEmptyTrash, emptyTrashWithHistory, restoreNote as restoreTrashed, softDelete } from "@/lib/trash";
-import { UndoEntry, describeDelete, peekUndo, popUndo, pushUndo, undoDelete } from "@/lib/undo";
+import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
+import { createSession } from "@/lib/commands/session";
+import { appendCapture, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
+import { labelFor, resolve } from "@/lib/commands/keymap";
+import type { CommandCall } from "@/lib/commands/types";
 
+/** Direct writers that are not commands: the known bypasses of the command layer.
+ *
+ *  Everything a person does to a note is meant to be a command, so it lands in the one Undo history and
+ *  the queue sees it. These seven places still write `notes` themselves, and each is listed here rather
+ *  than left to be discovered, because a writer the counter never sees is a step that cannot be undone and
+ *  an edit another tab can lose:
+ *
+ *  1. The startup load and the first-run seed (`decideStartup` results). There is no history to record
+ *     into yet, and nothing to queue: this is the workspace arriving, not a change to it.
+ *  2. `patch`'s fallthrough, for a field with no command of its own yet (currently anything that is not
+ *     content or folder).
+ *  3. `emptyAll`, which writes the surviving rows and then asks the trash to drop the history. A command
+ *     cannot express "delete the rows and the versions", and the order there is the point.
+ *  4. `restoreVersion`, which replaces a note with one of its own versions. It keeps the version log, which
+ *     no command owns.
+ *  5. `applyEdit`, the assist path. It must compare-and-set inside one transaction against the revision the
+ *     model saw, so it cannot be a command that reads a snapshot first. This one is deliberate and named
+ *     here rather than routed through the layer.
+ *  6. `attachTo`, which appends the attachment's markdown to the body after the file is stored. The write
+ *     is the second half of an action whose first half is not a note change at all.
+ *  7. Import (`adoptIncoming`), which adopts notes, folders, files and versions as one act, with ids and
+ *     provenance decided in the adoption step.
+ *
+ *  Fixing 2-7 is the wiring work, not this file's business yet; what this comment guarantees is that the
+ *  list is in one place and every item is a known gap rather than a surprise.
+ */
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
@@ -47,12 +76,35 @@ export default function App() {
   const [loadFailed, setLoadFailed] = useState(false);
   /** Session-only undo history. Each entry holds the notes array from before the operation, so undo
    *  puts the notebook back exactly rather than re-deriving what it should have been. */
-  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [revs, setRevs] = useState<{ noteId: string; list: Revision[] }>({ noteId: "", list: [] });
   /** The newest snapshot, so a retry re-sends the latest text and not the text of the failed attempt. */
   const latest = useRef<Workspace | null>(null);
+  /** The workspace as the command layer reads it. A ref as well as state, because a command has to see
+   *  the workspace as it is at the moment it runs, including a change dispatched earlier in the same tick
+   *  that has not rendered yet. */
+  const workspace = useRef<Workspace>({ notes: [], folders: [] });
+  workspace.current = { notes, folders };
+  /** The one object allowed to change notes and folders (ADR-0014). `renameLinks` is lib/links.ts's own
+   *  rule, the single parser the editor, the renderer and the backlinks already share, so a rename
+   *  rewrites a link the same way the renderer would read it - code blocks and inline code included.
+   *  `isLive` is the trash's definition, the one `activeNotes` is built on, so a title is held by live
+   *  notes only and a note in the Trash never blocks a name. */
+  const session = useMemo(
+    () =>
+      createSession<Workspace>({
+        getState: () => workspace.current,
+        commit: (next) => {
+          workspace.current = next;
+          setNotes(next.notes);
+          setFolders(next.folders);
+        },
+        renameLinks,
+        isLive: (n) => !isDeleted(n),
+      }),
+    []
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -137,7 +189,7 @@ export default function App() {
    *  but they are out of the tree, search, tags and graph until they are restored. */
   const live = useMemo(() => activeNotes(notes), [notes]);
   const trashed = useMemo(() => trashedNotes(notes), [notes]);
-  const undoable = peekUndo(undoStack);
+  const undoable = session.undoLabel();
   const allFolders = useMemo(() => Array.from(new Set([...folders, ...live.map((n) => n.folder).filter(Boolean)])).sort(), [folders, live]);
 
   const openNote = (id: string) => {
@@ -153,25 +205,41 @@ export default function App() {
     setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t));
   };
   const create = (title?: string, folder = "", content?: string) => {
-    const t = uniqueTitle(live, title || "Untitled");
-    const n: Note = { id: uid(), title: t, folder, content: content ?? `# ${t}\n\n`, created: 0, updated: 0 };
-    // The clock is read inside the updater, not while rendering, so a re-render never invents a new time.
-    setNotes((p) => { const now = Date.now(); return [{ ...n, created: now, updated: now }, ...p]; });
-    openNote(n.id); return n;
+    const id = uid();
+    // The command makes the title unique, seeds the heading from it and reads the clock at the moment it
+    // runs, so all three happen in one place and the new note has an undo entry like any other change.
+    const out = session.run(createNote({ id, title: title || "Untitled", folder, content }));
+    // A refused command must not open a note: the id is only a note once the command applied it, and
+    // opening it regardless is how a person ends up looking at a note that does not exist.
+    if (!out.ok) { setToast(out.reason); return; }
+    openNote(id);
   };
-  const patch = (id: string, p: Partial<Note>) => setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, ...p, updated: Date.now() } : n)));
+  const patch = (id: string, p: Partial<Note>) => {
+    // The editor reports one field at a time, so each field goes to the command that owns it and gets an
+    // undo entry. Anything else keeps the plain update until it has a command of its own.
+    if (p.content !== undefined) { session.run(textEdit({ noteId: id, content: p.content })); return; }
+    if (p.folder !== undefined) { session.run(moveNote({ noteId: id, folder: p.folder })); return; }
+    setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, ...p, updated: Date.now() } : n)));
+  };
+  /** The find bar's replaces run as commands, so they show in the undo history as "Replace"/"Replace all"
+   *  and never merge with the keystroke after them. */
+  const runCommand = (call: CommandCall) => {
+    const out = session.run(call);
+    if (!out.ok) alert(out.reason);
+  };
+  const replaceAcross = (changes: { noteId: string; content: string }[]) => {
+    // One command, not one per note: an In-all-notes replace is one action, so it is one undo entry, and
+    // it does not merge with the next keystroke the way a plain text.edit does.
+    const out = session.run(replaceAcrossNotes({ changes }));
+    if (!out.ok) setToast(out.reason);
+  };
+
+  /** A rename goes through the command now that lib/links.ts is on main: the command takes a unique
+   *  title among live notes, follows the heading when it was the title, and rewrites every link through
+   *  the one parser. Doing it here as well would be a second rule that could drift from that parser. */
   const rename = (id: string, title: string) => {
-    const cur = notes.find((n) => n.id === id)!;
-    const t = live.some((n) => n.id !== id && norm(n.title) === norm(title)) ? uniqueTitle(live, title) : title;
-    const oldN = norm(cur.title);
-    setNotes((ns) => ns.map((n) => {
-      if (n.id === id) {
-        const content = n.content.replace(/^#\s+(.+)$/m, (m, h: string) => (norm(h.trim()) === oldN ? "# " + t : m));
-        return { ...n, title: t, content, updated: Date.now() };
-      }
-      const c = renameLinks(n.content, cur.title, t);
-      return c === n.content ? n : { ...n, content: c, updated: Date.now() };
-    }));
+    const out = session.run(renameNote({ noteId: id, title }));
+    if (!out.ok) setToast(out.reason);
   };
   /** Delete moves the note to the trash. The row, its content, its folder and everything derived from
    *  the text stay exactly as they were, so this is reversible from the trash and from Undo. */
@@ -181,26 +249,28 @@ export default function App() {
     // The note as it was at the moment of deletion becomes a version, so a deleted note is not left
     // with only its older history.
     recordRevision(n).catch((err) => setStorageProblem(describeStorageError(err)));
-    setUndoStack((s) => pushUndo(s, { id, title: n.title, at: Date.now() }));
-    setNotes((ns) => softDelete(ns, id));
+    const out = session.run(deleteNote({ noteId: id }));
+    if (!out.ok) { setToast(out.reason); return; }
     setOpen(false);
     setActiveId(null);
     setToast(`Moved "${n.title}" to Trash`);
   };
-  /** Undo touches the one note it names. Anything done since the delete, on any note, stays. */
+  /** Undo reverses the last step, whatever it was, on whichever note it touched. The session owns that
+   *  history now: deleting a note is one step like a keystroke, and undoing it goes through the trash's
+   *  own restore, so a title taken meanwhile still wins and the note comes back under a new one. */
   const undoLast = () => {
-    const { entry, rest } = popUndo(undoStack);
-    if (!entry) return;
-    const outcome = undoDelete(notes, entry);
-    setUndoStack(rest);
-    if (!outcome.restored) { setToast(`"${entry.title}" is no longer in the trash`); return; }
-    setNotes(outcome.notes);
-    setToast(`Undid ${describeDelete(entry.title)}`);
+    const out = session.undo();
+    if (!out.ok) { setToast(out.reason); return; }
+    setToast(`Undid ${out.label}`);
   };
   const restoreNote = (id: string) => {
-    const outcome = restoreTrashed(notes, id);
-    setNotes(outcome.notes);
-    setToast(outcome.renamed ? `Note restored as "${outcome.title}" because another note has that title` : "Note restored");
+    const before = notes.find((n) => n.id === id)?.title;
+    const out = session.run(restoreFromTrash({ noteId: id }));
+    if (!out.ok) { setToast(out.reason); return; }
+    // Read what the restore actually produced instead of predicting it: a note comes back under a new
+    // name when a live note took its title, and that is the trash's rule, not a second one here.
+    const back = workspace.current.notes.find((n) => n.id === id)?.title;
+    setToast(back && before && back !== before ? `Note restored as "${back}" because another note has that title` : "Note restored");
   };
   /** The only path that removes rows in bulk, and it asks twice. */
   const emptyAll = async () => {
@@ -239,6 +309,9 @@ export default function App() {
   /** Writes an edit only if the stored note is still the revision the caller saw. The comparison and the
    *  write happen inside one transaction, so a change that lands while a version is being written is
    *  refused here instead of being overwritten. */
+  // Bypass 5 of 7, named at the top of this file: an assist-applied edit writes through the store's own
+  // compare-and-set, so it never enters the session history. A later undo of an earlier step on this note
+  // is therefore refused rather than silently reverting past it.
   const applyEdit = useCallback(async (id: string, seen: AssistSeen, change: (n: Note) => Note) => {
     try {
       const next = await updateDoc<Workspace>(WORKSPACE_KEY, (cur) =>
@@ -257,7 +330,7 @@ export default function App() {
   const openTitle = (t: string) => { const f = findByTitle(live, t); f ? openNote(f.id) : create(t); };
   const newFolder = () => {
     const name = prompt("Folder name (use / for nested, e.g. Work/Ideas)")?.trim().replace(/^\/+|\/+$/g, "");
-    if (name) setFolders((f) => (f.includes(name) ? f : [...f, name]));
+    if (name && !folders.includes(name)) session.run(createFolder({ name }));
   };
 
   const results = useMemo(() => runSearch(live, q).slice(0, 50), [q, live]);
@@ -291,10 +364,11 @@ export default function App() {
   };
   const quickCapture = (text: string) => {
     const t = dayTitle();
+    // Live notes only: a trashed "Today" must not be the note a capture appends to, because nobody can
+    // see it. With none live, the capture starts a fresh one.
     const found = findByTitle(live, t);
-    const line = `- ${text}`;
-    if (found) patch(found.id, { content: `${found.content.replace(/\s+$/, "")}\n${line}\n` });
-    else create(t, "Daily", `# ${t}\n\n${line}\n`);
+    if (found) session.run(appendCapture({ noteId: found.id, text }));
+    else create(t, "Daily", `# ${t}\n\n- ${text}\n`);
   };
 
   useEffect(() => {
@@ -306,21 +380,6 @@ export default function App() {
     return () => { cancelled = true; };
   }, [activeId]);
 
-  // Undo is app-level, and it deliberately steps aside while the person is typing in a field: there,
-  // Ctrl/⌘+Z belongs to the browser's own text undo, which knows the caret and the selection.
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
-      if (!undoStack.length) return;
-      e.preventDefault();
-      undoLast();
-    };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  });
-
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 8000);
@@ -329,11 +388,25 @@ export default function App() {
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((p) => !p); }
+      // The focus kind comes from the element the event happened on, not from document.activeElement:
+      // the two differ whenever the event is dispatched at something other than what has focus, and the
+      // question the table asks is where the key was pressed.
+      const el = (e.target as HTMLElement | null) ?? (document.activeElement as HTMLElement | null);
+      const editable = Boolean(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable));
+      const binding = resolve(
+        { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.isComposing },
+        editable ? "textField" : "other"
+      );
+      if (!binding) return;
+      if (binding.command === "palette.toggle") { e.preventDefault(); setPalette((p) => !p); return; }
+      // The default is prevented only when the command layer actually reversed something, so the
+      // browser's own undo still works inside the textarea when the session has nothing to reverse.
+      if (binding.command === "edit.undo") { if (session.undo().ok) e.preventDefault(); return; }
+      if (binding.command === "edit.redo") { if (session.redo().ok) e.preventDefault(); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, []);
+  }, [session]);
 
   const templates = useMemo(() => live.filter((n) => n.folder === "Templates"), [live]);
   const fromTemplate = (t: Note) => {
@@ -341,12 +414,13 @@ export default function App() {
     create(title, "", t.content.replace(/^#\s+.*$/m, "# " + title));
   };
   const newTemplate = () => {
-    const name = uniqueTitle(notes, "New template");
-    if (!folders.includes("Templates")) setFolders((f) => [...f, "Templates"]);
-    create(name, "Templates", "## When to use\n\n\n## Sections\n\n- \n");
+    if (!folders.includes("Templates")) session.run(createFolder({ name: "Templates" }));
+    create("New template", "Templates", "## When to use\n\n\n## Sections\n\n- \n");
   };
 
   const actions: PaletteAction[] = [
+    { id: "undo", label: session.undoLabel() ? `Undo ${session.undoLabel()}` : "Undo", hint: "session", shortcut: labelFor("edit.undo") ?? undefined, run: () => { session.undo(); } },
+    { id: "redo", label: session.redoLabel() ? `Redo ${session.redoLabel()}` : "Redo", hint: "session", shortcut: labelFor("edit.redo") ?? undefined, run: () => { session.redo(); } },
     { id: "new", label: "New note", hint: "note", run: () => create() },
     { id: "folder", label: "New folder", run: newFolder },
     { id: "today", label: "Open today's daily note", hint: dayTitle(), run: openDaily },
@@ -620,6 +694,7 @@ export default function App() {
         ) : open && active ? (
           <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
+            onRun={runCommand} onReplaceAcross={replaceAcross}
             cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(f) => attachTo(active.id, f)} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>

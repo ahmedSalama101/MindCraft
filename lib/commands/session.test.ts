@@ -1,0 +1,193 @@
+import { describe, expect, it } from "vitest";
+import type { Note } from "@/lib/notes";
+import { renameLinks } from "@/lib/links";
+import { MemoryQueue } from "./queue";
+import { createSession, type SessionChange } from "./session";
+import { appendCapture, createFolder, createNote, moveNote, renameNote, textEdit, wrapSelection } from "./note-commands";
+import type { CommandCall, NotesState } from "./types";
+
+const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Alpha", folder: "", content: "# Alpha\n\nhello world", created: 1, updated: 1, ...over });
+
+/** A stand-in for the app: one workspace, two setters, and a record of every write. */
+const harness = (start: NotesState = { notes: [mk()], folders: [] }, opts: { renameLinks?: ((c: string, f: string, t: string) => string) | null } = {}) => {
+  let state = start;
+  const writes: NotesState[] = [];
+  const changes: SessionChange[] = [];
+  const session = createSession<NotesState>({
+    getState: () => state,
+    commit: (next) => { state = next; writes.push(next); },
+    renameLinks: opts.renameLinks ?? null,
+    now: () => 5000,
+    onChange: (reason) => changes.push(reason),
+  });
+  return { session, writes, changes, state: () => state };
+};
+
+describe("createSession", () => {
+  it("fills the timestamp from the session clock when a call does not carry one", () => {
+    const h = harness();
+    // No `at`: the session supplies it, which is what lets a button dispatch without knowing the time.
+    const out = h.session.run({ id: "note.create", args: { id: "c3", title: "Gamma" } });
+    expect(out.ok).toBe(true);
+    expect(h.state().notes[0]).toMatchObject({ id: "c3", created: 5000, updated: 5000 });
+  });
+
+  it("keeps a timestamp the call supplies", () => {
+    const h = harness();
+    h.session.run(createNote({ id: "c3", title: "Gamma", at: 111 }));
+    expect(h.state().notes[0].created).toBe(111);
+  });
+
+  it("commits once per command and returns its label", () => {
+    const h = harness();
+    const out = h.session.run(textEdit({ noteId: "a1", content: "new", at: 1 }));
+    expect(out).toEqual({ ok: true, label: "Edit note" });
+    expect(h.writes).toHaveLength(1);
+    expect(h.writes[0].notes[0].content).toBe("new");
+  });
+
+  it("does not commit when a command refuses, and says why", () => {
+    const h = harness();
+    const out = h.session.run(textEdit({ noteId: "gone", content: "x", at: 1 }));
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.reason).toMatch(/not here any more/);
+    expect(h.writes).toHaveLength(0);
+    expect(h.session.canUndo()).toBe(false);
+  });
+
+  it("reads the workspace at the moment the command runs, not when the session was built", () => {
+    let state: NotesState = { notes: [mk()], folders: [] };
+    const session = createSession<NotesState>({ getState: () => state, commit: (next) => { state = next; }, now: () => 1 });
+    state = { notes: [mk({ id: "a1", content: "changed outside the session" })], folders: [] };
+    session.run(appendCapture({ noteId: "a1", text: "line" }));
+    expect(state.notes[0].content).toBe("changed outside the session\n- line\n");
+  });
+
+  it("announces every commit, undo and redo", () => {
+    const h = harness();
+    h.session.run(textEdit({ noteId: "a1", content: "one", at: 1 }));
+    h.session.undo();
+    h.session.redo();
+    expect(h.changes).toEqual(["commit", "undo", "redo"]);
+  });
+});
+
+describe("undo and redo", () => {
+  it("puts the workspace back and re-applies it", () => {
+    const h = harness();
+    const before = JSON.stringify(h.state());
+    h.session.run(wrapSelection({ noteId: "a1", start: 0, end: 5, left: "**", right: "**", at: 1 }));
+    const wrapped = JSON.stringify(h.state());
+    expect(wrapped).not.toBe(before);
+
+    const undone = h.session.undo();
+    expect(undone).toEqual({ ok: true, label: "Format selection" });
+    expect(JSON.stringify(h.state())).toBe(before);
+
+    const redone = h.session.redo();
+    expect(redone.ok).toBe(true);
+    expect(JSON.stringify(h.state())).toBe(wrapped);
+  });
+
+  it("says there is nothing to undo on a fresh session", () => {
+    const h = harness();
+    const out = h.session.undo();
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.reason).toMatch(/nothing to undo/);
+    expect(h.writes).toHaveLength(0);
+  });
+
+  it("exposes labels for the menu and clears them as the stacks move", () => {
+    const h = harness();
+    expect(h.session.undoLabel()).toBeNull();
+    h.session.run(moveNote({ noteId: "a1", folder: "Work", at: 1 }));
+    expect(h.session.undoLabel()).toBe("Move note to folder");
+    expect(h.session.redoLabel()).toBeNull();
+    h.session.undo();
+    expect(h.session.undoLabel()).toBeNull();
+    expect(h.session.redoLabel()).toBe("Move note to folder");
+  });
+
+  it("keeps two sessions' histories apart", () => {
+    const a = harness();
+    const b = harness();
+    a.session.run(createFolder({ name: "Work", at: 1 }));
+    expect(a.session.canUndo()).toBe(true);
+    expect(b.session.canUndo()).toBe(false);
+  });
+
+  it("undoes a creation by removing the note, and redoes it by putting it back", () => {
+    const h = harness();
+    h.session.run(createNote({ id: "c3", title: "Gamma", at: 1 }));
+    expect(h.state().notes).toHaveLength(2);
+    h.session.undo();
+    expect(h.state().notes.map((n) => n.id)).toEqual(["a1"]);
+    h.session.redo();
+    expect(h.state().notes.map((n) => n.id)).toEqual(["c3", "a1"]);
+  });
+});
+
+describe("the rename seam", () => {
+  it("does not offer note.rename without a link rule", () => {
+    const h = harness();
+    expect(h.session.commands().some((c) => c.id === "note.rename")).toBe(false);
+    expect(h.session.commands()).toHaveLength(14);
+    const out = h.session.run(renameNote({ noteId: "a1", title: "Beta", at: 1 }));
+    expect(out.ok).toBe(false);
+  });
+
+  it("offers note.rename once a link rule is supplied, and uses that rule", () => {
+    const calls: string[] = [];
+    const h = harness({ notes: [mk(), mk({ id: "b2", title: "Beta", content: "see [[Alpha]]" })], folders: [] }, {
+      renameLinks: (content, from, to) => {
+        calls.push(`${from}->${to}`);
+        return content.replaceAll(`[[${from}]]`, `[[${to}]]`);
+      },
+    });
+    expect(h.session.commands()).toHaveLength(15);
+    const out = h.session.run(renameNote({ noteId: "a1", title: "Alpha Prime", at: 1 }));
+    expect(out.ok).toBe(true);
+    expect(calls).toEqual(["Alpha->Alpha Prime"]);
+    expect(h.state().notes.find((n) => n.id === "b2")?.content).toBe("see [[Alpha Prime]]");
+  });
+
+  it("rewrites through lib/links.ts, so a rename agrees with what the renderer reads as a link", () => {
+    // The rule the app injects is not a local one: it is the parser the renderer and the backlinks read
+    // with, so a rename cannot disagree with what a reader sees. A fence looks prose-shaped but is not.
+    const h = harness({
+      notes: [mk(), mk({ id: "b2", title: "Beta", content: "see [[Alpha]]\n\n```\n[[Alpha]]\n```\n" })],
+      folders: [],
+    }, { renameLinks });
+    const out = h.session.run(renameNote({ noteId: "a1", title: "Alpha Prime", at: 1 }));
+    expect(out.ok).toBe(true);
+    const content = h.state().notes.find((n) => n.id === "b2")!.content;
+    expect(content).toContain("see [[Alpha Prime]]");
+    expect(content).toContain("```\n[[Alpha]]\n```");
+  });
+});
+
+describe("the queue seam", () => {
+  it("enqueues one operation per commit and none for undo or redo", () => {
+    const queue = new MemoryQueue();
+    let state: NotesState = { notes: [mk()], folders: [] };
+    const session = createSession<NotesState>({
+      getState: () => state,
+      commit: (next) => { state = next; },
+      queue,
+      revisionOf: (call: CommandCall) => call.id.length,
+      now: () => 7,
+    });
+    session.run(textEdit({ noteId: "a1", content: "one", at: 1 }));
+    session.undo();
+    session.redo();
+    expect(queue.length).toBe(1);
+    expect(queue.operations[0]).toMatchObject({ revision: "text.edit".length, at: 7 });
+  });
+
+  it("works with no queue at all", () => {
+    const h = harness();
+    expect(h.session.run(createFolder({ name: "Work", at: 1 })).ok).toBe(true);
+  });
+});

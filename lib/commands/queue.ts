@@ -1,0 +1,51 @@
+import type { CommandCall } from "./types";
+
+/** The seam between the dispatcher and the pending-operation queue (ADR-0014:26, ADR-0013).
+ *
+ *  ADR-0013 owns the queue's storage, format and retry policy, and none of that exists yet. So this
+ *  module ships only the seam: an interface, a default that does nothing, and an in-memory
+ *  implementation a test can assert against. The dispatcher calls the hook after a commit; turning the
+ *  real queue on later replaces the implementation and changes nothing else.
+ */
+
+export type QueuedOperation = {
+  call: CommandCall;
+  /** The workspace or note revision the command produced. The persistence adapter computes it; the
+   *  command layer never invents one, because a revision the store did not issue is worse than none. */
+  revision: number;
+  at: number;
+};
+
+export type OperationQueue = {
+  enqueue(operation: QueuedOperation): void;
+};
+
+/** The default. Enqueues nothing and never fails, so the dispatcher's hook is safe to wire before the
+ *  queue exists. */
+export const noopQueue: OperationQueue = { enqueue() {} };
+
+/** For tests, and for the app until ADR-0013 lands. */
+export class MemoryQueue implements OperationQueue {
+  readonly operations: QueuedOperation[] = [];
+  enqueue(operation: QueuedOperation): void {
+    this.operations.push(operation);
+  }
+  get length(): number {
+    return this.operations.length;
+  }
+  clear(): void {
+    this.operations.length = 0;
+  }
+}
+
+/** Builds the hook the dispatcher takes. `revisionOf` is supplied by the persistence adapter, and
+ *  `now` by the caller, so this stays pure enough to test with fixed values. */
+export function queueHook(
+  queue: OperationQueue,
+  revisionOf: (call: CommandCall) => number,
+  now: () => number,
+): (call: CommandCall) => void {
+  return (call) => {
+    queue.enqueue({ call, revision: revisionOf(call), at: now() });
+  };
+}
