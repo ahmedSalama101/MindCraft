@@ -271,6 +271,11 @@ def _mint(client: TestClient, bearer: str, scopes: list[str], lifetime: int | No
     return client.post("/api/v1/tokens", json=payload, headers=auth(bearer))
 
 
+def _instant(value: str) -> datetime:
+    """Parse either rendering of the same moment: trailing Z, or a local offset."""
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
 def _token_with_lifetime(client: TestClient, session: str, days: int | None) -> tuple[str, str | None]:
     payload: dict = {"name": "parent", "scopes": ["read", "write", "admin"]}
     if days is not None:
@@ -311,9 +316,11 @@ def test_t3_minting(db_client, case, caller, requested, lifetime, expected):
         parent, parent_expiry = _token_with_lifetime(db_client, session, 1)
         response = _mint(db_client, parent, requested, lifetime)
         if response.status_code == 201:
-            child_expiry = response.json().get("expires_at")
+            # Compare instants, not strings: a session-minted token renders with Z and a
+            # token-minted one with the local offset, which is a separate rendering defect.
+            child_expiry = _instant(response.json()["expires_at"])
             if lifetime is None or lifetime > 1:
-                assert child_expiry == parent_expiry, f"{case}: child outlives its parent"
+                assert child_expiry == _instant(parent_expiry), f"{case}: child outlives its parent"
     else:  # forever
         parent, _ = _token_with_lifetime(db_client, session, None)
         response = _mint(db_client, parent, requested, lifetime)
@@ -328,6 +335,34 @@ def _owner_id(world: World) -> uuid.UUID:
     me = world.client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"]))
     assert me.status_code == 200, me.text
     return uuid.UUID(me.json()["id"])
+
+
+def test_the_workspace_survives_the_creator_leaving_it(db_client):
+    """An owner_id check would make this workspace undeletable by anyone, which is worse than a
+    promoted owner deleting something they were promoted to own."""
+    world = World(db_client)
+    second = register(db_client, f"second-{uuid.uuid4().hex[:8]}@example.com")
+    added = db_client.post(
+        f"/api/v1/workspaces/{world.workspace}/members",
+        json={"email": second["email"], "role": "editor"},
+        headers=auth(world.owner["access_token"]),
+    )
+    assert added.status_code == 201, added.text
+    second_id = db_client.get("/api/v1/auth/me", headers=auth(second["access_token"])).json()["id"]
+    promoted = db_client.patch(
+        f"/api/v1/workspaces/{world.workspace}/members/{second_id}",
+        json={"role": "owner"},
+        headers=auth(world.owner["access_token"]),
+    )
+    assert promoted.status_code == 200, promoted.text
+    me = db_client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"])).json()
+    left = db_client.delete(
+        f"/api/v1/workspaces/{world.workspace}/members/{me['id']}",
+        headers=auth(world.owner["access_token"]),
+    )
+    assert left.status_code == 204, left.text
+    deleted = db_client.delete(f"/api/v1/workspaces/{world.workspace}", headers=auth(second["access_token"]))
+    assert deleted.status_code == 204, deleted.text
 
 
 def test_t4_1_attachment_route_needs_read_scope(db_client):
