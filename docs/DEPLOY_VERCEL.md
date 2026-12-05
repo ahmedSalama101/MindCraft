@@ -1,11 +1,13 @@
 # Deploy the PWA on Vercel
 
-Status: prepared 2026-12-05. Nothing here has been run against a live Vercel or Neon account yet; what was
-verified locally is listed at the end.
+Status: prepared and deployed 2026-12-05. The Vercel host is live at https://mindcraft-topaz.vercel.app and is
+the production host; the GitHub Pages address stays as the preview and test host. The Neon part has not been run.
+What was verified locally is listed at the end.
 
 This is the first step of the hosting plan. It serves the same static export that runs on GitHub Pages from
-Vercel instead, with real HTTP security headers. The app still needs no server, no account and no database,
-and every note stays in the browser.
+Vercel instead, with the six security headers a GitHub Pages site cannot set. The Content-Security-Policy is not
+one of them: it travels in each page's meta tag, the same way on both hosts (see below). The app still needs no
+server, no account and no database, and every note stays in the browser.
 
 The Neon part is here because it is free and takes a minute, and it creates the database the next step will
 use. Nothing in this step connects to it or writes to it.
@@ -33,7 +35,7 @@ account is created.
 | File | What it does |
 | --- | --- |
 | `vercel.json` | Committed build settings and headers. Generated, never hand-edited. |
-| `scripts/csp-policy.mjs` | The one policy shared by the meta tag (GitHub Pages) and the HTTP header (Vercel), so they cannot drift. |
+| `scripts/csp-policy.mjs` | Builds the CSP string and the inline-script hashes; `scripts/csp.mjs` injects the result into each page as a meta tag. `scripts/headers.mjs` does not read it and sets no CSP header. |
 | `scripts/headers.mjs` | Writes `vercel.json` from a root build; `--check` fails when the committed file no longer matches. |
 | `package.json` | `headers:write` and `headers:check`, and `engines.node: 22.x` so Vercel and CI build on the same Node. |
 | `.github/workflows/ci.yml` | The `vercel` job builds with no base path and runs `headers:check` on every push. |
@@ -140,7 +142,9 @@ On the phone, at the production URL:
 ## Rolling back
 
 Vercel keeps every deployment: **Deployments**, pick the previous one, **Promote**. GitHub Pages keeps serving
-https://ahmedsalama101.github.io/MindCraft/ throughout; this is a second host, not a replacement.
+https://ahmedsalama101.github.io/MindCraft/ as the preview and test host. The two share the code and nothing else:
+each origin has its own IndexedDB, so notes do not cross between them, and a backup export and import is the only
+way to move them.
 
 ## What was verified locally, and what was not
 

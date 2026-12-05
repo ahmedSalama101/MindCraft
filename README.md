@@ -2,7 +2,11 @@
 
 A local-first markdown notes app in the spirit of Obsidian. It runs in the browser, installs on your phone as a PWA, works offline, and keeps every note on your own device.
 
-**Live app:** https://ahmedsalama101.github.io/MindCraft/
+**Production:** https://mindcraft-topaz.vercel.app
+
+**Preview and test:** https://ahmedsalama101.github.io/MindCraft/ (GitHub Pages). A second host for checking a build, not where real notes should live.
+
+The two addresses are two separate apps with two separate sets of data. Notes are kept in this browser's IndexedDB, and IndexedDB belongs to the origin that wrote it, so a note written at one address does not exist at the other, and nothing syncs between them yet. To move your notes, export a backup at the old address, import it at the new one, and keep the old copy until you have checked that the import arrived.
 
 ## What works in v0.9
 
@@ -48,7 +52,7 @@ The honest table. "Backend only" means the code and its tests exist in `services
 | Graph view with filters (title, folder, tag, orphans) | Exists in the app |
 | Attachments and images stored on the device | Exists in the app |
 | Light and dark theme, applied before first paint | Exists in the app |
-| Backup export and import, version 2 with attachment bytes | Exists in the app |
+| Backup export and import, version 4: notes, folders, attachment bytes, version history and device settings | Exists in the app |
 | AI chat and actions with your own key | Exists in the app |
 | Unit tests, XSS corpus, lint, dependency audit | Exists, runs in CI |
 | Accounts, sign-in, workspaces | Backend only |
