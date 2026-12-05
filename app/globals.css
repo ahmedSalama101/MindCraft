@@ -109,6 +109,34 @@ body { -webkit-tap-highlight-color: transparent; font-family: var(--font-latin);
 .safe-t { padding-top: env(safe-area-inset-top); }
 button { touch-action: manipulation; }
 
+/* Focus. The app has ten outline-none sites and no focus-visible rule at all, so a keyboard user gets
+   nothing on any control. One rule, 2px --focus with 2px offset, at a specificity that beats a utility
+   class without !important. It is a token, so it is lime in dark and olive in light and measures 5.00:1
+   or better on the page in both. */
+body :focus-visible {
+  outline: 2px solid rgb(var(--focus));
+  outline-offset: 2px;
+  border-radius: inherit;
+}
+
+/* Motion. Three durations and one curve as tokens, and everything above 0 collapses under the system
+   preference. Nothing in the app animates today except the palette and the sheets, which is exactly
+   what this keeps honest when they do. */
+:root {
+  --motion-micro: 100ms;
+  --motion-standard: 200ms;
+  --motion-overlay: 300ms;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* `text-accent` means "this text is in the accent hue", so it reads the text token. In the dark theme
    that is the same value as the fill; in the light theme the fill is 1.50:1 on --bg and unreadable.
    This is the bridge for the 15 existing text-accent sites until they say text-accent-ink themselves;
