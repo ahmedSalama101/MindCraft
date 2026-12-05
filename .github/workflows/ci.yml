@@ -14,7 +14,7 @@ jobs:
     name: Web app (lint, typecheck and build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -31,7 +31,7 @@ jobs:
     name: Web app (unit tests)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -45,7 +45,7 @@ jobs:
     name: Vercel build (root path, headers match)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -62,7 +62,7 @@ jobs:
       run:
         working-directory: services/api
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -106,7 +106,7 @@ jobs:
       run:
         working-directory: services/api
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -159,7 +159,7 @@ jobs:
       JWT_SECRET: compose-secret-not-for-production
       API_PORT: '8000'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Bring the stack up
         run: docker compose up -d --build
       - name: Wait for /ready and show it
