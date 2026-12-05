@@ -38,8 +38,38 @@ export const norm = (s: string) => s.trim().toLowerCase();
  *  a backslash. */
 const LINK = /\[\[([^\]|#\n\\]+?)(?:#([^\]|\n]*?))?(?:(\\?)\|([^\]\n]+?))?\]\]/g;
 
-/** The same expression without /g, for reading one already-found link out of its own text. */
-const LINK_ONE = new RegExp(LINK.source);
+/** The same expression anchored at the start, for a renderer that is handed the rest of the text and has
+ *  to decide whether a link begins here. It is the same grammar as the scan, so the two cannot drift. */
+const LINK_AT = new RegExp(`^${LINK.source}`);
+
+export type LinkParts = {
+  /** The whole `[[...]]` as written. */
+  raw: string;
+  /** The note the link points at, trimmed, without heading or alias. */
+  target: string;
+  heading?: string;
+  alias?: string;
+  /** What the reader sees. */
+  label: string;
+  separator: "|" | "\\|";
+};
+
+/** Reads a link that begins exactly at the start of `src`, or null. This is the one place the grammar is
+ *  read, so the renderer and the link set cannot disagree about what a link is. */
+export function linkAtStart(src: string): LinkParts | null {
+  const m = LINK_AT.exec(src);
+  if (!m) return null;
+  const heading = m[2];
+  const alias = m[4];
+  return {
+    raw: m[0],
+    target: (m[1] ?? "").trim(),
+    ...(heading && heading.trim() ? { heading: heading.trim() } : {}),
+    ...(alias !== undefined ? { alias: alias.trim() } : {}),
+    label: (alias ?? m[1] ?? "").trim(),
+    separator: m[3] ? "\\|" : "|",
+  };
+}
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})[^\n]*$/gm;
 
@@ -82,29 +112,39 @@ function maskNonProse(src: string) {
     codeSpans.push([m.index!, m.index! + m[0].length]);
   }
 
-  // indented code blocks: four spaces or a tab, starting after a blank line and not continuing a list
+  const lineAt = (k: number) => src.slice(lineStarts[k], k + 1 < lineStarts.length ? lineStarts[k + 1] : src.length);
+  const indentOf = (line: string) => (/^[ \t]*/.exec(line) ?? [""])[0].length;
+
+  /** The column where the text of the nearest enclosing list item begins, or 0 outside a list. A code
+   *  block inside a list item is indented to that column plus four, which is why "1.  step one" followed
+   *  by eight spaces is code while the same text followed by six is prose. */
+  const listColumn = (k: number) => {
+    for (let j = k - 1; j >= 0; j--) {
+      const prev = lineAt(j);
+      if (prev.trim() === "") continue;
+      const item = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)/.exec(prev);
+      if (!item) return 0;
+      return item[1].length + item[2].length + item[3].length;
+    }
+    return 0;
+  };
+
+  // indented code blocks: the indent has to reach the enclosing list item's column plus four, and the
+  // block has to start after a blank line. Where a line is still arguable, it is read as code: a link the
+  // scan misses costs a backlink, and a link it invents gets rewritten inside code by a rename.
   let i = 0;
   while (i < lineStarts.length) {
     const start = lineStarts[i];
-    const end = i + 1 < lineStarts.length ? lineStarts[i + 1] : src.length;
-    const line = src.slice(start, end);
-    const indented = /^(?: {4}|\t)/.test(line);
-    const prevBlank = i === 0 || src.slice(lineStarts[i - 1], start).trim() === "";
-    let prevIsItem = false;
-    for (let j = i - 1; j >= 0; j--) {
-      const p = src.slice(lineStarts[j], j + 1 < lineStarts.length ? lineStarts[j + 1] : src.length).trim();
-      if (!p) continue;
-      prevIsItem = /^(?:[-*+]|\d+\.)\s/.test(p);
-      break;
-    }
-    if (indented && prevBlank && !prevIsItem) {
-      let to = end;
+    const line = lineAt(i);
+    const prevBlank = i === 0 || lineAt(i - 1).trim() === "";
+    const threshold = listColumn(i) + 4;
+    if (prevBlank && indentOf(line) >= threshold) {
+      let to = lineStarts[i + 1] ?? src.length;
       let j = i + 1;
       while (j < lineStarts.length) {
-        const s2 = lineStarts[j];
-        const e2 = j + 1 < lineStarts.length ? lineStarts[j + 1] : src.length;
-        const l2 = src.slice(s2, e2);
-        if (l2.trim() === "" || /^(?: {4}|\t)/.test(l2)) { to = e2; j++; continue; }
+        const next = lineAt(j);
+        const end = lineStarts[j + 1] ?? src.length;
+        if (next.trim() === "" || indentOf(next) >= threshold) { to = end; j++; continue; }
         break;
       }
       blank(chars, start, to);
@@ -133,21 +173,9 @@ export function scanLinks(content: string): WikiLink[] {
     // read the pieces from the original text, not the masked copy, so a target containing a code span
     // keeps it instead of coming back full of spaces
     const raw = content.slice(start, end);
-    const one = LINK_ONE.exec(raw);
-    if (!one) continue;
-    const target = (one[1] ?? "").trim();
-    const heading = one[2];
-    const label = one[4];
-    out.push({
-      target,
-      ...(heading && heading.trim() ? { heading: heading.trim() } : {}),
-      ...(label !== undefined ? { alias: label.trim() } : {}),
-      label: (label ?? one[1] ?? "").trim(),
-      separator: one[3] ? "\\|" : "|",
-      start,
-      end,
-      raw,
-    });
+    const parts = linkAtStart(raw);
+    if (!parts) continue;
+    out.push({ ...parts, start, end });
   }
   return out;
 }

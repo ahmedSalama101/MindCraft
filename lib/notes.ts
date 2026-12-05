@@ -1,4 +1,4 @@
-import { linkTargets, norm } from "./links";
+import { linkTargets, norm, renameLinks } from "./links";
 
 export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
 
@@ -210,7 +210,8 @@ export function migrateBrand(notes: Note[]): Note[] {
   return notes.map((n) => {
     let content = n.content;
     if (n.id === oldNote.id) content = content.replace(/^# Welcome to MDCraft/m, `# ${NEW}`);
-    content = content.replace(/\[\[Welcome to MDCraft(\|[^\]]*)?\]\]/g, (m, alias) => `[[${NEW}${alias || ""}]]`);
+    // through the link module, so the migration cannot rewrite the same characters inside code either
+    content = renameLinks(content, OLD, NEW);
     const title = n.id === oldNote.id ? NEW : n.title;
     return title === n.title && content === n.content ? n : { ...n, title, content, updated: now };
   });

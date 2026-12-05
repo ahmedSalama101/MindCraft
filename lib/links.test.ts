@@ -21,6 +21,9 @@ describe("a link inside something that is not prose", () => {
     ["an indented block", "text\n\n    [[Target]]\n\nmore"],
     ["escaped brackets", "text \\[\\[Target\\]\\] more"],
     ["an HTML comment", "text <!-- [[Target]] --> more"],
+    // measured by the tester: inside a list item the code column moves with the marker, so eight spaces
+    // after "1.  " is code while six is prose
+    ["an indented block inside a list item", "1.  step one\n\n        [[Target]]\n"],
   ];
 
   for (const [where, content] of cases) {
@@ -43,6 +46,41 @@ describe("a link inside something that is not prose", () => {
     expect(linkTargets(content)).toEqual(["the `code` note"]);
     expect(renameLinks(content, "the `code` note", "Plain")).toBe("see [[Plain]] and `[[not this]]`");
     expect(renderedLinks(content)).toEqual(["the `code` note"]);
+  });
+});
+
+describe("a link written with an escaped pipe in prose", () => {
+  it("points at the note before the pipe, the same as in a table cell", () => {
+    const content = "see [[Target\\|shown]] here";
+    const [found] = scanLinks(content);
+    expect(found.target).toBe("Target");
+    expect(found.alias).toBe("shown");
+    expect(found.separator).toBe("\\|");
+    expect(linkTargets(content)).toEqual(["Target"]);
+    expect(renderedLinks(content)).toEqual(["Target"]);
+    expect(renameLinks(content, "Target", "Renamed")).toBe("see [[Renamed\\|shown]] here");
+    expect(renderedLinks(renameLinks(content, "Target", "Renamed"))).toEqual(["Renamed"]);
+  });
+});
+
+describe("an indented block next to a list", () => {
+  it("is prose at six spaces after a two-character marker", () => {
+    const content = "1.  step one\n\n      [[Target]]\n";
+    expect(linkTargets(content)).toEqual(["Target"]);
+    expect(renderedLinks(content)).toEqual(["Target"]);
+  });
+
+  it("is prose at four spaces after a dash marker", () => {
+    const content = "- item\n\n    [[Target]]\n";
+    expect(linkTargets(content)).toEqual(["Target"]);
+    expect(renderedLinks(content)).toEqual(["Target"]);
+  });
+
+  it("is code at eight spaces after a two-character marker, and a rename leaves it alone", () => {
+    const content = "1.  step one\n\n        [[Target]]\n";
+    expect(linkTargets(content)).toEqual([]);
+    expect(renderedLinks(content)).toEqual([]);
+    expect(renameLinks(content, "Target", "Renamed")).toBe(content);
   });
 });
 
@@ -95,8 +133,14 @@ describe("the renderer and the link set agree", () => {
       "| a | b |",
       "| --- | --- |",
       "| [[Target\\|shown]] | plain |",
+      "",
+      "a prose [[Target\\|shown]] link, and a list-relative code block:",
+      "",
+      "1.  step one",
+      "",
+      "        [[Target]]",
     ].join("\n");
-    expect(linkTargets(content)).toEqual(["Target", "Target"]);
-    expect(renderedLinks(content)).toEqual(["Target", "Target"]);
+    expect(linkTargets(content)).toEqual(["Target", "Target", "Target"]);
+    expect(renderedLinks(content)).toEqual(["Target", "Target", "Target"]);
   });
 });
