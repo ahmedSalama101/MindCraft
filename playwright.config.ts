@@ -33,7 +33,12 @@ export default defineConfig({
     screenshot: "only-on-failure",
     video: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // Two layouts, because the app is two: below the md breakpoint the header paperclip is gone and
+  // attaching a file goes through the editor's menu. `mobile.spec.ts` only runs on the phone project.
+  projects: [
+    { name: "desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: /mobile\.spec\.ts/ },
+    { name: "phone", use: { ...devices["Pixel 5"] }, testMatch: /mobile\.spec\.ts/ },
+  ],
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {

@@ -141,14 +141,24 @@ export function noteRow(page: Page, title: string): Locator {
   return page.getByRole("button", { name: title, exact: true });
 }
 
-/** Creates a note through the same two controls a person uses: the + Note button and the title field. */
-export async function newNote(page: Page, title: string, content: string): Promise<void> {
+/**
+ * Creates a note through the same two controls a person uses: the + Note button and the title field.
+ *
+ * `expectRow: false` is for the phone layout, where the sidebar (and so the note list) is hidden while
+ * a note is open: there is no row to see until the editor is closed.
+ */
+export async function newNote(
+  page: Page,
+  title: string,
+  content: string,
+  options: { expectRow?: boolean } = {},
+): Promise<void> {
   await page.getByRole("button", { name: "New note", exact: true }).click();
   const titleField = page.getByLabel("Note title");
   await expect(titleField).toBeVisible();
   await titleField.fill(title);
   await titleField.press("Enter");
-  await expect(noteRow(page, title)).toBeVisible();
+  if (options.expectRow !== false) await expect(noteRow(page, title)).toBeVisible();
   const body = page.getByPlaceholder(/Start writing/);
   await body.fill(content);
   await waitForWorkspace(
