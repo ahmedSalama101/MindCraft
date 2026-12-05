@@ -666,7 +666,11 @@ export default function App() {
     // else. The bytes stay in the file store when an undo removes the reference: they are unreferenced,
     // not lost, and dropping them here is how an undo would become data loss.
     const out = session.run(appendToNote({ noteId: id, text: parts.join(""), at: Date.now() }));
-    if (!out.ok) setToast(out.reason);
+    if (!out.ok) { setToast(out.reason); return; }
+    // The attach used to succeed in silence, so the only Undo on screen was the one in the command palette.
+    // Naming it here puts the toast bar's Undo one tap away, with the reference it would take back. When a
+    // file in the same paste was refused, that message stays: it is the one that needs reading.
+    if (!said.length) setToast(parts.length === 1 ? "Attachment added" : `${parts.length} attachments added`);
   };
 
   async function exportAll() {
@@ -1117,7 +1121,7 @@ export default function App() {
           <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross}
-            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} />
+            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} onUndo={undoable ? undoLast : undefined} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}

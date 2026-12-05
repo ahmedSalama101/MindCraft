@@ -35,6 +35,9 @@ type Props = {
   /** Runs a command through the command layer, for the find bar's replaces. Optional for the same reason
    *  the one above is: without it the bar still works, and it says so by not offering the command path. */
   onRun?: (call: CommandCall) => void;
+  /** Takes back the last command. Optional, and passed only while there is something to take back: a button
+   *  that is always there and sometimes does nothing is worse than one that appears when it can act. */
+  onUndo?: () => void;
 };
 
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
@@ -45,7 +48,7 @@ function Btn({ children, onClick, label }: { children: React.ReactNode; onClick:
   );
 }
 
-export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun }: Props) {
+export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
@@ -282,6 +285,9 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
             </div>
           )}
           <div className="safe-b flex overflow-x-auto border-t border-line bg-panel px-1 py-1">
+            {/* First in the bar, so it is reachable without scrolling it on a phone. Its name is not just
+                "Undo": the toast bar has one of those, and two buttons with one name is one too many. */}
+            {onUndo && <Btn label="Undo last change" onClick={onUndo}>↶</Btn>}
             <Btn label="Link" onClick={() => insert("[[", "]]")}>[[ ]]</Btn>
             <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><b>B</b></Btn>
             <Btn label="Italic" onClick={() => insert("*", "*", "italic")}><i>I</i></Btn>
