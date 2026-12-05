@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
@@ -81,7 +81,9 @@ export default function App() {
   const [loadFailed, setLoadFailed] = useState(false);
   /** Session-only undo history. Each entry holds the notes array from before the operation, so undo
    *  puts the notebook back exactly rather than re-deriving what it should have been. */
-  const [toast, setToast] = useState<string | null>(null);
+  // A toast is nodes, not a string: a note title inside the sentence has to be isolated with <bdi>,
+  // and a string cannot carry that. Every plain-text message still goes in as a string.
+  const [toast, setToast] = useState<ReactNode | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [revs, setRevs] = useState<{ noteId: string; list: Revision[] }>({ noteId: "", list: [] });
   /** The newest snapshot, so a retry re-sends the latest text and not the text of the failed attempt. */
@@ -271,7 +273,7 @@ export default function App() {
     if (!out.ok) { setToast(out.reason); return; }
     setOpen(false);
     setActiveId(null);
-    setToast(`Moved "${n.title}" to Trash`);
+    setToast(<>Moved {'"'}<bdi>{n.title}</bdi>{'"'} to Trash</>);
   };
   /** Undo reverses the last step, whatever it was, on whichever note it touched. The session owns that
    *  history now: deleting a note is one step like a keystroke, and undoing it goes through the trash's
@@ -279,7 +281,9 @@ export default function App() {
   const undoLast = () => {
     const out = session.undo();
     if (!out.ok) { setToast(out.reason); return; }
-    setToast(`Undid ${out.label}`);
+    // The label itself can carry a title (`Delete "<title>"`), so the whole label is the isolated unit:
+    // it is one string from the command layer, and only its boundary with "Undid" is ours to control.
+    setToast(<>Undid <bdi>{out.label}</bdi></>);
   };
   const restoreNote = (id: string) => {
     const before = notes.find((n) => n.id === id)?.title;
@@ -288,7 +292,9 @@ export default function App() {
     // Read what the restore actually produced instead of predicting it: a note comes back under a new
     // name when a live note took its title, and that is the trash's rule, not a second one here.
     const back = workspace.current.notes.find((n) => n.id === id)?.title;
-    setToast(back && before && back !== before ? `Note restored as "${back}" because another note has that title` : "Note restored");
+    setToast(back && before && back !== before
+      ? <>Note restored as {'"'}<bdi>{back}</bdi>{'"'} because another note has that title</>
+      : "Note restored");
   };
   /** The only path that removes rows in bulk, and it asks twice. */
   const emptyAll = async () => {

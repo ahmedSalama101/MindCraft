@@ -3,7 +3,7 @@ import type { Note } from "@/lib/notes";
 import { renameLinks } from "@/lib/links";
 import { MemoryQueue, type OperationKind } from "./queue";
 import { createSession, type SessionChange } from "./session";
-import { appendCapture, createFolder, createNote, moveNote, renameNote, textEdit, wrapSelection } from "./note-commands";
+import { appendCapture, createFolder, createNote, deleteNote, moveNote, renameNote, textEdit, wrapSelection } from "./note-commands";
 import type { CommandCall, NotesState } from "./types";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Alpha", folder: "", content: "# Alpha\n\nhello world", created: 1, updated: 1, ...over });
@@ -88,6 +88,35 @@ describe("undo and redo", () => {
     const redone = h.session.redo();
     expect(redone.ok).toBe(true);
     expect(JSON.stringify(h.state())).toBe(wrapped);
+  });
+
+  it("undoes a move to the trash, which is the step the toast's Undo button reverses", () => {
+    // The toast's Undo calls session.undo() and nothing else, so this is that path: one delete, one undo,
+    // and the note is live again with its body, folder and timestamp intact. The title carries a quote and
+    // Arabic text because that is what the toast now wraps in <bdi>, and neither may reach the label.
+    const title = 'خطة "Q1" للمشروع';
+    const h = harness({ notes: [mk({ title })], folders: ["Work"] });
+
+    const label = `Delete "${title}"`;
+    const out = h.session.run(deleteNote({ noteId: "a1", at: 9000 }));
+    expect(out).toEqual({ ok: true, label });
+    expect(h.state().notes[0].deletedAt).toBeDefined();
+    expect(h.session.undoLabel()).toBe(label);
+
+    const undone = h.session.undo();
+    expect(undone).toEqual({ ok: true, label });
+    // Everything the user can see comes back: the title byte for byte, the body, the folder, and the row
+    // is live again. `updated` does not: undo runs the trash's own restore, which is a real write at its own
+    // timestamp (9000), so the round trip is not byte-identical and the test says so instead of hiding it.
+    const back = h.state().notes[0];
+    expect(back.deletedAt).toBeUndefined();
+    expect(back.title).toBe(title);
+    expect(back.content).toBe("# Alpha\n\nhello world");
+    expect(back.folder).toBe("");
+    expect(back.created).toBe(1);
+    expect(back.updated).toBe(9000);
+    expect(h.session.undoLabel()).toBeNull();
+    expect(h.session.redoLabel()).toBe(label);
   });
 
   it("says there is nothing to undo on a fresh session", () => {
