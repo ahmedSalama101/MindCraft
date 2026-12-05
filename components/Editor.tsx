@@ -13,10 +13,12 @@ import { assistRefusal, seenOf, withAssistText, type AssistSeen } from "@/lib/as
 import { recordRevision } from "@/lib/revisions";
 import { downloadNote } from "@/lib/export-note";
 import FindBar from "./FindBar";
-import { resolve } from "@/lib/commands/keymap";
+import { BINDINGS, type Binding, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
 
 type Props = {
+  /** The shortcut table in force, with the person's own choices applied. Defaults when not given. */
+  bindings?: Binding[];
   note: Note; notes: Note[]; folders: string[];
   /** Recorded versions of this note, newest last. */
   history: { at: number; title: string }[];
@@ -55,7 +57,7 @@ function Btn({ children, onClick, label }: { children: React.ReactNode; onClick:
   );
 }
 
-export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory }: Props) {
+export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
@@ -205,14 +207,15 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
     const h = (e: KeyboardEvent) => {
       const binding = resolve(
         { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.isComposing },
-        "textField"
+        "textField",
+        bindings,
       );
       if (binding?.command === "find.open" || binding?.command === "find.replaceAll") { e.preventDefault(); setFind(true); return; }
       if (binding?.command === "panel.close" && find) { e.preventDefault(); setFind(false); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [find]);
+  }, [find, bindings]);
 
   const jumpTo = (offset: number) => {
     setMode("edit");

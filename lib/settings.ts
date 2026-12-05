@@ -11,6 +11,7 @@
  *    from it on every load, so the mirror can never be the only home of a value.
  */
 import { accentTokens } from "./accent";
+import { parseBinding } from "./commands/keymap";
 import { deleteRecord, readRecord, updateRecord, SETTINGS_STORE } from "./store";
 
 export const SETTINGS_KEY = "prefs";
@@ -159,7 +160,11 @@ export function validateSettings(raw: unknown): ValidatedSettings {
           problems.push({ field: `hotkeys.${command}`, message: "was not a key binding, so it was dropped" });
           continue;
         }
-        hotkeys[command] = binding;
+        if (parseBinding(binding.trim()) === null) {
+          problems.push({ field: `hotkeys.${command}`, message: "was not a key combination this version understands, so it was dropped" });
+          continue;
+        }
+        hotkeys[command] = binding.trim();
       }
     }
   }

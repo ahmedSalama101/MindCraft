@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BINDINGS, labelFor, normaliseKey, resolve, type Binding, type KeyEventLike } from "./keymap";
+import { BINDINGS, REBINDABLE, bindingProblem, effectiveBindings, formatBinding, labelFor, normaliseKey, parseBinding, resolve, strokeFromEvent, type Binding, type KeyEventLike } from "./keymap";
 
 /** Turns a table row into the event a browser would send for it. */
 const eventFor = (stroke: Binding["stroke"]): KeyEventLike => ({
@@ -124,5 +124,143 @@ describe("labelFor", () => {
 
   it("returns null when a command has no shortcut", () => {
     expect(labelFor("note.create")).toBeNull();
+  });
+});
+
+describe("rebinding: the stored form", () => {
+  it("round-trips every stroke the app can bind", () => {
+    const strokes = [
+      { key: "k", mod: true },
+      { key: "p", mod: true, shift: true },
+      { key: "j", alt: true },
+      { key: "j", mod: true, alt: true, shift: true },
+      { key: "f5" },
+      { key: "arrowup", mod: true },
+      { key: "space", alt: true },
+      { key: "+", mod: true },
+    ];
+    for (const stroke of strokes) {
+      const text = formatBinding(stroke);
+      expect(parseBinding(text), text).toEqual(stroke);
+    }
+    expect(formatBinding({ key: "k", mod: true })).toBe("Mod+K");
+  });
+
+  it("refuses text that is not a stroke, rather than guessing", () => {
+    for (const bad of ["", "Mod", "Mod+", "Hyper+K", "Mod+Mod+K", "Mod+Kk", "Mod+Nope", "K+Mod"]) {
+      expect(parseBinding(bad), JSON.stringify(bad)).toBeNull();
+    }
+    expect(parseBinding(7 as unknown as string)).toBeNull();
+  });
+
+  it("reads a stroke from a keydown, and waits while only a modifier is held", () => {
+    expect(strokeFromEvent({ key: "Control", ctrlKey: true })).toBeNull();
+    expect(strokeFromEvent({ key: "Shift", shiftKey: true })).toBeNull();
+    expect(strokeFromEvent({ key: "K", ctrlKey: true, shiftKey: true })).toEqual({ key: "k", mod: true, shift: true });
+    expect(strokeFromEvent({ key: "j", metaKey: true })).toEqual({ key: "j", mod: true });
+    expect(strokeFromEvent({ key: "Dead" })).toBeNull();
+  });
+});
+
+describe("rebinding: what may be bound", () => {
+  it("offers only commands that have a handler, and never Escape", () => {
+    const commands = REBINDABLE.map((r) => r.command);
+    expect(commands).toEqual(["palette.toggle", "find.open", "find.replaceAll", "edit.undo", "edit.redo"]);
+    expect(commands).not.toContain("panel.close");
+    expect(commands).not.toContain("format.bold");
+  });
+
+  it("accepts a free chord", () => {
+    expect(bindingProblem("palette.toggle", { key: "j", mod: true })).toBeNull();
+    expect(bindingProblem("palette.toggle", { key: "p", alt: true })).toBeNull();
+    expect(bindingProblem("find.open", { key: "f3" })).toBeNull();
+  });
+
+  it("refuses a bare key, because it would fire while typing", () => {
+    expect(bindingProblem("palette.toggle", { key: "j" })).toMatch(/Ctrl\/Cmd or Alt/);
+    expect(bindingProblem("palette.toggle", { key: "j", shift: true })).toMatch(/Ctrl\/Cmd or Alt/);
+  });
+
+  it("refuses keys that belong to the browser or to copy and paste", () => {
+    for (const key of ["c", "v", "x", "a", "w", "t", "n", "q", "l", "r"]) {
+      expect(bindingProblem("palette.toggle", { key, mod: true }), key).toMatch(/belongs to the browser/);
+    }
+  });
+
+  it("refuses Escape and a command that cannot be rebound", () => {
+    expect(bindingProblem("palette.toggle", { key: "escape", mod: true })).toMatch(/Esc/);
+    expect(bindingProblem("panel.close", { key: "j", mod: true })).toMatch(/cannot be rebound/);
+    expect(bindingProblem("format.bold", { key: "j", mod: true })).toMatch(/cannot be rebound/);
+  });
+
+  it("names the command that already owns the key", () => {
+    expect(bindingProblem("find.open", { key: "k", mod: true })).toMatch(/"Command palette"/);
+    expect(bindingProblem("palette.toggle", { key: "f", mod: true, shift: true })).toMatch(/"Find and replace in note"/);
+    // Redo's second default (Ctrl Y) is a binding in force too.
+    expect(bindingProblem("find.open", { key: "y", mod: true })).toMatch(/"Redo"/);
+  });
+
+  it("does not count a command's own current key as a clash", () => {
+    expect(bindingProblem("palette.toggle", { key: "k", mod: true })).toBeNull();
+  });
+
+  it("lets two commands share a key when their contexts can never both fire", () => {
+    // Undo only fires outside a text field; a binding that only fires inside one cannot collide with it.
+    const table: Binding[] = [{ command: "x.inside", stroke: { key: "u", mod: true }, context: "textField", label: "" }];
+    expect(bindingProblem("edit.undo", { key: "u", mod: true }, table)).toBeNull();
+  });
+});
+
+describe("rebinding: the table in force", () => {
+  it("is the default table when there are no overrides", () => {
+    expect(effectiveBindings(undefined)).toBe(BINDINGS);
+    expect(effectiveBindings({})).toEqual(BINDINGS);
+  });
+
+  it("moves a command to the new key, and the old key stops working", () => {
+    const table = effectiveBindings({ "palette.toggle": "Mod+J" });
+    expect(resolve({ key: "j", ctrlKey: true }, "other", table)?.command).toBe("palette.toggle");
+    expect(resolve({ key: "k", ctrlKey: true }, "other", table)).toBeNull();
+    expect(labelFor("palette.toggle", table)).toBe("Cmd/Ctrl J");
+  });
+
+  it("replaces every default stroke of a command, not just the first (redo has two)", () => {
+    const table = effectiveBindings({ "edit.redo": "Mod+Alt+R" });
+    expect(resolve({ key: "y", ctrlKey: true }, "other", table)).toBeNull();
+    expect(resolve({ key: "z", ctrlKey: true, shiftKey: true }, "other", table)).toBeNull();
+    expect(resolve({ key: "r", ctrlKey: true, altKey: true }, "other", table)?.command).toBe("edit.redo");
+  });
+
+  it("keeps the context the default had: undo still does nothing inside a text field", () => {
+    const table = effectiveBindings({ "edit.undo": "Mod+Alt+U" });
+    expect(resolve({ key: "u", ctrlKey: true, altKey: true }, "textField", table)).toBeNull();
+    expect(resolve({ key: "u", ctrlKey: true, altKey: true }, "other", table)?.command).toBe("edit.undo");
+  });
+
+  it("leaves every command the person did not touch on its default", () => {
+    const table = effectiveBindings({ "palette.toggle": "Mod+J" });
+    expect(resolve({ key: "f", ctrlKey: true }, "textField", table)?.command).toBe("find.open");
+    expect(resolve({ key: "Escape" }, "other", table)?.command).toBe("panel.close");
+  });
+
+  it("ignores an override that is not a stroke, is for another command, or would clash, so two commands never share a key", () => {
+    const table = effectiveBindings({
+      "palette.toggle": "banana",
+      "find.open": "Mod+Shift+F", // the find-and-replace default
+      "note.new": "Mod+J", // not rebindable
+      "edit.undo": "Mod+C", // copy
+    });
+    expect(table).toEqual(BINDINGS);
+  });
+
+  it("never lets two overrides take the same key", () => {
+    const table = effectiveBindings({ "palette.toggle": "Mod+J", "find.open": "Mod+J" });
+    const owners = table.filter((b) => b.stroke.key === "j" && b.stroke.mod).map((b) => b.command);
+    expect(owners).toEqual(["palette.toggle"]);
+    expect(resolve({ key: "f", ctrlKey: true }, "textField", table)?.command).toBe("find.open");
+  });
+
+  it("shows the person's own key in the palette label", () => {
+    expect(labelFor("find.open", effectiveBindings({ "find.open": "Alt+F3" }))).toBe("Alt F3");
   });
 });

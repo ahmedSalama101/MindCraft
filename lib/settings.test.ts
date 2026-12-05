@@ -224,3 +224,17 @@ describe("an older record is migrated on disk, not only in memory", () => {
     expect(await readRecord("settings", "prefs")).toBeNull();
   });
 });
+
+describe("stored shortcuts", () => {
+  it("keeps a combination this build can read, trimmed", () => {
+    const { settings, problems } = validateSettings({ hotkeys: { "palette.toggle": " Mod+Alt+P ", "find.open": "Alt+F3" } });
+    expect(settings.hotkeys).toEqual({ "palette.toggle": "Mod+Alt+P", "find.open": "Alt+F3" });
+    expect(problems).toEqual([]);
+  });
+
+  it("drops one it cannot read and says so, instead of keeping a shortcut that does nothing", () => {
+    const { settings, problems } = validateSettings({ hotkeys: { "palette.toggle": "Hyper+K", "find.open": "Mod+Alt+G" } });
+    expect(settings.hotkeys).toEqual({ "find.open": "Mod+Alt+G" });
+    expect(problemFields(problems)).toEqual(["hotkeys.palette.toggle"]);
+  });
+});
