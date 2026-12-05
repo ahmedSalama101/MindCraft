@@ -64,12 +64,23 @@ export function runSearch(notes: Note[], q: string): Note[] {
     const titleWords = wordTokens(title);
     const folderWords = wordTokens(folder);
     for (const w of p.words) {
-      // A word matches the same word, or the same word with the plural s on either side. It does not match
+      // The query word is split the same way the text is, so "follow-up" is "follow" and "up", "2026-12-05"
+      // is three numbers and "v1.2" is "v1" and "2". Every piece has to be there: that is what a person
+      // means when they type a date or a version, and it is what keeps a bare word with punctuation in it
+      // from matching nothing at all. A word with no letters or digits in it keeps the old substring test.
+      const pieces = wordTokens(w);
+      if (!pieces.length) {
+        if (!title.includes(w) && !body.includes(w) && !folder.includes(w)) return false;
+        continue;
+      }
+      // A piece matches the same word, or the same word with the plural s on either side. It does not match
       // a longer word that happens to start with it: that is `stem-not-substring`, the case where a note
       // titled "Notebook" came back for the query "note".
-      const stem = pluralStem(w);
-      const hit = [titleWords, folderWords, bodyWords].some((words) => words.some((t) => pluralStem(t) === stem));
-      if (!hit) return false;
+      for (const piece of pieces) {
+        const stem = pluralStem(piece);
+        const hit = [titleWords, folderWords, bodyWords].some((words) => words.some((t) => pluralStem(t) === stem));
+        if (!hit) return false;
+      }
     }
     for (const e of p.exact) if (!title.includes(e) && !body.includes(e)) return false;
     return true;

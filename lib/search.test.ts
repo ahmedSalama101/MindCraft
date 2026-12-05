@@ -94,3 +94,37 @@ describe("snippetTerm", () => {
     expect(snippetTerm("tag:work")).toBe("");
   });
 });
+
+describe("a bare word with punctuation in it", () => {
+  // Regression from the corpus work: the text side is compared word by word, so a query word that
+  // carries its own punctuation stopped matching anything. These all matched before the corpus change
+  // and must keep matching: a person types what they see.
+  const DOCS: Note[] = [
+    mk({ id: "p1", title: "Sprint follow-up", content: "sent on 2026-12-05, tagged v1.2" }),
+    mk({ id: "p2", title: "Changelog", content: "v1.2 is out. don't forget to read it" }),
+  ];
+
+  it("finds a hyphenated word", () => {
+    expect(runSearch(DOCS, "follow-up").map((n) => n.id)).toEqual(["p1"]);
+  });
+
+  it("finds an ISO date", () => {
+    expect(runSearch(DOCS, "2026-12-05").map((n) => n.id)).toEqual(["p1"]);
+  });
+
+  it("finds a version number with a dot in it", () => {
+    expect(runSearch(DOCS, "v1.2").map((n) => n.id)).toEqual(["p1", "p2"]);
+  });
+
+  it("finds an apostrophe word", () => {
+    expect(runSearch(DOCS, "don't").map((n) => n.id)).toEqual(["p2"]);
+  });
+
+  it("still finds the plain number on its own", () => {
+    expect(runSearch(DOCS, "2026").map((n) => n.id)).toEqual(["p1"]);
+  });
+
+  it("still finds a quoted phrase with punctuation in it", () => {
+    expect(runSearch(DOCS, '"follow-up"').map((n) => n.id)).toEqual(["p1"]);
+  });
+});
