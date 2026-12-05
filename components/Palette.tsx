@@ -81,7 +81,7 @@ export default function Palette({
                   key={it.key}
                   onMouseEnter={() => setIdx(i)}
                   onClick={() => runItem(it)}
-                  className={`flex w-full items-center gap-2 px-4 py-2.5 text-start text-[15px] ${i === at ? "bg-line text-accent" : ""}`}
+                  className={`flex w-full items-center gap-2 px-4 py-2.5 text-start text-[15px] ${i === at ? "bg-line text-accent-ink" : ""}`}
                 >
                   <span className="min-w-0 flex-1 truncate" dir="auto">{it.label}</span>
                   {it.shortcut && <kbd className="shrink-0 rounded border border-line px-1.5 py-0.5 text-xs text-dim">{it.shortcut}</kbd>}

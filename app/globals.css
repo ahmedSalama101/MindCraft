@@ -189,12 +189,6 @@ body :focus-visible {
   }
 }
 
-/* `text-accent` means "this text is in the accent hue", so it reads the text token. In the dark theme
-   that is the same value as the fill; in the light theme the fill is 1.50:1 on --bg and unreadable.
-   This is the bridge for the 15 existing text-accent sites until they say text-accent-ink themselves;
-   it is one line to delete when they do. */
-.text-accent { color: rgb(var(--accent-ink)); }
-
 .prose-md { line-height: 1.7; font-size: 16px; overflow-wrap: anywhere; }
 .prose-md h1 { font-size: 1.75rem; font-weight: 700; margin: 1.2rem 0 .6rem; }
 .prose-md h2 { font-size: 1.4rem; font-weight: 700; margin: 1.1rem 0 .5rem; }

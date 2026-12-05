@@ -639,7 +639,7 @@ export default function App() {
     <div className="border-t border-line px-2 py-2">
       <div className="flex items-center justify-between px-2 pb-1">
         <span className="text-xs uppercase tracking-wide text-dim">Tags</span>
-        {tagFilter && <button onClick={() => setTagFilter(null)} className="text-xs text-accent">clear</button>}
+        {tagFilter && <button onClick={() => setTagFilter(null)} className="text-xs text-accent-ink">clear</button>}
       </div>
       <div className="flex flex-wrap gap-1 px-1">
         {tags.slice(0, 24).map((t) => (
@@ -708,14 +708,14 @@ export default function App() {
       {toast && (
         <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-sm">
           <span className="min-w-0 flex-1 truncate" dir="auto">{toast}</span>
-          {undoable && <button onClick={undoLast} className="shrink-0 rounded-md bg-line px-3 py-1.5 font-medium text-accent">Undo</button>}
+          {undoable && <button onClick={undoLast} className="shrink-0 rounded-md bg-line px-3 py-1.5 font-medium text-accent-ink">Undo</button>}
           <button onClick={() => setToast(null)} aria-label="Dismiss" className="shrink-0 px-2 text-dim">✕</button>
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-16 md:flex-col md:border-r md:border-t-0">
         {tabs.map(([t, label, icon]) => (
-          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-xs md:flex-none md:py-4 ${tab === t ? "text-accent" : "text-dim"}`}>
+          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-xs md:flex-none md:py-4 ${tab === t ? "text-accent-ink" : "text-dim"}`}>
             <span className="text-lg leading-none">{icon}</span>{label}
           </button>
         ))}
@@ -724,7 +724,7 @@ export default function App() {
       <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:border-r md:border-line ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
         <div className="safe-t flex items-center justify-between px-4 pb-2 pt-4">
           <div className="flex items-baseline gap-2">
-            <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
+            <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent-ink">Craft</span></h1>
             <SaveStatus state={save} />
           </div>
           <div className="flex gap-1">
@@ -751,7 +751,7 @@ export default function App() {
                 <option value="">All tags</option>
                 {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
               </select>
-              <button onClick={() => setOrphans(!orphans)} className={`rounded-md px-2 py-1.5 ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
+              <button onClick={() => setOrphans(!orphans)} className={`rounded-md px-2 py-1.5 ${orphans ? "bg-line text-accent-ink" : "bg-panel text-dim"}`}>No links</button>
             </div>
             <div className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
             <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} /></div>

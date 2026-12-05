@@ -164,7 +164,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           className="min-w-[6rem] flex-1 bg-transparent px-2 text-lg font-semibold outline-none"
         />
         <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:px-3">{mode === "edit" ? "Read" : "Edit"}</button>
-        <button onClick={() => setAi(true)} aria-label="AI" className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm text-accent active:bg-line md:px-3">✦</button>
+        <button onClick={() => setAi(true)} aria-label="AI" className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm text-accent-ink active:bg-line md:px-3">✦</button>
         <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:px-3 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
         <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:inline-block md:px-3 ${outline ? "bg-line" : "bg-panel"}`}>≡</button>
         <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:inline-block md:px-3">📎</button>
@@ -197,7 +197,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
         <div className="max-h-40 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
           <div className="mb-1 text-xs uppercase tracking-wide text-dim">Backlinks</div>
           {back.length === 0 && <div className="text-dim">No notes link here yet. Use [[{note.title}]] in another note.</div>}
-          {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent">{b.title}</button>)}
+          {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent-ink">{b.title}</button>)}
         </div>
       )}
 
@@ -208,7 +208,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           {history.map((h) => (
             <div key={h.at} className="flex items-center gap-2 py-1">
               <span className="min-w-0 flex-1 truncate text-dim" dir="auto">{new Date(h.at).toLocaleString()} · {h.title}</span>
-              <button onClick={() => onRestoreVersion(h.at)} className="shrink-0 rounded-md bg-line px-2.5 py-1 text-xs text-accent">Restore</button>
+              <button onClick={() => onRestoreVersion(h.at)} className="shrink-0 rounded-md bg-line px-2.5 py-1 text-xs text-accent-ink">Restore</button>
             </div>
           ))}
         </div>
@@ -253,7 +253,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           />
           {suggestions.length > 0 && (
             <div className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
-              {suggestions.map((s) => <button key={s.id} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.title)} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent">{s.title}</button>)}
+              {suggestions.map((s) => <button key={s.id} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.title)} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent-ink">{s.title}</button>)}
             </div>
           )}
           <div className="safe-b flex overflow-x-auto border-t border-line bg-panel px-1 py-1">
@@ -272,7 +272,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
         {chunks.length > shownCount && (
           <div className="flex items-center gap-2 border-b border-line bg-panel px-4 py-2 text-xs text-dim">
             <span className="min-w-0 flex-1">This note is long, so it is drawn in parts: {shownCount} of {chunks.length} so far.</span>
-            <button onClick={() => showAtLeast(chunks.length)} className="shrink-0 rounded-md bg-line px-2 py-1 text-accent">Draw the rest now</button>
+            <button onClick={() => showAtLeast(chunks.length)} className="shrink-0 rounded-md bg-line px-2 py-1 text-accent-ink">Draw the rest now</button>
           </div>
         )}
         <div

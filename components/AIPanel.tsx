@@ -94,7 +94,7 @@ export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, create
       <div className="safe-t flex items-center gap-1 px-3 pb-2 pt-4">
         <h2 className="mr-2 text-lg font-bold">MindCraft AI</h2>
         {(["ask", "draft", "setup"] as Sub[]).map((s) => (
-          <button key={s} onClick={() => setSub(s)} className={`rounded-md px-3 py-2 text-sm ${sub === s ? "bg-line text-accent" : "text-dim active:bg-line"}`}>{s === "ask" ? "Ask" : s === "draft" ? "Draft" : "Setup"}</button>
+          <button key={s} onClick={() => setSub(s)} className={`rounded-md px-3 py-2 text-sm ${sub === s ? "bg-line text-accent-ink" : "text-dim active:bg-line"}`}>{s === "ask" ? "Ask" : s === "draft" ? "Draft" : "Setup"}</button>
         ))}
       </div>
 
@@ -116,7 +116,7 @@ export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, create
                 {t.sources && t.sources.length > 0 && (
                   <div className="mt-2 border-t border-line pt-2">
                     <div className="mb-1 text-[11px] uppercase tracking-wide text-dim">Notes sent to {cfg.provider === "gemini" ? "Gemini" : "the model"}</div>
-                    <div className="flex flex-wrap gap-1.5">{t.sources.map((s) => <button key={s.id} onClick={() => openNote(s.id)} className="rounded-full bg-line px-2.5 py-1 text-xs text-accent">{s.title}</button>)}</div>
+                    <div className="flex flex-wrap gap-1.5">{t.sources.map((s) => <button key={s.id} onClick={() => openNote(s.id)} className="rounded-full bg-line px-2.5 py-1 text-xs text-accent-ink">{s.title}</button>)}</div>
                     {t.note && <div className="mt-1 text-xs text-dim">{t.note}</div>}
                   </div>
                 )}

@@ -69,7 +69,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
         {rel.map((r) => (
           <div key={r.note.id} className="flex items-center gap-2 border-b border-line py-2 last:border-0">
             <div className="min-w-0 flex-1"><div className="truncate text-[15px]" dir="auto">{r.note.title}</div><div className="truncate text-xs text-dim">shared: {r.shared.join(", ")}</div></div>
-            <button disabled={added.has(r.note.id)} onClick={() => { onLink(r.note.title); setAdded(new Set(added).add(r.note.id)); }} className="shrink-0 rounded-lg bg-line px-3 py-2 text-sm text-accent disabled:opacity-50">{added.has(r.note.id) ? "Linked" : "Link"}</button>
+            <button disabled={added.has(r.note.id)} onClick={() => { onLink(r.note.title); setAdded(new Set(added).add(r.note.id)); }} className="shrink-0 rounded-lg bg-line px-3 py-2 text-sm text-accent-ink disabled:opacity-50">{added.has(r.note.id) ? "Linked" : "Link"}</button>
           </div>
         ))}
       </div>
