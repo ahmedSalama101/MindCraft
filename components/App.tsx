@@ -21,10 +21,36 @@ import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions,
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { createSession } from "@/lib/commands/session";
-import { appendCapture, createFolder, createNote, deleteNote, moveNote, renameNote, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
+import { appendCapture, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
 import { labelFor, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
 
+/** Direct writers that are not commands: the known bypasses of the command layer.
+ *
+ *  Everything a person does to a note is meant to be a command, so it lands in the one Undo history and
+ *  the queue sees it. These seven places still write `notes` themselves, and each is listed here rather
+ *  than left to be discovered, because a writer the counter never sees is a step that cannot be undone and
+ *  an edit another tab can lose:
+ *
+ *  1. The startup load and the first-run seed (`decideStartup` results). There is no history to record
+ *     into yet, and nothing to queue: this is the workspace arriving, not a change to it.
+ *  2. `patch`'s fallthrough, for a field with no command of its own yet (currently anything that is not
+ *     content or folder).
+ *  3. `emptyAll`, which writes the surviving rows and then asks the trash to drop the history. A command
+ *     cannot express "delete the rows and the versions", and the order there is the point.
+ *  4. `restoreVersion`, which replaces a note with one of its own versions. It keeps the version log, which
+ *     no command owns.
+ *  5. `applyEdit`, the assist path. It must compare-and-set inside one transaction against the revision the
+ *     model saw, so it cannot be a command that reads a snapshot first. This one is deliberate and named
+ *     here rather than routed through the layer.
+ *  6. `attachTo`, which appends the attachment's markdown to the body after the file is stored. The write
+ *     is the second half of an action whose first half is not a note change at all.
+ *  7. Import (`adoptIncoming`), which adopts notes, folders, files and versions as one act, with ids and
+ *     provenance decided in the adoption step.
+ *
+ *  Fixing 2-7 is the wiring work, not this file's business yet; what this comment guarantees is that the
+ *  list is in one place and every item is a known gap rather than a surprise.
+ */
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
@@ -182,7 +208,10 @@ export default function App() {
     const id = uid();
     // The command makes the title unique, seeds the heading from it and reads the clock at the moment it
     // runs, so all three happen in one place and the new note has an undo entry like any other change.
-    session.run(createNote({ id, title: title || "Untitled", folder, content }));
+    const out = session.run(createNote({ id, title: title || "Untitled", folder, content }));
+    // A refused command must not open a note: the id is only a note once the command applied it, and
+    // opening it regardless is how a person ends up looking at a note that does not exist.
+    if (!out.ok) { setToast(out.reason); return; }
     openNote(id);
   };
   const patch = (id: string, p: Partial<Note>) => {
@@ -199,7 +228,10 @@ export default function App() {
     if (!out.ok) alert(out.reason);
   };
   const replaceAcross = (changes: { noteId: string; content: string }[]) => {
-    for (const change of changes) session.run(textEdit({ noteId: change.noteId, content: change.content }));
+    // One command, not one per note: an In-all-notes replace is one action, so it is one undo entry, and
+    // it does not merge with the next keystroke the way a plain text.edit does.
+    const out = session.run(replaceAcrossNotes({ changes }));
+    if (!out.ok) setToast(out.reason);
   };
 
   /** A rename goes through the command now that lib/links.ts is on main: the command takes a unique
@@ -277,6 +309,9 @@ export default function App() {
   /** Writes an edit only if the stored note is still the revision the caller saw. The comparison and the
    *  write happen inside one transaction, so a change that lands while a version is being written is
    *  refused here instead of being overwritten. */
+  // Bypass 5 of 7, named at the top of this file: an assist-applied edit writes through the store's own
+  // compare-and-set, so it never enters the session history. A later undo of an earlier step on this note
+  // is therefore refused rather than silently reverting past it.
   const applyEdit = useCallback(async (id: string, seen: AssistSeen, change: (n: Note) => Note) => {
     try {
       const next = await updateDoc<Workspace>(WORKSPACE_KEY, (cur) =>
@@ -345,21 +380,6 @@ export default function App() {
     return () => { cancelled = true; };
   }, [activeId]);
 
-  // Undo is app-level, and it deliberately steps aside while the person is typing in a field: there,
-  // Ctrl/⌘+Z belongs to the browser's own text undo, which knows the caret and the selection.
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
-      if (!session.canUndo()) return;
-      e.preventDefault();
-      undoLast();
-    };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  });
-
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 8000);
@@ -368,10 +388,14 @@ export default function App() {
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      const el = document.activeElement;
+      // The focus kind comes from the element the event happened on, not from document.activeElement:
+      // the two differ whenever the event is dispatched at something other than what has focus, and the
+      // question the table asks is where the key was pressed.
+      const el = (e.target as HTMLElement | null) ?? (document.activeElement as HTMLElement | null);
+      const editable = Boolean(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable));
       const binding = resolve(
         { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.isComposing },
-        el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") ? "textField" : "other"
+        editable ? "textField" : "other"
       );
       if (!binding) return;
       if (binding.command === "palette.toggle") { e.preventDefault(); setPalette((p) => !p); return; }

@@ -37,11 +37,21 @@ describe("BINDINGS", () => {
 });
 
 describe("resolve", () => {
-  it("fires every binding in the table", () => {
+  it("fires every binding in the table, in the focus it declares", () => {
     for (const binding of BINDINGS) {
+      const firesInAField = binding.context !== "notTextField";
       expect(resolve(eventFor(binding.stroke), "other")).toBe(binding);
-      expect(resolve(eventFor(binding.stroke), "textField")).toBe(binding);
+      expect(resolve(eventFor(binding.stroke), "textField")).toBe(firesInAField ? binding : null);
     }
+  });
+
+  it("leaves Cmd+Z and its redo partners to the text field they are pressed in", () => {
+    // The table is the only owner of the keyboard now. A text field keeps the browser's own undo, which
+    // knows the caret, and a search box has nothing of ours to reverse.
+    expect(resolve({ key: "z", metaKey: true }, "textField")).toBeNull();
+    expect(resolve({ key: "z", metaKey: true, shiftKey: true }, "textField")).toBeNull();
+    expect(resolve({ key: "y", ctrlKey: true }, "textField")).toBeNull();
+    expect(resolve({ key: "z", metaKey: true }, "other")?.command).toBe("edit.undo");
   });
 
   it("treats Ctrl as the modifier off a Mac", () => {

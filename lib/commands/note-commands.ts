@@ -35,6 +35,11 @@ const optStr = (a: Args, k: string) => a[k] as string | undefined;
 const optNum = (a: Args, k: string) => a[k] as number | undefined;
 const optBool = (a: Args, k: string) => a[k] as boolean | undefined;
 
+/** The `{ noteId, content }` pairs an across-notes replace carries. Read through one function so the
+ *  command, its precheck and its label all see the same list. */
+type TextEditArg = { noteId: string; content: string };
+const editsOf = (a: Args) => (a.changes as TextEditArg[] | undefined) ?? [];
+
 /** The find options a replace call carries. Both are optional and both default to the find bar's own
  *  defaults: literal, case-insensitive, not whole-word. */
 const findOptions = (a: Args) => ({ caseSensitive: optBool(a, "caseSensitive"), wholeWord: optBool(a, "wholeWord") });
@@ -85,7 +90,7 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
     {
       id: "note.create",
       label: "New note",
-      args: { id: "string", title: "string", folder: "string?", content: "text?", at: "number" },
+      args: { id: "string", title: "string", folder: "text?", content: "text?", at: "number" },
       precheck(state, args) {
         if (state.notes.some((n) => n.id === str(args, "id"))) return "A note with that id already exists.";
         if (!str(args, "title").trim()) return "A note needs a title.";
@@ -208,7 +213,7 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
     {
       id: "note.fromTemplate",
       label: "New note from template",
-      args: { id: "string", templateId: "string", title: "string?", folder: "string?", at: "number" },
+      args: { id: "string", templateId: "string", title: "string?", folder: "text?", at: "number" },
       precheck(state, args) {
         if (state.notes.some((n) => n.id === str(args, "id"))) return "A note with that id already exists.";
         if (!state.notes.some((n) => n.id === str(args, "templateId"))) return "That template is not here any more.";
@@ -379,6 +384,39 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
     },
 
     {
+      id: "text.replaceAcross",
+      label: "Replace in all notes",
+      // One step, and the history says how many notes it touched: an across-notes replace that recorded
+      // one entry per note would take N undos for one action, and merging it into the next keystroke would
+      // take back a replace and a keystroke together.
+      labelFor: (_state, args) => {
+        const n = editsOf(args).length;
+        return `Replace in ${n} ${n === 1 ? "note" : "notes"}`;
+      },
+      args: { changes: "edits", at: "number" },
+      precheck(state, args) {
+        const changes = editsOf(args);
+        if (!changes.length) return "There is nothing to replace.";
+        for (const change of changes) {
+          if (!state.notes.some((n) => n.id === change.noteId)) return "A note in that replace is not here any more.";
+        }
+        return null;
+      },
+      apply(state, args) {
+        const at = num(args, "at");
+        const byId = new Map(editsOf(args).map((c) => [c.noteId, c.content] as const));
+        return withNotes(state, state.notes.map((n) => {
+          const content = byId.get(n.id);
+          return content === undefined ? n : { ...n, content, updated: at };
+        }));
+      },
+      // A snapshot over exactly the notes whose bytes changed: the inverse is "put these bodies back",
+      // which is exact because the command carries the whole body, not a diff against it.
+      affected: (state, _args, next) => changedIds(state, next),
+      mergeKey: () => null,
+    },
+
+    {
       id: "note.delete",
       label: "Delete note",
       // The history names the note, so undo can say which one came back: "Undid Delete \"Alpha\"".
@@ -457,3 +495,5 @@ export const replaceAllInNote = (a: { noteId: string; query: string; replacement
   ({ id: "text.replaceAll", args: { ...a } });
 export const replaceInNote = (a: { noteId: string; query: string; replacement: string; offset: number; caseSensitive?: boolean; wholeWord?: boolean; at?: number }): CommandCall =>
   ({ id: "text.replace", args: { ...a } });
+export const replaceAcrossNotes = (a: { changes: { noteId: string; content: string }[]; at?: number }): CommandCall =>
+  ({ id: "text.replaceAcross", args: { ...a } });

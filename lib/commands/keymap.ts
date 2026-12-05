@@ -43,9 +43,12 @@ export type KeyEventLike = {
  *  editor; none of them carries a handler of its own. */
 export const BINDINGS: Binding[] = [
   { command: "palette.toggle", stroke: { key: "k", mod: true }, context: "always", label: "Cmd/Ctrl K" },
-  { command: "edit.undo", stroke: { key: "z", mod: true }, context: "always", label: "Cmd/Ctrl Z" },
-  { command: "edit.redo", stroke: { key: "z", mod: true, shift: true }, context: "always", label: "Shift Cmd/Ctrl Z" },
-  { command: "edit.redo", stroke: { key: "y", mod: true }, context: "always", label: "Ctrl Y" },
+  // Undo and redo are `notTextField`, not `always`: inside a text field Ctrl/⌘+Z belongs to the browser's
+  // own text undo, which knows the caret and the selection, and in a search box there is nothing of ours to
+  // reverse. This is the behaviour main had, moved from a second listener into the table.
+  { command: "edit.undo", stroke: { key: "z", mod: true }, context: "notTextField", label: "Cmd/Ctrl Z" },
+  { command: "edit.redo", stroke: { key: "z", mod: true, shift: true }, context: "notTextField", label: "Shift Cmd/Ctrl Z" },
+  { command: "edit.redo", stroke: { key: "y", mod: true }, context: "notTextField", label: "Ctrl Y" },
   { command: "format.bold", stroke: { key: "b", mod: true }, context: "always", label: "Cmd/Ctrl B" },
   { command: "format.italic", stroke: { key: "i", mod: true }, context: "always", label: "Cmd/Ctrl I" },
   { command: "find.open", stroke: { key: "f", mod: true }, context: "always", label: "Cmd/Ctrl F" },

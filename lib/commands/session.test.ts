@@ -133,7 +133,7 @@ describe("the rename seam", () => {
   it("does not offer note.rename without a link rule", () => {
     const h = harness();
     expect(h.session.commands().some((c) => c.id === "note.rename")).toBe(false);
-    expect(h.session.commands()).toHaveLength(13);
+    expect(h.session.commands()).toHaveLength(14);
     const out = h.session.run(renameNote({ noteId: "a1", title: "Beta", at: 1 }));
     expect(out.ok).toBe(false);
   });
@@ -146,7 +146,7 @@ describe("the rename seam", () => {
         return content.replaceAll(`[[${from}]]`, `[[${to}]]`);
       },
     });
-    expect(h.session.commands()).toHaveLength(14);
+    expect(h.session.commands()).toHaveLength(15);
     const out = h.session.run(renameNote({ noteId: "a1", title: "Alpha Prime", at: 1 }));
     expect(out.ok).toBe(true);
     expect(calls).toEqual(["Alpha->Alpha Prime"]);

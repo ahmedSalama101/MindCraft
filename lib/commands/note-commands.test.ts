@@ -5,7 +5,8 @@ import { createRegistry, redoLast, undoLast } from "./registry";
 import { isDeleted } from "@/lib/notes";
 import {
   appendCapture, createFolder, createNote, deleteNote, fromTemplate, insertText, moveNote, noteCommands,
-  prefixLine, renameNote, replaceAllInNote, replaceInNote, restoreFromTrash, textEdit, wrapSelection,
+  prefixLine, renameNote, replaceAcrossNotes, replaceAllInNote, replaceInNote, restoreFromTrash, textEdit,
+  wrapSelection,
 } from "./note-commands";
 import type { CommandCall, NotesState } from "./types";
 
@@ -494,6 +495,7 @@ describe("every registered command", () => {
     { name: "line.prefix", call: prefixLine({ noteId: "a1", caret: 8, prefix: "> ", at: 100 }) },
     { name: "text.replaceAll", call: replaceAllInNote({ noteId: "a1", query: "world", replacement: "there", at: 100 }) },
     { name: "text.replace", call: replaceInNote({ noteId: "a1", query: "world", replacement: "there", offset: 15, at: 100 }) },
+    { name: "text.replaceAcross", call: replaceAcrossNotes({ changes: [{ noteId: "a1", content: "rewritten" }, { noteId: "b2", content: "also rewritten" }], at: 100 }) },
     // The two trash commands are here so the registry list stays a complete inventory. They are not in
     // the byte-for-byte round trip below because a delete bumps `updated` to the moment of the delete
     // (lib/trash.ts:7 does that, and the app's own undo has always behaved this way); what they do
@@ -522,11 +524,70 @@ describe("every registered command", () => {
     });
   }
 
-  it("registers exactly the fourteen commands that exist on main today", () => {
+  it("registers exactly the fifteen commands that exist on main today", () => {
     expect(registry.list().map((c) => c.id).sort()).toEqual(cases.map((c) => c.name).sort());
   });
 
   it("declares an argument spec for every command", () => {
     for (const def of registry.list()) expect(Object.keys(def.args).length).toBeGreaterThan(0);
+  });
+});
+
+describe("an empty folder is a value, not a missing argument", () => {
+  it("creates a note at the root when the folder is the empty string", () => {
+    // The app always passes the folder it is in, and the root is "". Declaring the argument `string` made
+    // the guard refuse it, so every New note button outside a folder created nothing.
+    const out = dispatch(base(), createNote({ id: "n1", title: "Root note", folder: "", at: 10 }));
+    const made = out.state.notes.find((n) => n.id === "n1");
+    expect(made).toBeDefined();
+    expect(made?.folder).toBe("");
+  });
+
+  it("makes a note from a template at the root when the folder is the empty string", () => {
+    const out = dispatch(base(), fromTemplate({ id: "n2", templateId: "t9", title: "From template", folder: "", at: 10 }));
+    expect(out.state.notes.find((n) => n.id === "n2")?.folder).toBe("");
+  });
+});
+
+describe("replacing in several notes at once", () => {
+  const changes = [
+    { noteId: "a1", content: "# Alpha\n\nhello there" },
+    { noteId: "b2", content: "see [[Alpha]] and [[Alpha|first]] hello" },
+  ];
+
+  it("is one history entry, and its label says how many notes it touched", () => {
+    const out = dispatch(base(), replaceAcrossNotes({ changes, at: 10 }));
+    expect(out.entry.label).toBe("Replace in 2 notes");
+    expect(out.entry.mergeKey).toBeNull();
+  });
+
+  it("puts every changed body back in one undo", () => {
+    const out = dispatch(base(), replaceAcrossNotes({ changes, at: 10 }));
+    expect(out.state.notes.find((n) => n.id === "a1")?.content).toBe("# Alpha\n\nhello there");
+    const undone = undoLast(registry, record(createHistory(), out.entry), out.state);
+    if (!undone.ok) throw new Error(undone.reason);
+    expect(undone.state.notes.find((n) => n.id === "a1")?.content).toBe(alpha.content);
+    expect(undone.state.notes.find((n) => n.id === "b2")?.content).toBe(beta.content);
+  });
+
+  it("does not merge with the keystroke after it", () => {
+    const out = dispatch(base(), replaceAcrossNotes({ changes, at: 10 }));
+    const history = record(createHistory(), out.entry);
+    const after = dispatch(out.state, textEdit({ noteId: "a1", content: "# Alpha\n\nhello there!", at: 10 + 100 }));
+    const merged = record(history, after.entry);
+    expect(merged.past).toHaveLength(2);
+  });
+
+  it("refuses a list that names a note which is not here", () => {
+    const out = registry.dispatch(base(), replaceAcrossNotes({ changes: [{ noteId: "gone", content: "x" }], at: 10 }));
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.reason).toMatch(/not here any more/);
+  });
+
+  it("refuses an edit without a note id rather than dropping it", () => {
+    const bad = { id: "text.replaceAcross", args: { changes: [{ content: "x" }], at: 10 } };
+    const out = registry.dispatch(base(), bad as CommandCall);
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.reason).toMatch(/note id/);
   });
 });

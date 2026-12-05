@@ -58,7 +58,11 @@ export type ArgKind =
   | "text?"
   | "number?"
   | "int?"
-  | "boolean?";
+  | "boolean?"
+  /** A list of `{ noteId, content }` pairs, for a command that changes several notes as one step. Each
+   *  entry is checked the same way a single argument is: a list with a missing note id is refused, not
+   *  applied with the entry silently dropped. */
+  | "edits";
 export type ArgSpec = Record<string, ArgKind>;
 export type Args = Record<string, unknown>;
 

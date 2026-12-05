@@ -47,6 +47,17 @@ export function validateArgs(id: string, spec: ArgSpec, args: Args): string | nu
       if (base === "string" && !value.length) return `${id}: "${key}" must not be empty.`;
       continue;
     }
+    if (base === "edits") {
+      if (!Array.isArray(value)) return `${id}: "${key}" must be a list of edits.`;
+      for (const item of value as unknown[]) {
+        const edit = item as { noteId?: unknown; content?: unknown } | null;
+        if (!edit || typeof edit.noteId !== "string" || !edit.noteId.length) {
+          return `${id}: every edit in "${key}" needs a note id.`;
+        }
+        if (typeof edit.content !== "string") return `${id}: every edit in "${key}" needs text as its content.`;
+      }
+      continue;
+    }
     if (base === "boolean") {
       if (typeof value !== "boolean") return `${id}: "${key}" must be true or false.`;
       continue;
