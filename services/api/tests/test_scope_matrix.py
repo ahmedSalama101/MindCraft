@@ -447,3 +447,19 @@ def test_t4_7_a_session_token_claiming_read_cannot_revoke_a_token(db_client):
     child = world.child_token()
     revoked = db_client.delete(f"/api/v1/tokens/{child}", headers=auth(read_session))
     assert revoked.status_code == 403, revoked.text
+
+
+def test_t4_8_an_unclaimed_session_holds_everything_and_an_unrecognized_claim_holds_nothing(db_client):
+    """A session JWT that claims no scopes keeps the full ladder; one that claims a name the
+    ladder does not know holds nothing, rather than widening to everything."""
+    from api.core.deps import ALL_SCOPES, _session_principal
+    from api.core.security import create_access_token
+    from api.db.base import get_session
+
+    world = World(db_client)
+    owner_id = uuid.UUID(db_client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"])).json()["id"])
+    session = next(get_session())
+    unclaimed = _session_principal(session, create_access_token(owner_id))
+    assert unclaimed.scopes == ALL_SCOPES
+    bogus = _session_principal(session, create_access_token(owner_id, scopes=["bogus"]))
+    assert bogus.scopes == frozenset()

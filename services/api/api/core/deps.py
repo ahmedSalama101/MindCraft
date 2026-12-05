@@ -115,7 +115,9 @@ def _session_principal(session: Session, token: str) -> Principal:
     user = session.get(User, user_id)
     if user is None:
         raise TokenError("Token is not valid")
-    scopes = expand_scopes(payload.get("scopes")) or ALL_SCOPES
+    # No claim at all keeps the full ladder; a claim the ladder does not know holds nothing.
+    claimed = payload.get("scopes")
+    scopes = ALL_SCOPES if claimed is None else expand_scopes(claimed)
     return Principal(user=user, scopes=scopes, kind="session", quota_key=f"user:{user.id}")
 
 
