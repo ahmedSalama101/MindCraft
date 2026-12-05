@@ -14,7 +14,7 @@ import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
-import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile } from "@/lib/attachments";
+import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
@@ -482,15 +482,19 @@ export default function App() {
       const parsed = parseBackup(await f.text());
       let restored = 0;
       let keptSeparately = 0;
+      // file id -> the id its bytes actually landed under. A clash keeps both copies, and the notes that
+      // came with that file have to point at the copy that came in with them, not at the file already here.
+      const renames = new Map<string, string>();
       for (const rec of parsed.files) {
         try {
           const done = await restoreFile({ id: rec.id, name: rec.name, type: rec.type, blob: base64ToBlob(rec.data, rec.type) });
-          if (done.keptSeparately) keptSeparately++;
+          if (done.keptSeparately) { keptSeparately++; renames.set(rec.id, done.id); }
           else restored++;
         } catch { /* one bad file must not lose the rest of the backup */ }
       }
-      if (restored) await loadAllUrls();
-      const { added: add, keptBoth, keptFileCopies, restored: backFromTrash, alreadyImported, repeatedInFile } = adoptIncoming(notes, parsed.notes, Date.now());
+      if (restored || keptSeparately) await loadAllUrls();
+      const incoming = remapAttachmentRefs(parsed.notes, renames);
+      const { added: add, keptBoth, keptFileCopies, restored: backFromTrash, alreadyImported, repeatedInFile } = adoptIncoming(notes, incoming, Date.now());
       // a version log belongs to a note this import actually brought in. A file cannot rewrite the
       // history of a note it never imported.
       const ownRevisions = revisionsForImport(parsed.revisions, add.map((n) => n.id));

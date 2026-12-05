@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { clearFiles, getFile, listFiles, putFile, restoreFile } from "./attachments";
+import { clearFiles, getFile, listFiles, putFile, remapAttachmentRefs, restoreFile } from "./attachments";
 
 const bytes = (n: number) => new Uint8Array(Array.from({ length: n }, (_, i) => i + 1));
 
@@ -51,5 +51,18 @@ describe("two restores of the same id at the same moment", () => {
     expect(one.id).not.toBe(two.id);
     expect([one.keptSeparately, two.keptSeparately].sort()).toEqual([false, true]);
     expect((await listFiles()).filter((f) => f.id === one.id || f.id === two.id)).toHaveLength(2);
+  });
+
+  it("points a note at the copy that came in when a file id had to change", () => {
+    const notes = [{ content: "see attach:file0001 and attach:file00012" }];
+    const moved = remapAttachmentRefs(notes, new Map([["file0001", "fresh0002"]]));
+    // the id that changed is rewritten, and the longer id that merely starts with it is not
+    expect(moved[0].content).toBe("see attach:fresh0002 and attach:file00012");
+  });
+
+  it("leaves notes alone when no file id changed", () => {
+    const notes = [{ content: "see attach:file0001" }];
+    expect(remapAttachmentRefs(notes, new Map())).toBe(notes);
+    expect(remapAttachmentRefs(notes, new Map([["other0009", "fresh0002"]]))[0]).toBe(notes[0]);
   });
 });
