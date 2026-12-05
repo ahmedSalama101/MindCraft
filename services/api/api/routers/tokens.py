@@ -31,9 +31,15 @@ def create_token(
         if excess:
             raise Forbidden(f"This token cannot create a token with the {', '.join(excess)} scope")
     plaintext, hashed = new_api_token()
+    now = datetime.now(UTC)
     expires_at = None
     if body.expires_in_days is not None:
-        expires_at = datetime.now(UTC) + timedelta(days=body.expires_in_days)
+        expires_at = now + timedelta(days=body.expires_in_days)
+    # A child can never outlive its parent: otherwise a short-lived token mints a long-lived one.
+    if principal.token_expires_at is not None and (
+        expires_at is None or expires_at > principal.token_expires_at
+    ):
+        expires_at = principal.token_expires_at
     row = ApiToken(
         user_id=principal.user.id,
         name=body.name,
