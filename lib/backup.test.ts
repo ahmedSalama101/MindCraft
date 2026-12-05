@@ -166,3 +166,20 @@ describe("version history in a backup", () => {
     expect(parsed.revisions).toEqual({});
   });
 });
+
+describe("what an import reads", () => {
+  it("reads the attachments of a version 3 backup, which is what the app writes today", () => {
+    const text = JSON.stringify({
+      app: "mindcraft",
+      version: 3,
+      exported: "2026-12-05T00:00:00.000Z",
+      notes: NOTES,
+      folders: [],
+      files: [{ id: "file0001", name: "notes.txt", type: "text/plain", data: "AQID" }],
+      revisions: {},
+    });
+    const parsed = parseBackup(text);
+    expect(parsed.files).toHaveLength(1);
+    expect(parsed.files[0].id).toBe("file0001");
+  });
+});

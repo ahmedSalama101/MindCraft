@@ -19,6 +19,10 @@ export type Backup = {
 
 export const BACKUP_VERSION = 3;
 
+/** How many attachments one import will read. A backup can carry more; the rest are counted as
+ *  skipped, so the import never claims to have restored files it did not touch. */
+const MAX_BACKUP_FILES = 2000;
+
 export async function buildBackup(
   notes: Note[],
   folders: string[],
@@ -88,8 +92,8 @@ export function parseBackup(text: string): ParsedBackup {
   const version: 1 | 2 | 3 = d.version === 3 ? 3 : d.version === 2 ? 2 : 1;
   const files: PackedFile[] = [];
   let skippedFiles = 0;
-  if (version === 2 && Array.isArray(d.files)) {
-    for (const rec of d.files.slice(0, 2000)) {
+  if (version >= 2 && Array.isArray(d.files)) {
+    for (const rec of d.files.slice(0, MAX_BACKUP_FILES)) {
       if (!rec || typeof rec !== "object") { skippedFiles++; continue; }
       const r = rec as Record<string, unknown>;
       const id = typeof r.id === "string" && FILE_ID.test(r.id) ? r.id : "";
