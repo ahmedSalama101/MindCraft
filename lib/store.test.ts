@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { AI_KEY, StoreNotReadable, WORKSPACE_KEY, clearDocs, deleteDoc, describeStorageError, docKeys, readDoc, setStoreUnreadable, updateDoc, updateRecord, writeDoc } from "./store";
+import { AI_KEY, StoreNotReadable, StorePurging, WORKSPACE_KEY, clearDocs, deleteDoc, describeStorageError, docKeys, readDoc, setPurgeInProgress, setStoreUnreadable, updateDoc, updateRecord, writeDoc } from "./store";
 import type { Workspace } from "./store";
 
 const workspace = (title: string): Workspace => ({
@@ -9,6 +9,7 @@ const workspace = (title: string): Workspace => ({
 
 beforeEach(async () => {
   setStoreUnreadable(false);
+  setPurgeInProgress(false);
   await clearDocs();
 });
 
@@ -140,5 +141,35 @@ describe("updateRecord when the write itself cannot start", () => {
     } finally {
       IDBObjectStore.prototype.put = original;
     }
+  });
+});
+
+describe("a purge in progress", () => {
+  /** The purge's own barrier is a write, so it has to be allowed through; every other write that lands
+   *  while the purge is running would put back the notes it removed. */
+  it("refuses every write, and leaves what is stored alone", async () => {
+    const stored = workspace("Written before the purge");
+    await writeDoc(WORKSPACE_KEY, stored);
+    setPurgeInProgress(true);
+    try {
+      await expect(writeDoc(WORKSPACE_KEY, workspace("Written during the purge"))).rejects.toBeInstanceOf(StorePurging);
+      await expect(
+        updateDoc<Workspace>(WORKSPACE_KEY, () => workspace("Written during the purge")),
+      ).rejects.toBeInstanceOf(StorePurging);
+    } finally {
+      setPurgeInProgress(false);
+    }
+    expect(await readDoc<Workspace>(WORKSPACE_KEY)).toEqual(stored);
+  });
+
+  it("lets writes through again once the flag is cleared, which is what a failed purge must do", async () => {
+    setPurgeInProgress(true);
+    setPurgeInProgress(false);
+    await writeDoc(WORKSPACE_KEY, workspace("Written after the purge failed"));
+    expect((await readDoc<Workspace>(WORKSPACE_KEY))?.notes[0].title).toBe("Written after the purge failed");
+  });
+
+  it("says what happened in words a person can act on", () => {
+    expect(describeStorageError(new StorePurging())).toContain("erasing this device");
   });
 });
