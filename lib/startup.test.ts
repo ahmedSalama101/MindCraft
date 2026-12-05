@@ -40,4 +40,27 @@ describe("what startup decides before anything is written", () => {
     });
     expect(result).toEqual({ status: "failed", error: "quota" });
   });
+
+  it("keeps every stored note, even the ones past the limit or with a broken record", async () => {
+    // A store holding more notes than the app will create, one record with a bad id and one with no
+    // title. Dropping any of them here is silent data loss: the next autosave writes the shorter list
+    // over the stored document, and the notes are gone without anyone being told.
+    const stored = Array.from({ length: 5001 }, (_, i) => ({ id: `n${String(i).padStart(6, "0")}`, title: `note ${i}`, content: "x" }));
+    stored[3] = { id: "not a valid id!", title: "broken id", content: "still mine" };
+    stored[7] = { id: "n000007", title: "   ", content: "\n  \nA note with no title\nand more" };
+    const result = await decideStartup({
+      migrate: nothingToMigrate,
+      read: async () => ({ notes: stored, folders: [] }),
+    });
+    if (result.status !== "loaded") throw new Error(`not loaded: ${result.status}`);
+    expect(result.notes).toHaveLength(stored.length);
+    // the record with the unusable id is still here, under an id the app can hold
+    const broken = result.notes.find((n) => n.content === "still mine");
+    expect(broken).toBeDefined();
+    expect(broken!.id).toMatch(/^[a-z0-9]{6,}$/i);
+    // the record with no title is still here, titled from its own first line of text
+    const untitled = result.notes.find((n) => n.content.includes("A note with no title"));
+    expect(untitled).toBeDefined();
+    expect(untitled!.title).toBe("A note with no title");
+  });
 });
