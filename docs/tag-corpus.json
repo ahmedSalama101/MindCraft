@@ -1,0 +1,267 @@
+{
+  "name": "mindcraft-tag-corpus",
+  "version": 1,
+  "frozen": true,
+  "draftOf": null,
+  "owner": "QA",
+  "changeRule": "Draft until Main approves, then frozen like the link corpus: any change needs Main's approval.",
+  "purpose": "The single specification of what a tag is in a MindCraft note. The client (lib/tags.ts) and the API (services/api/api/services/markup.py extract_tags + clean_explicit_tags) are both tested against this file. The client's rule is the spec, because it is the rule that does not tag the inside of code and that keeps the hierarchy.",
+  "consumers": {
+    "client": "A test in lib/ reads readFileSync('docs/tag-corpus.json') and asserts tagsFor(source, explicitTags) against expect, in order.",
+    "python": "A test in services/api/tests/ reads ../../docs/tag-corpus.json with json.load and asserts the same order against its own merge of extract_tags(body) + clean_explicit_tags(explicit). The API has no cap of 100 in this contract; a cap is a storage limit, not a rule about what a tag is."
+  },
+  "semantics": {
+    "start": "A tag starts with '#' at the start of the text, or after whitespace, or after an opening bracket ( ( [ { （.",
+    "name": "1 to 60 characters of letters in any script, digits, '_', '-', and '/'. A '/' is part of the name: #ideas/read is one tag named 'ideas/read', not 'ideas'.",
+    "normalise": "Lowercased. Trailing . , ; : ! ? are stripped. A leading '#' on an explicit tag is stripped before the same normalisation.",
+    "order": "Tags are reported in the order they first appear. Duplicates within one note collapse to one entry.",
+    "nonProse": "Nothing inside a code span, a fenced block (backtick or tilde, any info string), an indented code block (including one inside a list item), or an HTML comment is a tag. The reader sees plain text there, so the tag list, the tag counts, tag: search, and a tag rename must all ignore it.",
+    "explicit": "The explicit tags array is a second, additive input. It is normalised the same way and merged into the derived list: derived tags in document order first, then explicit tags that are not already present, in their given order.",
+    "correction": "Renaming or deleting a tag corrects both inputs: the occurrences in note bodies (visible prose only, never code) and the explicit array. A correction that touches the inside of a code span is a defect.",
+    "oneMask": "'Not prose' is defined once, in lib/links.ts maskNonProse. The tag scanner calls it; it does not carry its own mask. A second mask is how the tilde fence, the indented block and the HTML comment became tag bugs as well as link bugs.",
+    "overLong": "A name longer than 60 characters is not a tag at all. It stays plain text exactly as typed; it is never truncated to 60.",
+    "parentRename": "Renaming a tag rewrites every tag that is that name or begins with that name plus '/': renaming 'ideas' turns '#ideas' into '#plans' and '#ideas/read' into '#plans/read', in the body and in the explicit array. A tag that merely starts with the same letters ('#ideasX') is a different tag and is not touched. The rename reports how many child tags it will move before it happens; that count is a UI requirement, not something this file asserts."
+  },
+  "cases": [
+    {
+      "id": "plain",
+      "source": "a #work b",
+      "expect": [
+        "work"
+      ]
+    },
+    {
+      "id": "at-start",
+      "source": "#work first",
+      "expect": [
+        "work"
+      ]
+    },
+    {
+      "id": "hierarchy",
+      "source": "#work and #ideas/read",
+      "expect": [
+        "work",
+        "ideas/read"
+      ]
+    },
+    {
+      "id": "hierarchy-deep",
+      "source": "#a/b/c",
+      "expect": [
+        "a/b/c"
+      ]
+    },
+    {
+      "id": "case-folded",
+      "source": "#Work then #WORK",
+      "expect": [
+        "work"
+      ]
+    },
+    {
+      "id": "duplicates-collapse",
+      "source": "#a and #a again",
+      "expect": [
+        "a"
+      ]
+    },
+    {
+      "id": "dash-and-underscore",
+      "source": "#tag-with-dash #tag_under",
+      "expect": [
+        "tag-with-dash",
+        "tag_under"
+      ]
+    },
+    {
+      "id": "bracket-boundary",
+      "source": "(#paren) [#square]",
+      "expect": [
+        "paren",
+        "square"
+      ]
+    },
+    {
+      "id": "trailing-punctuation",
+      "source": "a #tag, b #end.",
+      "expect": [
+        "tag",
+        "end"
+      ]
+    },
+    {
+      "id": "arabic",
+      "source": "نص #مشاريع عربي",
+      "expect": [
+        "مشاريع"
+      ]
+    },
+    {
+      "id": "latin-accent",
+      "source": "#café",
+      "expect": [
+        "café"
+      ]
+    },
+    {
+      "id": "no-mid-word",
+      "source": "foo#bar",
+      "expect": []
+    },
+    {
+      "id": "no-after-dash",
+      "source": "a-#b",
+      "expect": []
+    },
+    {
+      "id": "hash-inside-hash",
+      "source": "#a#b",
+      "expect": [
+        "a"
+      ]
+    },
+    {
+      "id": "no-code-span",
+      "source": "x `#tick` y #real",
+      "expect": [
+        "real"
+      ]
+    },
+    {
+      "id": "no-fenced-block",
+      "source": "```\n#code\n```\n#real",
+      "expect": [
+        "real"
+      ]
+    },
+    {
+      "id": "no-tilde-fence",
+      "source": "~~~\n#code\n~~~\n#real",
+      "expect": [
+        "real"
+      ]
+    },
+    {
+      "id": "no-indented-block",
+      "source": "text\n\n    #code\n\n#real",
+      "expect": [
+        "real"
+      ]
+    },
+    {
+      "id": "no-indented-block-in-list",
+      "source": "1.  step one\n\n        #code\n\n#real",
+      "expect": [
+        "real"
+      ]
+    },
+    {
+      "id": "no-html-comment",
+      "source": "<!-- #hidden --> #real",
+      "expect": [
+        "real"
+      ]
+    },
+    {
+      "id": "explicit-merged",
+      "source": "x #a",
+      "explicit": [
+        "A",
+        "#b"
+      ],
+      "expect": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "explicit-only",
+      "source": "no tags here",
+      "explicit": [
+        "#Work"
+      ],
+      "expect": [
+        "work"
+      ]
+    },
+    {
+      "id": "explicit-duplicate-of-derived",
+      "source": "#a",
+      "explicit": [
+        "a"
+      ],
+      "expect": [
+        "a"
+      ]
+    },
+    {
+      "id": "over-long-not-a-tag",
+      "note": "61 characters is plain text, not a truncated tag",
+      "source": "a #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b",
+      "expect": []
+    },
+    {
+      "id": "max-length-is-a-tag",
+      "note": "exactly 60 characters is a tag",
+      "source": "a #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b",
+      "expect": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    }
+  ],
+  "correctionCases": [
+    {
+      "id": "rename-touches-prose-only",
+      "note": "renaming a tag rewrites the prose occurrences and the explicit array, never the inside of code",
+      "source": "#work and `#work` and\n\n```\n#work\n```\n",
+      "explicit": [
+        "work"
+      ],
+      "from": "work",
+      "to": "job",
+      "expectSource": "#job and `#work` and\n\n```\n#work\n```\n",
+      "expectExplicit": [
+        "job"
+      ]
+    },
+    {
+      "id": "delete-removes-both-inputs",
+      "note": "deleting a tag removes the prose occurrence and the explicit entry",
+      "source": "a #work b #other",
+      "explicit": [
+        "work"
+      ],
+      "from": "work",
+      "to": null,
+      "expectSource": "a  b #other",
+      "expectExplicit": []
+    },
+    {
+      "id": "rename-parent-moves-children",
+      "note": "the child follows the parent, in the body and in the explicit array",
+      "source": "#ideas/read and #ideas here",
+      "explicit": [
+        "ideas/other"
+      ],
+      "from": "ideas",
+      "to": "plans",
+      "expectSource": "#plans/read and #plans here",
+      "expectExplicit": [
+        "plans/other"
+      ]
+    },
+    {
+      "id": "rename-exact-name-only",
+      "note": "a longer tag that starts with the same letters is a different tag",
+      "source": "#ideasX #ideas",
+      "explicit": [],
+      "from": "ideas",
+      "to": "plans",
+      "expectSource": "#ideasX #plans",
+      "expectExplicit": []
+    }
+  ],
+  "openQuestions": [],
+  "publishedAt": "2026-12-05"
+}

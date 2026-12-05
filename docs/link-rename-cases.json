@@ -1,0 +1,37 @@
+{
+  "name": "mindcraft-link-rename-cases",
+  "version": 1,
+  "frozen": true,
+  "publishedAt": "2026-12-05",
+  "owner": "QA",
+  "changeRule": "Frozen once published. Any change needs the reviewer's (Main's) approval.",
+  "purpose": "Body-rewrite cases for renaming a note. Client-only for now: the API rewrites Link.target_title and does not rewrite note bodies, so it cannot satisfy these. When the API rewrites bodies on rename, this file moves back into docs/link-corpus.json and both sides test it.",
+  "consumer": "A test in lib/ reads readFileSync('docs/link-rename-cases.json') and asserts renameLinks(source, from, to) === expect.",
+  "semantics": "Renaming a note rewrites every visible link whose target matches the old title, case-insensitively and trimmed, and nothing else. Heading and alias are preserved, and the alias separator keeps the form it was written in (a table cell's escaped pipe stays escaped). Text inside code spans, fenced blocks, indented blocks, HTML comments and escaped brackets is not touched.",
+  "cases": [
+    {
+      "id": "rename-mixed",
+      "note": "the client rewrites the visible links and leaves code and fences byte for byte",
+      "source": "Plain [[Target]] and `[[Target]]` in code.\n\n| col |\n| --- |\n| [[Target\\|shown]] |\n\n```\n[[Target]]\n```\n\nAlso [[Target#Sec|alias]].",
+      "from": "Target",
+      "to": "Renamed",
+      "expect": "Plain [[Renamed]] and `[[Target]]` in code.\n\n| col |\n| --- |\n| [[Renamed\\|shown]] |\n\n```\n[[Target]]\n```\n\nAlso [[Renamed#Sec|alias]]."
+    },
+    {
+      "id": "rename-arabic",
+      "note": "offsets are character offsets, not bytes",
+      "source": "ملاحظة عربية: [[Target]] ثم 🙂🙂 ونصّ آخر [[Target|عرض]] ونهاية",
+      "from": "Target",
+      "to": "الهدف",
+      "expect": "ملاحظة عربية: [[الهدف]] ثم 🙂🙂 ونصّ آخر [[الهدف|عرض]] ونهاية"
+    },
+    {
+      "id": "rename-nothing-matches",
+      "note": "a note that only mentions the title as text is untouched",
+      "source": "a [[Other]] b \\[\\[Target\\]\\] c `[[Target]]` d",
+      "from": "Target",
+      "to": "Renamed",
+      "expect": "a [[Other]] b \\[\\[Target\\]\\] c `[[Target]]` d"
+    }
+  ]
+}

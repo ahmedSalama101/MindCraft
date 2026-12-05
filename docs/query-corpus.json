@@ -1,0 +1,210 @@
+{
+  "name": "mindcraft-query-corpus",
+  "version": 1,
+  "frozen": true,
+  "draftOf": null,
+  "owner": "QA",
+  "changeRule": "Frozen once published. Any change needs the reviewer's (Main's) approval.",
+  "purpose": "The single specification of what a search query means. The API's semantics win (Main's ruling), and the client keeps a local implementation that passes the same cases.",
+  "engine": "Full-text matching is the API's: postgres websearch_to_tsquery('english') against to_tsvector('english', title || ' ' || body). Every matchCase expectation below was measured on that engine, not derived from a rule.",
+  "consumers": {
+    "python": "A test in services/api/tests/ loads documents and matchCases, inserts the documents, runs the search endpoint with each query, and asserts the returned note ids as a set. parseCases are asserted against search.parse_query.",
+    "client": "A test in lib/ loads the same file and asserts parseQuery against parseCases and runSearch(documentNotes, query) ids against matchCases. Substring matching cannot satisfy stem-not-substring, by design."
+  },
+  "scope": {
+    "in": "Which notes a query returns, and how a query string splits into full text, tags and paths.",
+    "out": "Ranking and order (no case asserts order), snippet text, limit and offset, permission scoping, and performance. A case that depends on rank is a defect in this file.",
+    "folders": "path: matches the folder exactly or as a prefix on a segment boundary: path:Work returns Work and Work/Ideas but not Workshop."
+  },
+  "documents": [
+    {
+      "id": "A",
+      "title": "Meeting notes",
+      "content": "the meeting agenda and minutes",
+      "folder": "Work"
+    },
+    {
+      "id": "B",
+      "title": "Notebook",
+      "content": "a red notebook",
+      "folder": "Work/Ideas"
+    },
+    {
+      "id": "C",
+      "title": "Recipes",
+      "content": "bread and baking",
+      "folder": "Home"
+    },
+    {
+      "id": "D",
+      "title": "Meetings archive",
+      "content": "older meeting records",
+      "folder": "Work/Archive"
+    }
+  ],
+  "parseCases": [
+    {
+      "id": "tag-operator",
+      "query": "tag:work",
+      "expect": {
+        "text": "",
+        "tags": [
+          "work"
+        ],
+        "paths": []
+      }
+    },
+    {
+      "id": "tag-operator-hash",
+      "query": "tag:#Work",
+      "expect": {
+        "text": "",
+        "tags": [
+          "work"
+        ],
+        "paths": []
+      }
+    },
+    {
+      "id": "tag-operator-deduped",
+      "query": "tag:work tag:work",
+      "expect": {
+        "text": "",
+        "tags": [
+          "work"
+        ],
+        "paths": []
+      }
+    },
+    {
+      "id": "path-operator-quoted",
+      "query": "path:\"Work/Ideas\"",
+      "expect": {
+        "text": "",
+        "tags": [],
+        "paths": [
+          "Work/Ideas"
+        ]
+      }
+    },
+    {
+      "id": "tag-with-text",
+      "query": "meeting tag:work",
+      "expect": {
+        "text": "meeting",
+        "tags": [
+          "work"
+        ],
+        "paths": []
+      }
+    },
+    {
+      "id": "phrase-stays-in-text",
+      "query": "\"red notebook\"",
+      "expect": {
+        "text": "\"red notebook\"",
+        "tags": [],
+        "paths": []
+      }
+    },
+    {
+      "id": "unknown-operator-is-text",
+      "query": "foo:bar",
+      "expect": {
+        "text": "foo:bar",
+        "tags": [],
+        "paths": []
+      }
+    },
+    {
+      "id": "empty",
+      "query": "",
+      "expect": {
+        "text": "",
+        "tags": [],
+        "paths": []
+      }
+    },
+    {
+      "id": "whitespace-only",
+      "query": "   ",
+      "expect": {
+        "text": "",
+        "tags": [],
+        "paths": []
+      }
+    },
+    {
+      "id": "empty-operator-value",
+      "query": "tag: meeting",
+      "expect": {
+        "text": "meeting",
+        "tags": [],
+        "paths": []
+      }
+    }
+  ],
+  "matchCases": [
+    {
+      "id": "word-matches-its-own-note",
+      "query": "meeting",
+      "expectIds": [
+        "A",
+        "D"
+      ]
+    },
+    {
+      "id": "plural-query-matches-singular",
+      "query": "meetings",
+      "expectIds": [
+        "A",
+        "D"
+      ]
+    },
+    {
+      "id": "stem-query-matches",
+      "query": "meet",
+      "expectIds": [
+        "A",
+        "D"
+      ]
+    },
+    {
+      "id": "plural-note-form",
+      "query": "notes",
+      "expectIds": [
+        "A"
+      ]
+    },
+    {
+      "id": "stem-not-substring",
+      "query": "note",
+      "expectIds": [
+        "A"
+      ]
+    },
+    {
+      "id": "phrase",
+      "query": "\"red notebook\"",
+      "expectIds": [
+        "B"
+      ]
+    },
+    {
+      "id": "all-terms-must-match",
+      "query": "agenda minutes",
+      "expectIds": [
+        "A"
+      ]
+    },
+    {
+      "id": "single-term",
+      "query": "bread",
+      "expectIds": [
+        "C"
+      ]
+    }
+  ],
+  "openQuestions": [],
+  "publishedAt": "2026-12-05"
+}
