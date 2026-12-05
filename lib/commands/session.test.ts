@@ -183,7 +183,7 @@ describe("the queue seam", () => {
     session.undo();
     session.redo();
     expect(queue.length).toBe(1);
-    expect(queue.operations[0]).toMatchObject({ revision: "text.edit".length, at: 7 });
+    expect(queue.operations[0]).toMatchObject({ revision: "text.edit".length, at: 7, affectedIds: ["a1"] });
   });
 
   it("works with no queue at all", () => {

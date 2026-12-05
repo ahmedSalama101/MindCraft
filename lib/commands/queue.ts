@@ -10,6 +10,10 @@ import type { CommandCall } from "./types";
 
 export type QueuedOperation = {
   call: CommandCall;
+  /** The notes this call changed. A whole-workspace replace says nothing about which note a write is
+   *  about, and a per-note writer with a revision counter needs exactly that, so the command layer
+   *  hands it over: it already knows, from `affected` or from a diff of the two states. */
+  affectedIds: string[];
   /** The workspace or note revision the command produced. The persistence adapter computes it; the
    *  command layer never invents one, because a revision the store did not issue is worse than none. */
   revision: number;
@@ -44,8 +48,8 @@ export function queueHook(
   queue: OperationQueue,
   revisionOf: (call: CommandCall) => number,
   now: () => number,
-): (call: CommandCall) => void {
-  return (call) => {
-    queue.enqueue({ call, revision: revisionOf(call), at: now() });
+): (call: CommandCall, next: unknown, affectedIds: string[]) => void {
+  return (call, _next, affectedIds) => {
+    queue.enqueue({ call, revision: revisionOf(call), at: now(), affectedIds });
   };
 }

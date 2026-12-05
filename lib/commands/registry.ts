@@ -4,6 +4,7 @@ import type {
   HistoryEntry, Inverse, NotesState,
 } from "./types";
 import { confirmRedo, confirmUndo, peekRedo, peekUndo, type History } from "./history";
+import { changedIds } from "./diff";
 
 /** The dispatcher. ADR-0014: the only code allowed to change note or document state.
  *
@@ -151,17 +152,20 @@ export function createRegistry<S extends NotesState>(defs: CommandDef<S>[]): Reg
         // with an undo entry that would restore nothing.
         return { ok: false, reason: `${def.label} cannot be undone, so it was not applied.` };
       }
-      if (!inverse) {
-        let ids: string[] = [];
-        if (def.affected) {
-          try {
-            ids = def.affected(state, call.args, applied.state);
-          } catch (err) {
-            return { ok: false, reason: `${def.label} could not be undone, so it was not applied: ${message(err)}` };
-          }
-        }
-        inverse = snapshotOf(state, applied.state, ids);
+      // Which notes this call touched, worked out once and used twice: the snapshot needs it, and so
+      // does the persistence adapter, which cannot tell one note from another in a whole-workspace
+      // replace. A command that declares an exact inverse and no `affected` is diffed instead.
+      let affectedIds: string[];
+      try {
+        affectedIds = def.affected
+          ? def.affected(state, call.args, applied.state)
+          : inverse && inverse.kind === "snapshot"
+            ? inverse.notes.map((n) => n.id)
+            : changedIds(state, applied.state);
+      } catch (err) {
+        return { ok: false, reason: `${def.label} could not be undone, so it was not applied: ${message(err)}` };
       }
+      if (!inverse) inverse = snapshotOf(state, applied.state, affectedIds);
 
       const entry: HistoryEntry = {
         commandId: def.id,
@@ -175,14 +179,16 @@ export function createRegistry<S extends NotesState>(defs: CommandDef<S>[]): Reg
       let hookError: string | undefined;
       if (hooks?.afterCommit) {
         try {
-          hooks.afterCommit(call, applied.state);
+          hooks.afterCommit(call, applied.state, affectedIds);
         } catch (err) {
           // The command is already committed. A queue failure must not un-apply it, and it must not be
           // swallowed either: the caller gets the reason so it can be shown.
           hookError = message(err);
         }
       }
-      return hookError ? { ok: true, state: applied.state, entry, hookError } : { ok: true, state: applied.state, entry };
+      return hookError
+        ? { ok: true, state: applied.state, entry, affectedIds, hookError }
+        : { ok: true, state: applied.state, entry, affectedIds };
     },
   };
 }

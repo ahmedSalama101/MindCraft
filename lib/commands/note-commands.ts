@@ -3,6 +3,7 @@ import { norm, uniqueTitle } from "@/lib/notes";
 import { isTrashed, restoreNote as restoreTrashed, softDelete } from "@/lib/trash";
 import { findAll } from "@/lib/editor/find";
 import { replaceAll as replaceAllText, replaceMatch as replaceMatchText } from "@/lib/editor/replace";
+import { changedIds } from "./diff";
 import type { Args, CommandCall, CommandDef, NotesState } from "./types";
 
 /** The commands for the user actions that exist on main today, minus the four that PR #23 rewrites
@@ -49,17 +50,6 @@ const findOptions = (a: Args) => ({ caseSensitive: optBool(a, "caseSensitive"), 
  *  folders; the command layer never looks at anything else. */
 const withNotes = <S extends NotesState>(state: S, notes: Note[]): S => ({ ...state, notes });
 
-/** Every note whose bytes differ between two states. Used as the snapshot scope for commands with no
- *  exact inverse: it is the honest answer to "what did this touch", and it cannot go stale the way a
- *  hand-written list can. */
-export function changedIds(before: NotesState, after: NotesState): string[] {
-  const a = new Map(before.notes.map((n) => [n.id, n]));
-  const b = new Map(after.notes.map((n) => [n.id, n]));
-  const ids = new Set<string>([...a.keys(), ...b.keys()]);
-  const out: string[] = [];
-  for (const id of ids) if (JSON.stringify(a.get(id)) !== JSON.stringify(b.get(id))) out.push(id);
-  return out;
-}
 
 export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): CommandDef<S>[] {
   /** The notes a new or renamed title has to avoid. A trashed note is out of the tree, out of search and
