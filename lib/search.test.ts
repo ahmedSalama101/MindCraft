@@ -17,13 +17,14 @@ describe("parseQuery", () => {
     expect(q.words).toEqual(["budget"]);
     expect(q.exact).toEqual(["exact phrase"]);
     expect(q.tags).toEqual(["work"]);
-    expect(q.paths).toEqual(["projects/deep"]);
+    // The corpus keeps a path exactly as written; the filter is what ignores case.
+    expect(q.paths).toEqual(["Projects/Deep"]);
   });
 
   it("strips a leading # from a tag and quotes around a value", () => {
     const q = parseQuery('tag:#work path:"Projects"');
     expect(q.tags).toEqual(["work"]);
-    expect(q.paths).toEqual(["projects"]);
+    expect(q.paths).toEqual(["Projects"]);
   });
 
   it("treats an unknown prefix as an ordinary word", () => {

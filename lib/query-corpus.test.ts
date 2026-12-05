@@ -37,4 +37,12 @@ describe("query corpus: parse cases", () => {
     expect(p.words).toEqual([]);
     expect(p.paths).toEqual([]);
   });
+
+  it("path-operator-quoted: a quoted path keeps the case it was written in", () => {
+    const c = parseCase("path-operator-quoted");
+    const p = parseQuery(c.query);
+    expect(p.paths).toEqual(c.expect.paths);
+    expect(p.words).toEqual([]);
+    expect(p.tags).toEqual([]);
+  });
 });
