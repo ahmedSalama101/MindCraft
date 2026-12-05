@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.core.deps import Principal, get_principal
-from api.core.errors import NotFound
+from api.core.errors import Forbidden, NotFound
 from api.core.security import new_api_token
 from api.db.base import get_session
 from api.db.models import ApiToken
@@ -24,6 +24,11 @@ def create_token(
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
 ) -> ApiTokenCreated:
+    if principal.kind == "token":
+        # A token can hand on only what it holds, otherwise a read token mints an admin one.
+        excess = sorted(set(body.scopes) - set(principal.scopes))
+        if excess:
+            raise Forbidden(f"This token cannot create a token with the {', '.join(excess)} scope")
     plaintext, hashed = new_api_token()
     expires_at = None
     if body.expires_in_days is not None:
