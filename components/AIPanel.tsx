@@ -141,7 +141,7 @@ export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, create
             <div className="max-h-44 overflow-auto rounded-lg bg-panel">
               {list.map((n) => (
                 <label key={n.id} className="flex items-center gap-3 px-3 py-2.5 text-sm active:bg-line">
-                  <input type="checkbox" checked={picked.has(n.id)} onChange={() => setPicked((s) => { const x = new Set(s); x.has(n.id) ? x.delete(n.id) : x.add(n.id); return x; })} className="accent-[#a78bfa]" />
+                  <input type="checkbox" checked={picked.has(n.id)} onChange={() => setPicked((s) => { const x = new Set(s); x.has(n.id) ? x.delete(n.id) : x.add(n.id); return x; })} className="accent-accent-2" />
                   <span className="truncate" dir="auto">{n.title}</span>
                 </label>
               ))}
