@@ -15,6 +15,9 @@ should not, data that does not survive a reload. Unit tests cannot see those. Th
 | `notes.spec.ts` | The app boots with no uncaught error. A created note reaches IndexedDB and survives a reload. An edited title and body are saved and survive a reload. Delete removes the note from the tree **and** the device, and it stays gone after a reload. |
 | `backup.spec.ts` | Export writes one `mindcraft-backup-YYYY-MM-DD.json` holding the note and its text. A backup restores into a clean second browser context, a second import of the same file adds no duplicate, and the note survives a reload. An attached file travels through export and import with its bytes intact, under the same id the note references, and survives a reload. The import report's note count matches the notes that actually landed in IndexedDB. |
 | `trash.spec.ts` | Delete moves the note to the trash (still on the device, stamped), restore brings it back with its text intact, and emptying the trash purges only when **both** confirmations are answered yes: answering the first yes and the second no leaves the note on the device. The purged note is gone after a reload. |
+| `tabs.spec.ts` | Two tabs on one workspace: a note written in one tab must not disappear when another tab saves, and both tabs must agree with the device after a reload. **Red until the two-tab fix lands**, see below. |
+| `persistence-failure.spec.ts` | A write that fails is shown as a banner and never as "Saved", and Retry writes the text on screen once storage recovers. An edit made just before the page is hidden reaches the device before the 250ms debounce, which is the only protection for the end of a phone session. |
+| `mobile.spec.ts` | Phone layout (Pixel 5 project): attaching a file from the editor menu, the bytes on the device, a reload, and a working link in Read mode. |
 
 ## The device is the source of truth
 
@@ -45,6 +48,17 @@ git worktree add /tmp/pr23 origin/pr-23
 cd /tmp/pr23 && npm ci && npm run build
 cd - && E2E_APP_DIR=/tmp/pr23/out E2E_PORT=4183 npm run test:e2e
 ```
+
+## One test is expected to fail right now
+
+`tabs.spec.ts` is red on `main` and on PR #23 (checked at 8c55482). Two tabs share one IndexedDB, and
+the app saves the whole workspace as one snapshot from the memory of the tab that saves, so a tab that
+has been open for a while writes a snapshot that predates the other tab's note and erases it. The test
+asserts the outcome (no note lost, both tabs agree after a reload), so it goes green with any correct
+fix: a version check, a merge, a re-read before writing, or a message between tabs.
+
+It is deliberately not marked `test.fail`: the defect is being fixed now, and a red run is the honest
+signal until it is. When the fix lands this file turns green with no edit.
 
 ## Known defect markers
 
