@@ -139,7 +139,20 @@ Chat response: `{ message, citations: [{note_id, title, chunk_id, quote}], prove
 
 ## Rate limits
 
-Per token: 120 requests per minute, 10 AI requests per minute, 20 uploads per hour. `429` includes `Retry-After`.
+Implemented today, on the endpoints an attacker can hammer:
+
+| Endpoint | Window | Limit |
+| --- | --- | --- |
+| `POST /auth/register` | per client address, 1 hour | 10 |
+| `POST /auth/login` | per client address, 1 minute | 10 |
+| `POST /auth/login` | per account (email), 1 minute | 5 |
+| `POST /auth/refresh` | per client address, 1 minute | 30 |
+
+A refused call answers `429` with `error.code = "rate_limited"`, `error.details.scope` (`register:ip`, `login:ip`, `login:account`, `refresh:ip`) and a `Retry-After` header in seconds. The limits are configuration (`RATE_LIMIT_*` in the API settings) and can be turned off with `RATE_LIMIT_ENABLED=false`.
+
+The limiter runs in the API process: it resets on restart and each instance counts on its own. A shared store is required before running more than one instance.
+
+[PLANNED] Per-token quotas (120 requests per minute, 10 AI requests per minute, 20 uploads per hour) are not implemented yet.
 
 ## Compatibility
 

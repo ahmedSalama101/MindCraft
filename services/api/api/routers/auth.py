@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.core.config import get_settings
 from api.core.deps import Principal, get_principal
-from api.core.errors import Conflict
+from api.core.errors import Conflict, TooManyRequests
+from api.core.rate_limit import client_ip, limiter
 from api.core.security import (
     TokenError,
     create_access_token,
@@ -33,6 +34,24 @@ from api.schemas.auth import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _enforce_limit(request: Request, scope: str, subject: str, limit: int, window_seconds: int) -> None:
+    """Refuse the call when this subject is over its limit, and say how long to wait."""
+    settings = get_settings()
+    if not settings.rate_limit_enabled:
+        return
+    wait = limiter.hit(f"{scope}:{subject}", limit, window_seconds)
+    if wait > 0:
+        raise TooManyRequests(
+            "Too many attempts. Try again shortly.",
+            details={"scope": scope, "retry_after_seconds": int(wait) + 1},
+            headers={"Retry-After": str(int(wait) + 1)},
+        )
+
+
+def _request_ip(request: Request) -> str:
+    return client_ip(request.headers.get("x-forwarded-for"), request.client.host if request.client else None)
+
+
 def _issue_pair(session: Session, user: User) -> TokenPair:
     settings = get_settings()
     now = datetime.now(UTC)
@@ -54,7 +73,9 @@ def _issue_pair(session: Session, user: User) -> TokenPair:
 
 
 @router.post("/register", response_model=TokenPair, status_code=status.HTTP_201_CREATED)
-def register(body: RegisterRequest, session: Session = Depends(get_session)) -> TokenPair:
+def register(body: RegisterRequest, request: Request, session: Session = Depends(get_session)) -> TokenPair:
+    settings = get_settings()
+    _enforce_limit(request, "register:ip", _request_ip(request), settings.rate_limit_register_per_ip, settings.rate_limit_register_window_seconds)
     existing = session.scalar(select(User).where(User.email == body.email))
     if existing is not None:
         raise Conflict("An account with this email already exists")
@@ -70,7 +91,12 @@ def register(body: RegisterRequest, session: Session = Depends(get_session)) -> 
 
 
 @router.post("/login", response_model=TokenPair)
-def login(body: LoginRequest, session: Session = Depends(get_session)) -> TokenPair:
+def login(body: LoginRequest, request: Request, session: Session = Depends(get_session)) -> TokenPair:
+    settings = get_settings()
+    # Two windows: one address cannot try many accounts, and one account cannot be guessed at
+    # from many addresses.
+    _enforce_limit(request, "login:ip", _request_ip(request), settings.rate_limit_login_per_ip, settings.rate_limit_login_window_seconds)
+    _enforce_limit(request, "login:account", body.email.lower(), settings.rate_limit_login_per_account, settings.rate_limit_login_window_seconds)
     user = session.scalar(select(User).where(User.email == body.email))
     if user is None or not verify_password(body.password, user.password_hash):
         raise TokenError("Email or password is incorrect")
@@ -80,7 +106,9 @@ def login(body: LoginRequest, session: Session = Depends(get_session)) -> TokenP
 
 
 @router.post("/refresh", response_model=TokenPair)
-def refresh(body: RefreshRequest, session: Session = Depends(get_session)) -> TokenPair:
+def refresh(body: RefreshRequest, request: Request, session: Session = Depends(get_session)) -> TokenPair:
+    settings = get_settings()
+    _enforce_limit(request, "refresh:ip", _request_ip(request), settings.rate_limit_refresh_per_ip, settings.rate_limit_refresh_window_seconds)
     settings = get_settings()
     now = datetime.now(UTC)
     row = session.scalar(select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(body.refresh_token)))

@@ -16,10 +16,12 @@ class AppError(Exception):
         details: dict | None = None,
         status_code: int | None = None,
         code: str | None = None,
+        headers: dict[str, str] | None = None,
     ):
         super().__init__(message)
         self.message = message
         self.details = details or {}
+        self.headers = headers or {}
         if status_code is not None:
             self.status_code = status_code
         if code is not None:
@@ -46,6 +48,11 @@ class Invalid(AppError):
     code = "invalid_input"
 
 
+class TooManyRequests(AppError):
+    status_code = 429
+    code = "rate_limited"
+
+
 def _clean_validation_errors(errors: list[dict]) -> list[dict]:
     """Pydantic puts the raised exception itself in ctx, which is not JSON. Keep the readable parts."""
     cleaned = []
@@ -63,7 +70,11 @@ def _body(code: str, message: str, details: dict | None = None) -> dict:
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content=_body(exc.code, exc.message, exc.details))
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=_body(exc.code, exc.message, exc.details),
+            headers=exc.headers or None,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:

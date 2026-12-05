@@ -22,6 +22,17 @@ class Settings(BaseSettings):
         "https://mindcraft-topaz.vercel.app,http://localhost:3000,http://127.0.0.1:3000"
     )
 
+    # Rate limits, in hits per window, for the endpoints an attacker can hammer. The limiter is
+    # in-process (see api/core/rate_limit.py): it resets on restart and does not span instances.
+    rate_limit_enabled: bool = True
+    rate_limit_register_per_ip: int = 10
+    rate_limit_register_window_seconds: int = 3600
+    rate_limit_login_per_ip: int = 10
+    rate_limit_login_per_account: int = 5
+    rate_limit_login_window_seconds: int = 60
+    rate_limit_refresh_per_ip: int = 30
+    rate_limit_refresh_window_seconds: int = 60
+
     storage_backend: str = "local"
     storage_dir: str = "./data/files"
     max_upload_mb: int = 25

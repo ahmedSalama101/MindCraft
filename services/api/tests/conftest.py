@@ -23,6 +23,16 @@ TABLES = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """Every test starts with empty counters, so one test's attempts cannot trip another's."""
+    from api.core.rate_limit import limiter
+
+    limiter.reset()
+    yield
+    limiter.reset()
+
+
 @pytest.fixture(scope="session")
 def client() -> TestClient:
     return TestClient(create_app())
