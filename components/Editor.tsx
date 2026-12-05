@@ -44,7 +44,7 @@ type Props = {
  *  type on every render instead of a new one. */
 function Btn({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) {
   return (
-    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-2.5 py-2 text-sm text-ink active:bg-line">{children}</button>
+    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-2 py-2 text-sm text-ink active:bg-line">{children}</button>
   );
 }
 
