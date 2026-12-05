@@ -295,7 +295,9 @@ def delete_note(
     if purge:
         session.delete(note)
     else:
-        note.deleted_at = datetime.now(UTC)
+        now = datetime.now(UTC)
+        note.deleted_at = now
+        note.updated_at = now
         note.revision = note.revision + 1
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
