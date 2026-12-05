@@ -24,13 +24,18 @@ model can be introduced without rewriting an editor that does not exist.
 
 A note is a `Document`:
 
-- `schemaVersion`: integer, `1` today. Every stored record carries it so a later shape can migrate
+- `schemaVersion`: integer, `2` today (1 was the first draft of this shape). Every stored record carries it so a later shape can migrate
   rather than guess.
 - `blocks`: an ordered list. Each block has an opaque `id`, a `type`, its exact Markdown source in
   `raw` (including the blank lines that preceded it, also kept separately in `lead`), and typed fields
-  for its own kind: `heading{level,text}`, `paragraph{text}`,
-  `list{ordered,items[{indent,marker,text,checked?}]}`, `code{fence,lang,code}`,
-  `table{header,align,rows}`, `blockquote{text}`, `image{alt,src}`, `rule{}`, `raw{reason}`.
+  for its own kind: `heading{level,text,style,gap,closing,underline}`, `paragraph{text}`,
+  `list{ordered,items[{indent,marker,gap,text,checked?,taskGap?}]}`,
+  `code{fence,info,lang,code,close,indent}`, `table{header,align,rows,outerPipes,separator}`,
+  `blockquote{text,lines[{prefix,text}]}`, `image{alt,src,title?}`, `rule{}`,
+  `frontmatter{text}`, `raw{reason}`. The extra fields are the exact spacing and marker text the person
+  typed; without them a structure render would normalise their file.
+- `edited`: optional flag a block carries once someone changes its structured fields. It is what makes
+  the structure the source of truth for that block and only that block.
 - `source`: the exact text the document was parsed from.
 - `tail`: whitespace after the last block.
 
@@ -39,35 +44,54 @@ Markdown is a projection of the document, not the document itself. `parseMarkdow
 
 ### Decisions that are settled here, not later
 
-- **Block ids.** Opaque strings (`blk-1`, `blk-2`, ...) assigned at parse time in document order. They
-  are stable for the life of the document, are never reused for a different block, and are persisted
-  beside the block, never inside Markdown. Consequence, stated plainly: a document that is serialized to
-  Markdown and parsed again gets fresh ids. Identity lives in the stored document, not in the text file.
+- **Block ids.** Derived from the block's own source: FNV-1a over the block body (the source without the
+  blank lines in front of it), base 36, prefixed `b`. Two identical blocks in one document get the base
+  id and then `-2`, `-3`. Consequences, stated plainly: parsing the same text twice gives the same ids,
+  so a reload does not rename blocks and an edit to one block does not renumber the rest; two blocks
+  with the same source text are told apart by their suffix, and that suffix is positional among
+  duplicates only; a hash collision between two different bodies would need the same base id, and the
+  duplicate suffix covers that case too. Ids are persisted beside the block, never inside Markdown.
+  An edited block keeps the id it was parsed with; ids are assigned at parse time and are not
+  recomputed from the new text on every keystroke.
 - **Properties.** Each block type owns typed fields (above). There is no free-form property bag in this
   version; adding one is a schema change with a version bump, not an ad-hoc field.
-- **Diffs.** Out of scope for this ADR. The model makes them possible later because blocks are
-  addressable by id and each block carries its own source.
-- **Two serialization modes.** `from: "raw"` (default) writes each block's own source back, so
-  parse then serialize is byte exact. `from: "structure"` rebuilds each block from its typed fields.
-  Both are tested against the same golden fixtures, which is what proves the structure carries the
-  content and is not a wrapper around a string.
+- **Diffs.** Settled here: a diff is a list of per-block operations keyed by block id, not a line diff
+  of the file. The operations are `insert` (an id the other side does not have), `update` (same id, a
+  different body), `move` (same id, a different position) and `delete` (an id that is gone). The
+  transport, ordering and conflict rule belong to the sync decision in ADR 0009; what this ADR settles
+  is that block identity, not line position, is what a diff names.
+- **Three serialization modes.** `from: "auto"` (the default) writes each block's own source back,
+  except a block flagged `edited`, which is rebuilt from its structured fields. So an edit reaches the
+  file and an untouched block keeps every byte. `from: "raw"` writes every block's source back: that is
+  the byte-exact projection. `from: "structure"` rebuilds every block from its fields and compares the
+  result with the source it came from; a block whose structure does not reproduce its source falls back
+  to that source, and `structureLosses(doc)` reports its id. Structure mode therefore never changes a
+  byte and never claims a fidelity it does not have.
+- **What proves the structure is real.** `structureLosses(doc)` must be empty for a fixture: that is the
+  assertion that the typed fields carry the content, because nothing fell back to a string. The
+  fixtures are split into lossless ones, where that list must be empty, and ones written in
+  non-canonical spacing, where the test asserts the fallback happens and names the block. A byte
+  comparison alone proves nothing, since the raw projection is available to both modes.
 - **Failure behaviour.** `parseMarkdown` never throws and never drops text: unknown syntax becomes a
   `raw` block holding the original characters, and an internal parser failure returns the whole input as
-  one raw block. `serializeMarkdown` returns the document's original `source` if any block fails to
-  render. A conversion failure therefore cannot replace what a person wrote with partial content.
+  one raw block. The failure path is exercised by passing a parser that throws. `serializeMarkdown`
+  throws `DocumentRenderError` when an edited block cannot be rendered rather than writing less than
+  what the person wrote; in structure mode an unrenderable block falls back to its own source.
 
 ## Conversion rules
 
 | Markdown | Block | Treatment |
 | --- | --- | --- |
-| `#` to `######` at line start | `heading` | supported, level kept |
+| `#` to `######` at line start | `heading` | supported, level, spacing and closing hashes kept |
+| a line underlined with `===` or `---` | `heading` with `style: "setext"` | supported, underline kept |
+| `---` front matter at the very start | `frontmatter` | supported, kept verbatim, not parsed as YAML |
 | blank-line separated text | `paragraph` | supported, line breaks kept verbatim |
 | `-`, `*`, `+`, `1.`, `1)` lines | `list` | supported, marker and indent kept |
 | `- [ ]` / `- [x]` inside a list | `list` item with `checked` | supported |
-| three-backtick or three-tilde fences | `code` | supported, fence, language and body kept verbatim |
-| pipe table with a separator row | `table` | supported, header, alignment and rows kept |
-| lines starting with `>` | `blockquote` | supported |
-| `![alt](src)` alone on a line | `image` | supported, `attach:` sources included |
+| three-backtick or three-tilde fences | `code` | supported, fence, info string, indentation, body and closing fence kept verbatim; an unclosed fence is recorded as unclosed |
+| pipe table with a separator row | `table` | supported, header, alignment and rows kept; escaped pipes stay in their cell; a table written without outer pipes stays without them |
+| lines starting with `>` | `blockquote` | supported, each line's own prefix kept |
+| `![alt](src)` or `![alt](src "title")` alone on a line | `image` | supported, `attach:` sources and titles included |
 | `---`, `***`, `___` alone on a line | `rule` | supported |
 | HTML block | `raw` | preserved verbatim, not interpreted |
 | anything else the parser does not recognise | `raw` | preserved verbatim |
@@ -99,21 +123,14 @@ that would need its own fixtures; keeping it in `text` cannot lose it.
 
 ## Sync and the backend
 
-Recorded as the owner's decision: **FastAPI is the official future backend and the official
-cross-device sync path.** The target shape is Next.js frontend, IndexedDB local storage, FastAPI,
-PostgreSQL as the central database, a sync engine that reconciles changes and conflicts, and MCP
-against the official service layer later.
-
-Adopting FastAPI does not mean wiring the client to it now. **Sync does not start** before three things
-are true: the canonical data model is unified, tag and link rules are agreed between client and server,
-and client/server compatibility is verified. Until then the client stays local-first and the server
-keeps the `notes`, `properties`, `tags`, `links` and revision fields it already has. Any decision that
-touches the document shape must stay compatible with those server fields, so unifying the two models
-does not become its own project later.
+Not decided here. The owner's decision that FastAPI is the official future backend and sync path, the
+preconditions before sync may start, and the conflict rule live in ADR 0009 so that this ADR is about
+the document shape only.
 
 ## References
 
 - `lib/document/types.ts`, `lib/document/parse.ts`, `lib/document/serialize.ts`, `lib/document/fixtures.ts`
-- `lib/document/roundtrip.test.ts` (42 tests: byte round trip, structure round trip, element inventory,
-  Arabic and RTL, unsupported syntax, failure guarantee)
+- `lib/document/roundtrip.test.ts` (118 tests: byte round trip in both modes, per-fixture fidelity via
+  `structureLosses`, element inventory, block identity, edit propagation, parser-failure path, Arabic,
+  RTL and bidi fixtures, unsupported syntax)
 - Gap audit 5.3, 5.4, 6.3; editor spec 1.5, 3, 22.2, 22.3, 22.4
