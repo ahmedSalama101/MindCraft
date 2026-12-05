@@ -62,6 +62,34 @@ function refuseWhenUnreadable(): void {
   if (unreadable) throw new StoreNotReadable();
 }
 
+/** Set while a purge is erasing the device. A write that resolves after `clearDocs` would put the notes
+ *  the purge removed straight back, so the writers refuse for as long as it lasts. Same refusal mechanism
+ *  as StoreNotReadable above: a writer refused for any reason says why, in one sentence, from one place. */
+export class StorePurging extends StorageUnavailable {
+  constructor() {
+    super("MindCraft is erasing this device, so nothing was saved. Wait for the erase to finish, then reload.");
+  }
+}
+
+let purging = false;
+
+/** Set by the purge, and cleared on the path that reports a failed one: a purge that did not finish must
+ *  not leave every later save refused for the rest of the session. */
+export function setPurgeInProgress(value: boolean): void {
+  purging = value;
+}
+
+function refuseWhenPurging(): void {
+  if (purging) throw new StorePurging();
+}
+
+/** Refuses a write for either reason: a start that could not read, or a purge in progress. One function so
+ *  a writer cannot honour one refusal and forget the other. */
+function refuseWrite(): void {
+  refuseWhenPurging();
+  refuseWhenUnreadable();
+}
+
 let dbp: Promise<IDBDatabase> | null = null;
 
 export const indexedDbAvailable = () => typeof indexedDB !== "undefined";
@@ -135,7 +163,7 @@ export async function readDoc<T>(key: string): Promise<T | null> {
 }
 
 export async function writeDoc<T>(key: string, value: T): Promise<void> {
-  refuseWhenUnreadable();
+  refuseWrite();
   await run<IDBValidKey>("readwrite", (store) => store.put({ key, value } satisfies Doc));
 }
 
@@ -143,7 +171,7 @@ export async function writeDoc<T>(key: string, value: T): Promise<void> {
  *  read the old value and write over each other's change. Resolves with the value that committed. */
 export function updateDoc<T>(key: string, fn: (current: T | null) => T): Promise<T> {
   try {
-    refuseWhenUnreadable();
+    refuseWrite();
   } catch (err) {
     return Promise.reject(err);
   }

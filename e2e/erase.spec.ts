@@ -52,6 +52,45 @@ test.describe("erase all data", () => {
     expect((await readWorkspace(page)).notes.some((note) => note.title === title), "the device has no such note").toBe(false);
   });
 
+  test("a purge that did not finish does not leave every later save refused", async ({ page }) => {
+    // The purge gives up on purpose here (the attached bytes cannot be cleared), so the person stays in the
+    // app and can try again. That only works if the purge flag is cleared on the path that reports the
+    // failure: it used to stay set, and every write for the rest of the session was silently dropped while
+    // the header kept saying nothing was happening.
+    await page.addInitScript(() => {
+      const original = IDBObjectStore.prototype.clear as () => IDBRequest;
+      IDBObjectStore.prototype.clear = function (this: IDBObjectStore) {
+        const failing = (window as unknown as { __failFilesClear?: boolean }).__failFilesClear;
+        if (failing && this.transaction?.db?.name === "mindcraft-files") {
+          throw new DOMException("The operation failed for reasons unrelated to the database itself.", "UnknownError");
+        }
+        return original.apply(this);
+      } as typeof IDBObjectStore.prototype.clear;
+    });
+
+    const dialogs = scriptDialogs(page);
+    await openApp(page);
+    const kept = uniqueTitle("Purge that gave up");
+    await newNote(page, kept, `# ${kept}\n\n`);
+    await attachFile(page, { name: "stuck.txt", mimeType: "text/plain", buffer: Buffer.from("stays behind\n") });
+
+    await page.evaluate(() => {
+      (window as unknown as { __failFilesClear?: boolean }).__failFilesClear = true;
+    });
+
+    await goToSection(page, "More");
+    await page.getByRole("button", { name: "Erase all data on this device" }).click();
+    await waitForDialogs(dialogs, 2);
+    expect(dialogs.messages[dialogs.messages.length - 1]).toContain("could be erased");
+
+    // The page is still the same page, and writing has to work again: this note is created after the purge
+    // gave up, and newNote waits for it to be on the device.
+    const after = uniqueTitle("Written after the failed purge");
+    await goToSection(page, "Notes");
+    await newNote(page, after, `# ${after}\n\nthis must reach the device\n`);
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  });
+
   test("the report names what is still on the device, not the step that threw", async ({ page }) => {
     // clearAllStored deletes the workspace document first, and only then does the database clear fail.
     // The notes are gone at that point, so naming "the note documents" in the report is a false claim.

@@ -4,7 +4,8 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
-import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, putRecords, readDoc, readRecord, setStoreUnreadable, storeIsUnreadable, updateDoc, writeDoc } from "@/lib/store";
+import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, docKeys, putRecords, readDoc, readRecord, setPurgeInProgress, setStoreUnreadable, storeIsUnreadable, updateDoc, writeDoc } from "@/lib/store";
+import { createSerialQueue } from "@/lib/write-queue";
 import { clearAllStored, clearLegacyPreferences, migrateLegacyPreferences, migrateLocalStorage } from "@/lib/migrate";
 import {
   DEFAULT_SETTINGS,
@@ -257,15 +258,35 @@ export default function App() {
 
   /** Writes the snapshot and records what actually happened. Resolves only once IndexedDB has
    *  committed, so "Saved" is never shown for a write that failed. */
+  /** Workspace writes made by the app's own state changes go through here, in the order they were asked
+   *  for: without one queue, an autosave started before a purge could still be in flight when the purge
+   *  writes, land after it, and put back the notes the purge removed.
+   *
+  /** One order for every write to the workspace document: the autosave, an assist-applied edit and an
+   *  import all pass through here, so none of them can overtake another, and the purge's barrier is a
+   *  drain of this same queue rather than a write of its own. There is exactly one queue: an earlier
+   *  version gave the autosave a queue of its own, so draining the shared one waited for everything
+   *  except the write that most needed waiting for. */
+  const serial = useMemo(() => createSerialQueue(), []);
+  const writeWorkspace = useCallback(
+    (data: Workspace) => serial(() => writeDoc(WORKSPACE_KEY, data)),
+    [serial],
+  );
+  /** The pending autosave timer, so a purge can cancel it, and a flag that stops the autosave writing after
+   *  a purge has started: a timer armed 250ms before the purge would otherwise fire afterwards and put the
+   *  notes straight back. */
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const purging = useRef(false);
   const persist = useCallback(async (data: Workspace) => {
+    if (purging.current) return;
     setSave({ state: "saving" });
     try {
-      await writeDoc(WORKSPACE_KEY, data);
+      await writeWorkspace(data);
       setSave({ state: "saved", at: Date.now() });
     } catch (err) {
       setSave({ state: "error", error: describeStorageError(err) });
     }
-  }, []);
+  }, [writeWorkspace]);
 
   useEffect(() => {
     // nothing persists until the first read succeeded or the store was confirmed empty
@@ -273,7 +294,8 @@ export default function App() {
     const data: Workspace = { notes, folders };
     latest.current = data;
     const t = setTimeout(() => { void persist(data); }, 250);
-    return () => clearTimeout(t);
+    saveTimer.current = t;
+    return () => { clearTimeout(t); if (saveTimer.current === t) saveTimer.current = null; };
   }, [notes, folders, ready, persist, loadFailed]);
 
   // A change made just before the app goes to the background still gets one more attempt.
@@ -394,7 +416,7 @@ export default function App() {
     const outcome = await emptyTrashWithHistory(
       notes,
       async (remaining) => {
-        await writeDoc(WORKSPACE_KEY, { notes: remaining, folders });
+        await writeWorkspace({ notes: remaining, folders });
         setNotes(remaining);
         setSave({ state: "saved", at: Date.now() });
       },
@@ -442,8 +464,10 @@ export default function App() {
     const refused = refuseWrite();
     if (refused) return { ok: false as const, reason: refused };
     try {
-      const next = await updateDoc<Workspace>(WORKSPACE_KEY, (cur) =>
-        editIfUnchanged(cur ?? { notes, folders }, id, seen, change),
+      // Through the queue: this is a compare-and-set, and it must not land between an autosave and the
+      // purge, or after a purge it started before.
+      const next = await serial(() =>
+        updateDoc<Workspace>(WORKSPACE_KEY, (cur) => editIfUnchanged(cur ?? { notes, folders }, id, seen, change)),
       );
       setNotes(next.notes);
       setSave({ state: "saved", at: Date.now() });
@@ -453,7 +477,7 @@ export default function App() {
       setStorageProblem(describeStorageError(err));
       return { ok: false as const, reason: "The change could not be saved, so nothing was applied." };
     }
-  }, [notes, folders, refuseWrite]);
+  }, [notes, folders, refuseWrite, serial]);
 
   const openTitle = (t: string) => { const f = findByTitle(live, t); f ? openNote(f.id) : create(t); };
   const newFolder = () => {
@@ -663,7 +687,8 @@ export default function App() {
         // debounce fires. Announcing the import before that is a claim a closed tab can falsify - the same
         // window the backup path closed by awaiting its own write - so this waits for the device too.
         try {
-          await writeDoc<Workspace>(WORKSPACE_KEY, { notes: workspace.current.notes, folders: workspace.current.folders });
+          // Through the queue, so an import cannot land in the middle of a purge or overtake an autosave.
+          await serial(() => writeDoc<Workspace>(WORKSPACE_KEY, { notes: workspace.current.notes, folders: workspace.current.folders }));
         } catch (err) {
           // The note never reached the device, so it must not stay in the app pretending it did.
           session.undo();
@@ -726,10 +751,15 @@ export default function App() {
       // leave the interface of a file the person was told had not been imported.
       const importedPrefs: Settings = { ...parsed.settings, rev: prefs.rev + 1 };
       try {
-        await putRecords([
-          { store: DOCS, key: WORKSPACE_KEY, value: { notes: nextNotes, folders: nextFolders } },
-          { store: SETTINGS_STORE, key: SETTINGS_KEY, value: importedPrefs },
-        ]);
+        // Through the queue as well as past the flag: an import is the longest write the app makes, and it
+        // is the one an autosave or a purge is most likely to interleave with. The notes and the
+        // preferences still land in one transaction, so the import cannot half apply.
+        await serial(() =>
+          putRecords([
+            { store: DOCS, key: WORKSPACE_KEY, value: { notes: nextNotes, folders: nextFolders } },
+            { store: SETTINGS_STORE, key: SETTINGS_KEY, value: importedPrefs },
+          ]),
+        );
       } catch (err) {
         alert(`The notes could not be saved on this device, so nothing was imported. ${describeStorageError(err)}`);
         return;
@@ -791,6 +821,14 @@ export default function App() {
 
   const eraseAll = async () => {
     if (!confirm("Erase ALL notes, folders and the saved AI key from this device? This cannot be undone.")) return;
+    // A purge has to be the last word. Cancel the autosave waiting on its debounce, stop any new write from
+    // landing, and let the writes already asked for finish: otherwise a timer armed a moment before this
+    // purge fires afterwards and writes the notes straight back. The store refuses writes while it lasts,
+    // which is the same refusal mechanism a failed start uses, so no writer can slip through it.
+    purging.current = true;
+    setPurgeInProgress(true);
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    try { await writeWorkspace({ notes, folders }); } catch { /* the purge below is what matters */ }
     // Every step used to be swallowed, and the page reloaded whatever happened. A purge that half worked
     // then looked exactly like one that worked: the app came back with some of the notes still there, or
     // with the offline copy still able to restore them, and nothing said so.
@@ -823,6 +861,11 @@ export default function App() {
       // about it, so the count in the header and the report cannot disagree.
       if (remaining) { setNotes(remaining.notes); setFolders(remaining.folders); }
       else { setNotes([]); setFolders([]); setActiveId(null); setOpen(false); }
+      // The app keeps running and the person can try again, so writing is allowed again here. A purge that
+      // did not finish used to leave every later save refused for the rest of the session, with nothing
+      // saying why: the flag is cleared on exactly the path that reports the failure.
+      purging.current = false;
+      setPurgeInProgress(false);
       // No reload: the person has to see this and be able to try again, and a reload would wipe the only
       // report of what is still on the device.
       alert(`Not everything could be erased. Still on this device: ${left.join(", ")}. Nothing was reloaded, so you can try again.`);
