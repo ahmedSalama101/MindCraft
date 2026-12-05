@@ -544,11 +544,21 @@ export default function App() {
 
   const eraseAll = async () => {
     if (!confirm("Erase ALL notes, folders and the saved AI key from this device? This cannot be undone.")) return;
-    try { await clearAllStored(); } catch { /* ignore */ }
-    try { await clearDocs(); } catch { /* ignore */ }
-    try { Object.keys(localStorage).filter((k) => k.startsWith("mindcraft:") || k.startsWith("mdcraft:")).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { /* ignore */ }
-    try { await clearFiles(); } catch { /* ignore */ }
-    try { for (const k of await caches.keys()) await caches.delete(k); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* ignore */ }
+    // Every step used to be swallowed, and the page reloaded whatever happened. A purge that half worked
+    // then looked exactly like one that worked: the app came back with some of the notes still there, or
+    // with the offline copy still able to restore them, and nothing said so.
+    const failed: string[] = [];
+    try { await clearAllStored(); } catch { failed.push("the saved notes"); }
+    try { await clearDocs(); } catch { failed.push("the note documents"); }
+    try { Object.keys(localStorage).filter((k) => k.startsWith("mindcraft:") || k.startsWith("mdcraft:")).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { failed.push("the saved settings"); }
+    try { await clearFiles(); } catch { failed.push("the attached files"); }
+    try { for (const k of await caches.keys()) await caches.delete(k); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { failed.push("the offline copy"); }
+    if (failed.length) {
+      // No reload: the person has to see this and be able to try again, and a reload would wipe the only
+      // report of what is still on the device.
+      alert(`Not everything could be erased. Still on this device: ${failed.join(", ")}. Nothing was reloaded, so you can try again.`);
+      return;
+    }
     location.reload();
   };
 
