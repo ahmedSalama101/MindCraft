@@ -1,0 +1,118 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { MemoryStorage } from "./test-setup";
+import { AI_KEY, WORKSPACE_KEY, clearDocs, readDoc } from "./store";
+import type { Workspace } from "./store";
+import { NOTES_KEYS, migrateLocalStorage, parseLegacyWorkspace, sameWorkspace } from "./migrate";
+
+const legacyBlob = JSON.stringify({
+  notes: [
+    { id: "note0001", title: "First", folder: "", content: "# First\n\nhello", created: 10, updated: 11 },
+    { id: "note0002", title: "Second", folder: "Work", content: "# Second", created: 12, updated: 13 },
+  ],
+  folders: ["Work"],
+});
+
+let storage: MemoryStorage;
+
+beforeEach(async () => {
+  await clearDocs();
+  storage = new MemoryStorage();
+});
+
+describe("reading the old localStorage copy", () => {
+  it("keeps the notes and folders", () => {
+    const parsed = parseLegacyWorkspace(legacyBlob);
+    expect(parsed?.notes.map((n) => n.title)).toEqual(["First", "Second"]);
+    expect(parsed?.folders).toEqual(["Work"]);
+  });
+
+  it("refuses corrupt data instead of returning half of it", () => {
+    expect(parseLegacyWorkspace("{not json")).toBeNull();
+    expect(parseLegacyWorkspace(JSON.stringify({ folders: ["Work"] }))).toBeNull();
+    expect(parseLegacyWorkspace(null)).toBeNull();
+  });
+
+  it("accepts a notebook whose notes were all deleted", () => {
+    expect(parseLegacyWorkspace(JSON.stringify({ notes: [], folders: [] }))).toEqual({ notes: [], folders: [] });
+  });
+
+  it("compares what was written with what came back", () => {
+    const a: Workspace = { notes: parseLegacyWorkspace(legacyBlob)!.notes, folders: ["Work"] };
+    expect(sameWorkspace(a, { ...a })).toBe(true);
+    expect(sameWorkspace(a, { ...a, folders: [] })).toBe(false);
+  });
+});
+
+describe("the one-time migration", () => {
+  it("does nothing when there is nothing old to move", async () => {
+    expect(await migrateLocalStorage(storage)).toEqual({ status: "nothing-to-migrate" });
+  });
+
+  it("moves the notes into IndexedDB and only then removes the old key", async () => {
+    storage.setItem("mindcraft:v1", legacyBlob);
+    const outcome = await migrateLocalStorage(storage);
+    expect(outcome.status).toBe("migrated");
+    const stored = await readDoc<Workspace>(WORKSPACE_KEY);
+    expect(stored?.notes.map((n) => n.title)).toEqual(["First", "Second"]);
+    expect(storage.getItem("mindcraft:v1")).toBeNull();
+    for (const key of NOTES_KEYS) expect(storage.getItem(key)).toBeNull();
+  });
+
+  it("also moves a pre-rename key", async () => {
+    storage.setItem("mdcraft:v1", legacyBlob);
+    expect((await migrateLocalStorage(storage)).status).toBe("migrated");
+    expect(storage.getItem("mdcraft:v1")).toBeNull();
+    expect(await readDoc<Workspace>(WORKSPACE_KEY)).not.toBeNull();
+  });
+
+  it("keeps the old copy when the write fails, so nothing is lost", async () => {
+    storage.setItem("mindcraft:v1", legacyBlob);
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function failingPut() {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    } as typeof original;
+    let outcome;
+    try {
+      outcome = await migrateLocalStorage(storage);
+    } finally {
+      IDBObjectStore.prototype.put = original;
+    }
+    expect(outcome.status).toBe("failed");
+    expect(storage.getItem("mindcraft:v1")).toBe(legacyBlob);
+    expect(await readDoc(WORKSPACE_KEY)).toBeNull();
+  });
+
+  it("keeps the old copy when the data cannot be read", async () => {
+    storage.setItem("mindcraft:v1", "{not json");
+    const outcome = await migrateLocalStorage(storage);
+    expect(outcome.status).toBe("failed");
+    expect(storage.getItem("mindcraft:v1")).toBe("{not json");
+  });
+
+  it("does not overwrite a notebook that is already in IndexedDB", async () => {
+    const newer: Workspace = { notes: [{ id: "note0009", title: "Already here", folder: "", content: "", created: 1, updated: 1 }], folders: [] };
+    await (await import("./store")).writeDoc(WORKSPACE_KEY, newer);
+    storage.setItem("mindcraft:v1", legacyBlob);
+    const outcome = await migrateLocalStorage(storage);
+    expect(outcome.status).toBe("already-migrated");
+    expect((await readDoc<Workspace>(WORKSPACE_KEY))?.notes[0].title).toBe("Already here");
+    // the stale copy is cleared so it cannot come back later
+    expect(storage.getItem("mindcraft:v1")).toBeNull();
+  });
+
+  it("moves a remembered AI key and removes it only after the write", async () => {
+    storage.setItem("mindcraft:ai:v1", JSON.stringify({ provider: "gemini", apiKey: "AIza-test", baseUrl: "x", model: "m" }));
+    const outcome = await migrateLocalStorage(storage);
+    expect(outcome.status).toBe("nothing-to-migrate");
+    expect(await readDoc(AI_KEY)).toMatchObject({ provider: "gemini", apiKey: "AIza-test" });
+    expect(storage.getItem("mindcraft:ai:v1")).toBeNull();
+  });
+
+  it("is safe to run twice", async () => {
+    storage.setItem("mindcraft:v1", legacyBlob);
+    await migrateLocalStorage(storage);
+    const second = await migrateLocalStorage(storage);
+    expect(second.status).toBe("already-migrated");
+    expect((await readDoc<Workspace>(WORKSPACE_KEY))?.notes).toHaveLength(2);
+  });
+});

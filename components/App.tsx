@@ -4,6 +4,9 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
+import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, writeDoc } from "@/lib/store";
+import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
+import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { Note, WELCOME, LINK_RE, extractLinks, findByTitle, norm, snippet, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
@@ -13,9 +16,6 @@ import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile }
 import { BackupError, buildBackup, parseBackup } from "@/lib/backup";
 
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
-const KEY = "mindcraft:v1";
-/** Storage keys from releases before the rename, read once so existing notes are not lost. */
-const LEGACY_KEYS = ["mdcraft:v1"];
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 export default function App() {
@@ -33,41 +33,98 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   const [theme, setTheme] = useState<Theme>("dark");
   const fileRef = useRef<HTMLInputElement>(null);
+  const [save, setSave] = useState<SaveState>({ state: "idle" });
+  const [storageProblem, setStorageProblem] = useState<string | null>(null);
+  /** The newest snapshot, so a retry re-sends the latest text and not the text of the failed attempt. */
+  const latest = useRef<Workspace | null>(null);
 
   useEffect(() => {
-    // Loading the notebook from the device once, when the app starts. It is an effect because storage
-    // is only readable in the browser, and the first paint has to show something before it resolves.
-    try {
-      const legacy = LEGACY_KEYS.map((k) => localStorage.getItem(k)).find(Boolean) || null;
-      const raw = localStorage.getItem(KEY) || legacy;
-      if (raw) {
-        const d = JSON.parse(raw);
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- the first load from this device
-        setNotes(migrateBrand(sanitizeNotes(d.notes))); setFolders(sanitizeFolders(d.folders));
-        if (!localStorage.getItem(KEY)) { try { localStorage.setItem(KEY, raw); LEGACY_KEYS.forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ } }
+    let cancelled = false;
+    (async () => {
+      let loaded: Workspace | null = null;
+      try {
+        const outcome = await migrateLocalStorage();
+        if (outcome.status === "failed") setStorageProblem(outcome.error);
+        if (outcome.status !== "nothing-to-migrate" && outcome.notes) {
+          loaded = { notes: migrateBrand(sanitizeNotes(outcome.notes)), folders: sanitizeFolders(outcome.folders) };
+        }
+      } catch (err) {
+        setStorageProblem(describeStorageError(err));
       }
-      else {
+      if (!loaded) {
+        try {
+          const doc = await readDoc<Workspace>(WORKSPACE_KEY);
+          if (doc) loaded = { notes: migrateBrand(sanitizeNotes(doc.notes)), folders: sanitizeFolders(doc.folders) };
+        } catch (err) {
+          setStorageProblem(describeStorageError(err));
+        }
+      }
+      if (cancelled) return;
+      if (loaded) {
+        setNotes(loaded.notes);
+        setFolders(loaded.folders);
+      } else {
         const now = Date.now();
-        const seed = WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i }));
-        setNotes(seed); setFolders(["Projects"]);
+        setNotes(WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i })));
+        setFolders(["Projects"]);
       }
-    } catch { /* corrupt storage: start empty */ }
-    setCfg(loadConfig());
-    setTheme(loadTheme());
-    loadAllUrls();
-    setReady(true);
-    navigator.storage?.persist?.();
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
+      try {
+        setCfg(await loadConfig());
+      } catch {
+        setCfg(emptyConfig());
+      }
+      if (cancelled) return;
+      setTheme(loadTheme());
+      loadAllUrls();
+      setReady(true);
+      navigator.storage?.persist?.();
+      if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     const h = (e: Event) => { e.preventDefault(); setInstallEvt(e); };
     window.addEventListener("beforeinstallprompt", h);
     return () => window.removeEventListener("beforeinstallprompt", h);
   }, []);
 
+  /** Writes the snapshot and records what actually happened. Resolves only once IndexedDB has
+   *  committed, so "Saved" is never shown for a write that failed. */
+  const persist = useCallback(async (data: Workspace) => {
+    setSave({ state: "saving" });
+    try {
+      await writeDoc(WORKSPACE_KEY, data);
+      setSave({ state: "saved", at: Date.now() });
+    } catch (err) {
+      setSave({ state: "error", error: describeStorageError(err) });
+    }
+  }, []);
+
   useEffect(() => {
     if (!ready) return;
-    const t = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify({ notes, folders })); } catch { /* quota or blocked */ } }, 250);
+    const data: Workspace = { notes, folders };
+    latest.current = data;
+    const t = setTimeout(() => { void persist(data); }, 250);
     return () => clearTimeout(t);
-  }, [notes, folders, ready]);
+  }, [notes, folders, ready, persist]);
+
+  // A change made just before the app goes to the background still gets one more attempt.
+  useEffect(() => {
+    const flush = () => { if (document.visibilityState === "hidden" && latest.current) void persist(latest.current); };
+    document.addEventListener("visibilitychange", flush);
+    return () => document.removeEventListener("visibilitychange", flush);
+  }, [persist]);
+
+  useEffect(() => {
+    if (save.state !== "saved") return;
+    const t = setTimeout(() => setSave((s) => (s.state === "saved" ? { state: "idle" } : s)), 2000);
+    return () => clearTimeout(t);
+  }, [save]);
+
+  const retrySave = useCallback(() => { void persist(latest.current ?? { notes, folders }); }, [notes, folders, persist]);
 
   const active = notes.find((n) => n.id === activeId) || null;
   const allFolders = useMemo(() => Array.from(new Set([...folders, ...notes.map((n) => n.folder).filter(Boolean)])).sort(), [folders, notes]);
@@ -224,7 +281,9 @@ export default function App() {
 
   const eraseAll = async () => {
     if (!confirm("Erase ALL notes, folders and the saved AI key from this device? This cannot be undone.")) return;
-    try { Object.keys(localStorage).filter((k) => k.startsWith("mindcraft:") || LEGACY_KEYS.includes(k)).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { /* ignore */ }
+    try { await clearAllStored(); } catch { /* ignore */ }
+    try { await clearDocs(); } catch { /* ignore */ }
+    try { Object.keys(localStorage).filter((k) => k.startsWith("mindcraft:") || k.startsWith("mdcraft:")).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { /* ignore */ }
     try { await clearFiles(); } catch { /* ignore */ }
     try { for (const k of await caches.keys()) await caches.delete(k); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* ignore */ }
     location.reload();
@@ -319,7 +378,14 @@ export default function App() {
   const tabs: [Tab, string, string][] = [["notes", "Notes", "☰"], ["search", "Search", "⌕"], ["graph", "Graph", "◉"], ["ai", "AI", "✦"], ["settings", "More", "⋯"]];
 
   return (
-    <div className="flex h-dvh flex-col bg-bg text-ink md:flex-row">
+    <div className="flex h-dvh flex-col bg-bg text-ink">
+      {(save.state === "error" || storageProblem) && (
+        <SaveBanner
+          message={save.state === "error" ? `Not saved. ${save.error}` : `Storage problem: ${storageProblem}`}
+          onRetry={retrySave}
+        />
+      )}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-16 md:flex-col md:border-r md:border-t-0">
         {tabs.map(([t, label, icon]) => (
           <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-xs md:flex-none md:py-4 ${tab === t ? "text-accent" : "text-dim"}`}>
@@ -330,7 +396,10 @@ export default function App() {
 
       <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:border-r md:border-line ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
         <div className="safe-t flex items-center justify-between px-4 pb-2 pt-4">
-          <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
+          <div className="flex items-baseline gap-2">
+            <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
+            <SaveStatus state={save} />
+          </div>
           <div className="flex gap-1">
             <button onClick={() => setPalette(true)} aria-label="Command palette" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">⌘K</button>
             <button onClick={newFolder} aria-label="New folder" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
@@ -368,6 +437,7 @@ export default function App() {
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}
       </main>
+      </div>
       {palette && <Palette notes={notes} actions={actions} onOpenNote={openNote} onCapture={quickCapture} onClose={() => setPalette(false)} />}
     </div>
   );

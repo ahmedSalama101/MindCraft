@@ -16,9 +16,11 @@ Rules applied throughout:
 
 | Store | Key | Shape |
 | --- | --- | --- |
-| localStorage | `mindcraft:v1` | `{ notes: Note[], folders: string[], ... }`, `Note = { id, title, folder, content, created, updated }` |
-| localStorage | `mindcraft:ai:v1` | `{ provider, model, key, baseUrl? }`, device only |
-| localStorage | `mindcraft:theme` | `light` or `dark` |
+| IndexedDB | `mindcraft` / `docs`, key `workspace` | `{ notes: Note[], folders: string[] }`, `Note = { id, title, folder, content, created, updated }` |
+| IndexedDB | `mindcraft` / `docs`, key `ai` | `{ provider, model, apiKey, baseUrl }`, device only |
+| sessionStorage | `mindcraft:ai:v1` | the same config when "remember" is off, this session only |
+| localStorage | `mindcraft:theme` | `light` or `dark`, read before the first paint |
+| localStorage | `mindcraft:v1`, `mdcraft:v1` | the pre-0.8.0 notebook. Read once, copied into IndexedDB, verified, then removed |
 | IndexedDB | `mindcraft-files` / `files` | `{ id, name, type, size, blob }` |
 
 The server schema below is a superset. Migration from browser to server is an import, not a conversion in place: the JSON backup is read by the API importer, which maps notes and folders onto the tables here.
