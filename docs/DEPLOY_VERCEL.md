@@ -22,6 +22,12 @@ Both plans are free, and neither needs a card.
 Vercel's Hobby plan is the free personal plan; the Pro plan (20 USD/month) is the one for a business. MindCraft
 fits Hobby today. The pricing above is from the two pages as they read on 2026-12-05.
 
+Hobby is for personal, non-commercial use, and Vercel's terms allow Hobby content to be used for model training
+and shared for product development unless that is opted out in the team settings. That is acceptable while the
+only thing hosted is the open-source app itself and every note stays in the browser: no user content ever
+reaches Vercel. Revisit it before anything private is served from this project, and check the opt-out when the
+account is created.
+
 ## What is already in the repository
 
 | File | What it does |
