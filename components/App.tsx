@@ -14,7 +14,7 @@ import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
-import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
+import { allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
@@ -547,16 +547,34 @@ export default function App() {
     // Every step used to be swallowed, and the page reloaded whatever happened. A purge that half worked
     // then looked exactly like one that worked: the app came back with some of the notes still there, or
     // with the offline copy still able to restore them, and nothing said so.
-    const failed: string[] = [];
-    try { await clearAllStored(); } catch { failed.push("the saved notes"); }
-    try { await clearDocs(); } catch { failed.push("the note documents"); }
-    try { Object.keys(localStorage).filter((k) => k.startsWith("mindcraft:") || k.startsWith("mdcraft:")).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { failed.push("the saved settings"); }
-    try { await clearFiles(); } catch { failed.push("the attached files"); }
-    try { for (const k of await caches.keys()) await caches.delete(k); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { failed.push("the offline copy"); }
-    if (failed.length) {
+    const failures: string[] = [];
+    try { await clearAllStored(); } catch { failures.push("the saved notes"); }
+    try { await clearDocs(); } catch { failures.push("the note documents"); }
+    try { Object.keys(localStorage).filter((k) => k.startsWith("mindcraft:") || k.startsWith("mdcraft:")).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { failures.push("the saved settings"); }
+    try { await clearFiles(); } catch { failures.push("the attached files"); }
+    try { for (const k of await caches.keys()) await caches.delete(k); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { failures.push("the offline copy"); }
+    // What is left is a question for the device, not for the list of steps that threw: a step can throw
+    // after it has already removed the data (clearAllStored deletes the workspace document before the
+    // database clear that follows it fails), and then the report would name something that is gone.
+    const left: string[] = [];
+    let remaining: Workspace | null = null;
+    try {
+      const doc = await readDoc<Workspace>(WORKSPACE_KEY);
+      remaining = doc;
+      if (doc && (doc.notes.length || doc.folders.length)) left.push(`${doc.notes.length} ${doc.notes.length === 1 ? "note" : "notes"}`);
+    } catch { left.push("notes that could not be read back"); }
+    try { const files = await listFiles(); if (files.length) left.push(`${files.length} attached ${files.length === 1 ? "file" : "files"}`); } catch { /* nothing readable to report */ }
+    try { if (Object.keys(localStorage).some((k) => k.startsWith("mindcraft:") || k.startsWith("mdcraft:"))) left.push("saved settings"); } catch { /* nothing readable to report */ }
+    try { const cachesLeft = (await caches.keys()).length; const regs = (await navigator.serviceWorker.getRegistrations()).length; if (cachesLeft || regs) left.push("the offline copy"); } catch { /* nothing readable to report */ }
+    if (left.length) {
+      // The list on screen still shows what was erased: the app was holding the notes in memory and the
+      // purge removed them from the device only. Put the device's answer on screen before saying anything
+      // about it, so the count in the header and the report cannot disagree.
+      if (remaining) { setNotes(remaining.notes); setFolders(remaining.folders); }
+      else { setNotes([]); setFolders([]); setActiveId(null); setOpen(false); }
       // No reload: the person has to see this and be able to try again, and a reload would wipe the only
       // report of what is still on the device.
-      alert(`Not everything could be erased. Still on this device: ${failed.join(", ")}. Nothing was reloaded, so you can try again.`);
+      alert(`Not everything could be erased. Still on this device: ${left.join(", ")}. Nothing was reloaded, so you can try again.`);
       return;
     }
     location.reload();
