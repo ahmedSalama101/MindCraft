@@ -43,6 +43,8 @@ import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
 import NoteMenu, { type NoteMenuItem } from "./NoteMenu";
+import { NoteResultRow } from "./NoteResultRow";
+import type { MenuVia } from "./useRowMenu";
 import { createSession } from "@/lib/commands/session";
 import { appendCapture, appendToNote, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
 import { labelFor, resolve } from "@/lib/commands/keymap";
@@ -165,7 +167,7 @@ export default function App() {
    *  puts the notebook back exactly rather than re-deriving what it should have been. */
   const [toast, setToast] = useState<string | null>(null);
   /** The note menu: which note, and the row it anchors to and returns focus to. */
-  const [noteMenu, setNoteMenu] = useState<{ id: string; trigger: HTMLElement } | null>(null);
+  const [noteMenu, setNoteMenu] = useState<{ id: string; trigger: HTMLElement; via: MenuVia } | null>(null);
   /** The note whose version history the menu asked to open, consumed once by the editor. */
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
@@ -352,8 +354,8 @@ export default function App() {
     setHistoryFor((f) => (f === id ? f : null));
     setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t));
   }, []);
-  const openNoteMenu = useCallback((id: string, trigger: HTMLElement) => {
-    setNoteMenu({ id, trigger });
+  const openNoteMenu = useCallback((id: string, trigger: HTMLElement, via: MenuVia) => {
+    setNoteMenu({ id, trigger, via });
   }, []);
 
   /** What the row menu offers for one note. Every state change goes through the command layer, so each is
@@ -1075,10 +1077,7 @@ export default function App() {
       <div className="flex-1 overflow-auto px-2 pb-4">
         {q && results.length === 0 && <p className="p-4 text-sm text-dim">Nothing found.</p>}
         {results.map((n) => (
-          <button key={n.id} onClick={() => openNote(n.id)} className="block w-full rounded-md px-3 py-2.5 text-start active:bg-line" dir="auto">
-            <div className="text-[15px]">{n.title}</div>
-            <div className="truncate text-xs text-dim">{snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder")}</div>
-          </button>
+          <NoteResultRow key={n.id} id={n.id} title={n.title} detail={snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder")} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />
         ))}
       </div>
     </div>
@@ -1169,7 +1168,7 @@ export default function App() {
       {noteMenu && (() => {
         const n = notes.find((x) => x.id === noteMenu.id);
         if (!n) return null;
-        return <NoteMenu title={n.title} items={menuItems(n)} trigger={noteMenu.trigger} onClose={() => setNoteMenu(null)} />;
+        return <NoteMenu title={n.title} items={menuItems(n)} trigger={noteMenu.trigger} guardLift={noteMenu.via === "touch"} onClose={() => setNoteMenu(null)} />;
       })()}
       {toast && (
         <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-sm">
