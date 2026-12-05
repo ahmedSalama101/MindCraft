@@ -21,6 +21,7 @@ import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions,
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
+import { Icon, type IconName } from "./Icon";
 import { createSession } from "@/lib/commands/session";
 import { appendCapture, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
 import { labelFor, resolve } from "@/lib/commands/keymap";
@@ -695,7 +696,7 @@ export default function App() {
 
   const showSidebar = (tab === "notes" || tab === "search") && !open && !trashOpen;
   const showMain = open || trashOpen || tab === "graph" || tab === "settings" || tab === "ai";
-  const tabs: [Tab, string, string][] = [["notes", "Notes", "☰"], ["search", "Search", "⌕"], ["graph", "Graph", "◉"], ["ai", "AI", "✦"], ["settings", "More", "⋯"]];
+  const tabs: [Tab, string, IconName][] = [["notes", "Notes", "notes"], ["search", "Search", "search"], ["graph", "Graph", "graph"], ["ai", "AI", "ai"], ["settings", "More", "settings"]];
 
   return (
     <div className="flex h-dvh flex-col bg-bg text-ink">
@@ -715,8 +716,8 @@ export default function App() {
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-16 md:flex-col md:border-r md:border-t-0">
         {tabs.map(([t, label, icon]) => (
-          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 border-t-2 py-2.5 text-xs md:flex-none md:border-e-2 md:border-t-0 md:py-4 ${tab === t ? "border-accent-ink text-accent-ink" : "border-transparent text-dim"}`}>
-            <span className="text-lg leading-none">{icon}</span>{label}
+          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 border-t-2 py-2.5 text-xs md:flex-none md:border-e-2 md:border-t-0 md:py-4 ${tab === t ? "border-accent-ink text-accent-ink" : "border-transparent text-dim"}`}>
+            <Icon name={icon} size={24} />{label}
           </button>
         ))}
       </nav>
