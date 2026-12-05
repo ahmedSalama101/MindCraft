@@ -14,7 +14,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api.core.errors import Forbidden, NotFound
+from api.core.config import get_settings
+from api.core.errors import Forbidden, NotFound, TooManyRequests
+from api.core.rate_limit import limiter
 from api.core.security import TokenError, decode_token, hash_refresh_token
 from api.db.base import get_session
 from api.db.models import ApiToken, Membership, Note, User, Workspace
@@ -31,6 +33,7 @@ class Principal:
     user: User
     scopes: frozenset[str]
     kind: str  # "session" or "token"
+    quota_key: str  # one API token, or one user's session; the unit the quota counts
 
 
 @dataclass(frozen=True)
@@ -60,7 +63,34 @@ def _api_token_principal(session: Session, token: str) -> Principal:
         raise TokenError("Token is not valid")
     row.last_used_at = now
     session.commit()
-    return Principal(user=user, scopes=frozenset(row.scopes or []), kind="token")
+    return Principal(user=user, scopes=frozenset(row.scopes or []), kind="token", quota_key=f"token:{row.id}")
+
+
+def _enforce_quota(principal: Principal, scope: str, limit: int, window_seconds: int) -> None:
+    """Count this call against the principal's quota and refuse it when the quota is spent."""
+    settings = get_settings()
+    if not settings.rate_limit_enabled:
+        return
+    wait = limiter.hit(f"{scope}:{principal.quota_key}", limit, window_seconds)
+    if wait > 0:
+        raise TooManyRequests(
+            "Too many requests. Slow down and try again shortly.",
+            details={"scope": scope, "retry_after_seconds": int(wait) + 1},
+            headers={"Retry-After": str(int(wait) + 1)},
+        )
+
+
+def _session_principal(session: Session, token: str) -> Principal:
+    payload = decode_token(token)
+    try:
+        user_id = uuid.UUID(str(payload.get("sub")))
+    except (TypeError, ValueError) as exc:
+        raise TokenError("Token is not valid") from exc
+    user = session.get(User, user_id)
+    if user is None:
+        raise TokenError("Token is not valid")
+    scopes = frozenset(payload.get("scopes") or []) or ALL_SCOPES
+    return Principal(user=user, scopes=scopes, kind="session", quota_key=f"user:{user.id}")
 
 
 def get_principal(
@@ -71,17 +101,19 @@ def get_principal(
         raise TokenError("Authentication required")
     token = credentials.credentials
     if token.startswith("mc_"):
-        return _api_token_principal(session, token)
-    payload = decode_token(token)
-    try:
-        user_id = uuid.UUID(str(payload.get("sub")))
-    except (TypeError, ValueError) as exc:
-        raise TokenError("Token is not valid") from exc
-    user = session.get(User, user_id)
-    if user is None:
-        raise TokenError("Token is not valid")
-    scopes = frozenset(payload.get("scopes") or []) or ALL_SCOPES
-    return Principal(user=user, scopes=scopes, kind="session")
+        principal = _api_token_principal(session, token)
+    else:
+        principal = _session_principal(session, token)
+    # FastAPI caches this dependency per request, so one request counts once.
+    _enforce_quota(principal, "api:request", get_settings().rate_limit_token_per_minute, 60)
+    return principal
+
+
+def require_upload_quota(principal: Principal = Depends(get_principal)) -> Principal:
+    """A tighter quota for uploads, which cost disk or bucket space rather than just CPU."""
+    settings = get_settings()
+    _enforce_quota(principal, "api:upload", settings.rate_limit_uploads_per_hour, 3600)
+    return principal
 
 
 def get_current_user(principal: Principal = Depends(get_principal)) -> User:
