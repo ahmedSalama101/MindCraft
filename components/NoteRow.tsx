@@ -61,6 +61,10 @@ export const NoteRow = memo(function NoteRow({ id, title, selected, onOpen, onMe
       }}
       onPointerDown={(e) => {
         if (!onMenu || (e.pointerType !== "touch" && e.pointerType !== "pen")) return;
+        // A new press starts clean. The menu opens under the finger, so the lift lands on the menu and not on
+        // this row: no click ever reaches the handler that would clear the flag, and without this the next
+        // plain tap on the row would be swallowed as "the end of a long press".
+        pressed.current = false;
         origin.current = { x: e.clientX, y: e.clientY };
         const el = e.currentTarget;
         ack.current = window.setTimeout(() => { ack.current = null; setPressing(true); }, ACK_MS);
@@ -86,7 +90,7 @@ export const NoteRow = memo(function NoteRow({ id, title, selected, onOpen, onMe
         e.preventDefault();
         onMenu(id, e.currentTarget);
       }}
-      className={`block w-full truncate rounded-md px-3 py-2.5 text-start text-[15px] active:bg-line ${selected ? "bg-line text-accent" : ""} ${menuOpen || pressing ? "note-row-pressing" : ""}`}
+      className={`block w-full select-none truncate rounded-md [-webkit-touch-callout:none] px-3 py-2.5 text-start text-[15px] active:bg-line ${selected ? "bg-line text-accent" : ""} ${menuOpen || pressing ? "note-row-pressing" : ""}`}
       dir="auto"
     >
       {title}

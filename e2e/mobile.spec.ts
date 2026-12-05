@@ -67,4 +67,82 @@ test.describe("phone layout", () => {
     await expect(page.getByRole("link", { name: "phone-note.txt" })).toBeVisible();
     expect((await readStoredFiles(page))[0]?.bytes, "the attachment must survive a reload").toBe(base64);
   });
+
+  /** A real touch, through the browser's own input pipeline, so the page sees what a finger produces:
+   *  pointer events of type touch, a context menu on a long hold, a click only on a quick lift. Playwright's
+   *  `tap` is a down and up with no time between them, so it cannot express a long press. */
+  async function touch(page: import("@playwright/test").Page, row: import("@playwright/test").Locator, hold: number, drag = 0) {
+    const box = await row.boundingBox();
+    if (!box) throw new Error("the row has no box to touch");
+    const x = box.x + 40;
+    const y = box.y + box.height / 2;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    if (drag) {
+      await page.waitForTimeout(50);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + drag }] });
+    }
+    await page.waitForTimeout(hold);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  }
+
+  async function listWith(page: import("@playwright/test").Page, title: string) {
+    scriptDialogs(page);
+    await openApp(page);
+    await newNote(page, title, `# ${title}\n\nbody\n`, { expectRow: false });
+    await waitForWorkspace(page, (w) => w.notes.some((n) => n.title === title), "the note on the device");
+    // Reload lands on the list: at phone width the sidebar is hidden while a note is open.
+    await reloadApp(page);
+    await expect(noteRow(page, title)).toBeVisible();
+    return noteRow(page, title);
+  }
+
+  test("a long press on a note row opens its menu and does not open the note", async ({ page }) => {
+    const title = uniqueTitle("Long press");
+    const row = await listWith(page, title);
+    await touch(page, row, 700);
+    const menu = page.getByRole("menu", { name: "Note actions" });
+    await expect(menu, "holding a row for 700ms opens its menu").toBeVisible();
+    await expect(menu).toContainText(title);
+    for (const label of ["Open", "Rename…", "Move to folder…", "Duplicate", "Copy link", "Export as .md", "Version history", "Move to Trash"]) {
+      await expect(menu.getByRole("menuitem", { name: label })).toBeVisible();
+    }
+    await expect(page.getByPlaceholder(/Start writing/), "the note must not open behind the menu").toHaveCount(0);
+  });
+
+  test("a quick tap opens the note and no menu, and a tap after a long press is not swallowed", async ({ page }) => {
+    const title = uniqueTitle("Tap after hold");
+    const row = await listWith(page, title);
+
+    await touch(page, row, 40);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByPlaceholder(/Start writing/), "a quick tap opens the note").toBeVisible();
+
+    await reloadApp(page);
+    await touch(page, noteRow(page, title), 700);
+    await expect(page.getByRole("menu", { name: "Note actions" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+
+    // The menu opened under the finger, so the lift never reached the row. The next tap on it still has to open the note.
+    await touch(page, noteRow(page, title), 40);
+    await expect(page.getByPlaceholder(/Start writing/), "the first tap after a long press must open the note").toBeVisible();
+  });
+
+  test("a finger that moves is scrolling, not pressing: no menu", async ({ page }) => {
+    const title = uniqueTitle("Scroll not press");
+    const row = await listWith(page, title);
+    await touch(page, row, 700, 40);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
+
+  test("an action chosen from the menu on a phone does what it says", async ({ page }) => {
+    const title = uniqueTitle("Menu action");
+    const row = await listWith(page, title);
+    await touch(page, row, 700);
+    await page.getByRole("menuitem", { name: "Duplicate" }).tap();
+    await waitForWorkspace(page, (w) => w.notes.filter((n) => n.title.startsWith(title)).length === 2, "the note and its duplicate on the device");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
 });
