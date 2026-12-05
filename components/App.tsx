@@ -53,6 +53,9 @@ import type { CommandCall } from "@/lib/commands/types";
  *  list is in one place and every item is a known gap rather than a surprise.
  */
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
+
+/** Stable empty list for a derived value that is only built while its tab is on screen. */
+const NO_NOTES: Note[] = [];
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 export default function App() {
@@ -346,7 +349,13 @@ export default function App() {
   const [gTag, setGTag] = useState("");
   const [orphans, setOrphans] = useState(false);
 
+  /** Only the graph tab draws this, and building it scans every note's content, so it is computed only
+   *  while the graph is on screen: typing happens on the notes tab, where this now costs nothing. It
+   *  still recomputes on every input that can change the graph, because `tab` is a dependency: leaving
+   *  the tab and coming back is a recompute, never a stale list. The empty value is a module constant
+   *  so the gated result has a stable identity. */
   const graphNotes = useMemo(() => {
+    if (tab !== "graph") return NO_NOTES;
     const linked = new Set<string>();
     for (const n of live) for (const l of linkTargets(n.content)) { const t = findByTitle(live, l); if (t) { linked.add(n.id); linked.add(t.id); } }
     return live.filter((n) => {
@@ -356,7 +365,7 @@ export default function App() {
       if (orphans && linked.has(n.id)) return false;
       return true;
     });
-  }, [live, gq, gFolder, gTag, orphans]);
+  }, [tab, live, gq, gFolder, gTag, orphans]);
 
   const toggleTheme = () => { const t: Theme = theme === "dark" ? "light" : "dark"; setTheme(t); applyTheme(t); };
 
