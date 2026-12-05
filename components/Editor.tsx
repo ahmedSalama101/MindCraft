@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
 import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
+import { headingsIn } from "@/lib/headings";
+import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
@@ -85,9 +87,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   // [[ autocomplete
   const before = note.content.slice(0, sel);
   const m = /\[\[([^\]\n|]*)$/.exec(before);
-  const suggestions = m
-    ? notes.filter((n) => n.id !== note.id && norm(n.title).includes(norm(m[1]))).slice(0, 6)
-    : [];
+  const suggestions = m ? linkSuggestions(notes, note.id, m[1]) : [];
 
   // The `/` menu: only while editing, only at the start of the caret's line, and never once Escape has
   // closed it for the query that is there now. Typing another character opens it again, which is what a
@@ -132,10 +132,13 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
     const ls = note.content.lastIndexOf("\n", s - 1) + 1;
     setContent(note.content.slice(0, ls) + p + note.content.slice(ls), s + p.length);
   };
-  const pick = (t: string) => {
+  const pick = (item: LinkSuggestion) => {
     const start = sel - m![1].length;
-    const next = note.content.slice(0, start) + t + "]]" + note.content.slice(sel);
-    setContent(next, start + t.length + 2);
+    const next = note.content.slice(0, start) + item.insert + "]]" + note.content.slice(sel);
+    // Past the closing brackets, so the next character is after the link and not inside it. The alias row is
+    // the one exception: there the caret belongs where the visible text goes, before `]]`.
+    const caret = start + item.insert.length + (item.caretBeforeClose ? 0 : 2);
+    setContent(next, caret);
   };
   /** Applies an AI result as an edit to this note, never as a replacement of it. The note has to be the
    *  one the person asked about, the current text is written as a version first so there is a way back,
@@ -157,16 +160,10 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${safeFileName(note.title)}.md`; a.click(); URL.revokeObjectURL(a.href);
   };
 
-  const headings = useMemo(() => {
-    const out: { text: string; level: number; offset: number }[] = [];
-    let off = 0;
-    for (const line of note.content.split("\n")) {
-      const m = /^(#{1,4})\s+(.*)$/.exec(line);
-      if (m) out.push({ text: m[2].trim(), level: m[1].length, offset: off });
-      off += line.length + 1;
-    }
-    return out;
-  }, [note.content]);
+  // Through the same non-prose mask the link scanner uses: a `#` line inside a fenced code block is code,
+  // not a heading, and listing it here was a bug the outline could be jumped to but the note had no such
+  // place to go.
+  const headings = useMemo(() => headingsIn(note.content), [note.content]);
 
   /** ⌘F and ⇧⌘F open the find bar, Esc closes it. Resolved through the same table App uses, so the
    *  shortcut cannot drift from the one the palette shows. Only the commands this component owns are
@@ -358,8 +355,14 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
             </div>
           )}
           {suggestions.length > 0 && (
-            <div className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
-              {suggestions.map((s) => <button key={s.id} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.title)} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent">{s.title}</button>)}
+            // Named, because a suggestion pill and a sidebar note row can carry the same title and a reader
+            // (or a test) has to be able to tell which one it is. A group of buttons, not a listbox: these
+            // rows have no keyboard cursor yet, so there is no selection state to report. Keyboard
+            // navigation of this menu is queued as a follow-up.
+            <div role="group" aria-label="Link to a note" className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
+              {suggestions.map((s) => (
+                <button key={s.key} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s)} title={s.hint} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent">{s.label}</button>
+              ))}
             </div>
           )}
           <div className="safe-b flex overflow-x-auto border-t border-line bg-panel px-1 py-1">
