@@ -81,7 +81,7 @@ function blank(chars: string[], from: number, to: number) {
  *  replaced by spaces. Newlines survive so line-based rules still work. Code spans are returned as
  *  regions instead of being blanked, because a link's own target may contain one, and blanking it would
  *  damage a link the renderer shows. */
-function maskNonProse(src: string) {
+export function maskNonProse(src: string, opts: { blankCodeSpans?: boolean } = {}) {
   const chars = src.split("");
   const lineStarts = [0];
   for (let i = 0; i < src.length; i++) if (src[i] === "\n") lineStarts.push(i + 1);
@@ -157,6 +157,10 @@ function maskNonProse(src: string) {
   // backslash escapes: the escaped character can no longer start or end a link. An escaped pipe is left
   // alone on purpose: inside a table cell `\|` is how the alias separator is written.
   for (const m of src.matchAll(/\\([\\[\]`*_#~])/g)) blank(chars, m.index!, m.index! + m[0].length);
+
+  // A caller that has no use for the text inside a code span (the tag scan) gets it blanked too, so
+  // there is still exactly one definition of what is not prose.
+  if (opts.blankCodeSpans) for (const [from, to] of codeSpans) blank(chars, from, to);
 
   return { masked: chars.join(""), codeSpans };
 }

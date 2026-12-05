@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderMarkdown } from "./markdown";
+import { MAX_BRACKETS_PER_PARSE, renderChunks, renderMarkdown } from "./markdown";
 import type { Note } from "./notes";
 import { XSS_CORPUS } from "./xss-corpus";
 
@@ -99,5 +99,46 @@ describe("renderMarkdown: normal notes still render", () => {
     const html = renderMarkdown("![](attach:nosuchfile)", NOTES);
     expect(html).not.toContain("<img");
     expect(html).toContain("missing file");
+  });
+});
+
+describe("a note longer than the old slice", () => {
+  it("renders the whole note, including a link in the part that used to be dropped", () => {
+    const body = "filler paragraph with words in it.\n\n".repeat(20_000); // about 760,000 characters
+    const note = body + "the end points at [[Ideas]]\n";
+    expect(note.length).toBeGreaterThan(500_000);
+    const html = renderMarkdown(note, NOTES);
+    expect(html).toContain("the end points at");
+    expect(html).toContain('data-wiki="Ideas"');
+  });
+});
+
+describe("a note that is slow or hostile to parse", () => {
+  it("splits a long note into chunks that hold every character in order", () => {
+    const content = ("paragraph text here.\n\n").repeat(20_000);
+    const chunks = renderChunks(content);
+    expect(chunks.join("")).toBe(content);
+    expect(chunks.length).toBeGreaterThan(1);
+  });
+
+  it("never hands one parse more brackets than the budget", () => {
+    const content = "[".repeat(100_000);
+    const chunks = renderChunks(content);
+    for (const c of chunks) expect((c.match(/\[/g) ?? []).length).toBeLessThanOrEqual(MAX_BRACKETS_PER_PARSE);
+    expect(chunks.join("")).toBe(content);
+  });
+
+  it("renders the first chunk of a 100,000 bracket note in bounded time, and cuts nothing", () => {
+    const content = "[".repeat(100_000);
+    const chunks = renderChunks(content);
+    const started = Date.now();
+    renderMarkdown(chunks[0], NOTES);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(chunks.join("")).toBe(content);
+  });
+
+  it("keeps a small note in one chunk", () => {
+    expect(renderChunks("a short note")).toEqual(["a short note"]);
+    expect(renderChunks("")).toEqual([""]);
   });
 });

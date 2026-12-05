@@ -465,7 +465,7 @@ export default function App() {
     try {
       if (f.name.endsWith(".md") || f.name.endsWith(".txt")) {
         const text = await f.text();
-        create(f.name.replace(/\.(md|txt)$/, "").slice(0, 200), "", text.slice(0, 2_000_000));
+        create(f.name.replace(/\.(md|txt)$/, "").slice(0, 200), "", text.slice(0, NOTE_CONTENT_LIMIT));
         return;
       }
       if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }

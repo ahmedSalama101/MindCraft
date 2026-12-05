@@ -1,17 +1,31 @@
 import { Note } from "./notes";
+import { maskNonProse } from "./links";
 
-/** Tags are written inline in a note: #work, #ideas/read, #مشاريع. Code is ignored so a # in a
- *  code block is never a tag. */
-const TAG_RE = /(?:^|[\s(（[{])#([\p{L}\p{N}_/-]{1,60})/gu;
+/** Tags are written inline in a note: #work, #ideas/read, #مشاريع. Code is ignored so a # in a code
+ *  block, a code span or an HTML comment is never a tag.
+ *
+ *  What counts as "not prose" is decided in one place, lib/links.ts: this module used to carry its own
+ *  two regexes, so a tilde fence, an indented block and an HTML comment all leaked tags out of code. */
+const TAG_RE = /(?:^|[\s(（[{])#([\p{L}\p{N}_/-]+)/gu;
 
-const stripCode = (s: string) => s.replace(/```[\s\S]*?```/g, " ").replace(/`[^`\n]*`/g, " ");
+/** A name longer than this is plain text, not a tag. It is not truncated to fit: half a word is not
+ *  what the person wrote. */
+export const MAX_TAG_LENGTH = 60;
 
-export function tagsIn(content: string): string[] {
+/** Tags in a note. `explicit` is the tag list a note carries as data (a synced record, or a file that
+ *  names its tags); it is merged additively with the tags written in the text, and the same rules apply to
+ *  both, so one input cannot smuggle in a tag the other would reject. */
+export function tagsIn(content: string, explicit: readonly string[] = []): string[] {
   const out = new Set<string>();
-  for (const m of stripCode(content).matchAll(TAG_RE)) {
-    const t = m[1].replace(/[.,;:!?]+$/, "").toLowerCase();
-    if (t) out.add(t);
-  }
+  const keep = (raw: string) => {
+    const t = raw.replace(/[.,;:!?]+$/, "").replace(/^#/, "").toLowerCase();
+    if (!t || t.length > MAX_TAG_LENGTH) return;
+    if (!/^[\p{L}\p{N}_/-]+$/u.test(t)) return;
+    out.add(t);
+  };
+  const { masked } = maskNonProse(content, { blankCodeSpans: true });
+  for (const m of masked.matchAll(TAG_RE)) keep(m[1]);
+  for (const t of explicit) keep(String(t).trim());
   return [...out];
 }
 

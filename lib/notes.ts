@@ -1,4 +1,5 @@
 import { linkTargets, norm, renameLinks } from "./links";
+import { NOTE_CONTENT_LIMIT } from "./limits";
 
 export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
 
@@ -104,7 +105,9 @@ export const NOTE_LIMIT = 5000;
 /** The largest note the editor will hold. A record past this is never shortened: on load it is kept
  *  exactly as stored, and on import it is refused by name so the person is told which note did not come
  *  in. Truncating it would shorten the stored data a little more on every load. */
-export const NOTE_CONTENT_LIMIT = 2_000_000;
+// One home for the constant, so a limit and the code that enforces it cannot drift apart. Imported for
+// this file's own use and re-exported so every existing importer keeps its import path.
+export { NOTE_CONTENT_LIMIT };
 
 /** How a caller wants untrusted notes read. Both options exist for the import path; a plain load
  *  passes neither, so a stored record is never quietly turned into a copy. */
