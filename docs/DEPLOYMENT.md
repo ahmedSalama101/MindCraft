@@ -36,6 +36,45 @@ Environment variables (names fixed by the contract, values never committed):
 
 Health endpoint returns `{status, database, migration}`; a container is only healthy when the database answers and the migration version matches the code.
 
+### Attachments and backups on a host without a disk
+
+A host with no persistent disk (a free Render instance, for example) loses `STORAGE_DIR` on every restart or deploy. Point the API at an S3-compatible bucket instead:
+
+```bash
+STORAGE_BACKEND=s3
+S3_BUCKET=mindcraft-files
+S3_ENDPOINT_URL=https://s3.eu-central-1.amazonaws.com   # or the provider's endpoint; empty for AWS default
+S3_REGION=eu-central-1
+S3_ACCESS_KEY_ID=...
+S3_SECRET_ACCESS_KEY=...
+S3_PREFIX=mindcraft
+```
+
+`local` stays the default, so nothing changes for a host with a real disk or for development. Objects are stored under `S3_PREFIX/sha256/ab/cd/<sha256>`, so identical bytes are stored once and a key is never rewritten.
+
+The bucket must already exist (the API never creates one) and the credentials need exactly these four permissions on `S3_PREFIX/*`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::mindcraft-files/mindcraft/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": "arn:aws:s3:::mindcraft-files",
+      "Condition": {"StringLike": {"s3:prefix": ["mindcraft/*"]}}
+    }
+  ]
+}
+```
+
+`ListBucket` is only needed by the test helper that empties the prefix; the running API uses `PutObject`, `HeadObject` (covered by `s3:GetObject`), `GetObject` and `DeleteObject`. Keep the bucket private: attachment bytes are served through the API, never from a public URL.
+
 ## 3. Backups
 
 - Server: `pg_dump --format=custom` nightly plus a copy of the attachment directory. Restore is `pg_restore` plus the directory, verified by a scripted drill before each release.
