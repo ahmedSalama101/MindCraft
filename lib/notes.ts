@@ -1,4 +1,10 @@
-export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number };
+export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
+
+/** A note in the trash keeps its row and its content; only this stamp marks it. Notes written before
+ *  the trash existed simply have no `deletedAt`, which reads as "not deleted". */
+export const isDeleted = (n: Note) => n.deletedAt !== undefined;
+export const activeNotes = (notes: Note[]) => notes.filter((n) => n.deletedAt === undefined);
+export const trashedNotes = (notes: Note[]) => notes.filter((n) => n.deletedAt !== undefined).sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0));
 
 export const LINK_RE = /\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/g;
 
@@ -75,25 +81,124 @@ Install it: browser menu, then **Add to Home screen**.
 ];
 
 const ID_RE = /^[a-z0-9]{4,32}$/i;
+/** A copy records the id of the note it was kept from; any plain id shape is accepted, since the copy
+ *  must keep that record across a reload for a repeat import to be recognised. */
+const IMPORTED_FROM_RE = /^[a-z0-9]{1,64}$/i;
+const CONTENT_HASH_RE = /^[0-9a-f]{64}$/;
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const cleanFolder = (v: unknown) => str(v, 200).replace(/\\/g, "/").split("/").map((x) => x.trim()).filter(Boolean).join("/");
 
-/** Validates untrusted data (storage, imported files). Copies only known fields, so nothing else can ride along. */
-export function sanitizeNotes(raw: unknown): Note[] {
-  if (!Array.isArray(raw)) return [];
+/** Why a note in an untrusted list was not kept. Every skip is named, so an import can say what it did
+ *  not take instead of reporting a smaller number and leaving the person to wonder. */
+export type NoteSkipReason =
+  | "not an object"
+  | "bad id"
+  | "empty title"
+  | "duplicate id"
+  | "over the limit"
+  | "content too large";
+export type NoteSkip = {
+  index: number;
+  reason: NoteSkipReason;
+  /** for "content too large": which note, and how many characters it holds, so the message can name it */
+  title?: string;
+  size?: number;
+};
+
+export const NOTE_LIMIT = 5000;
+
+/** The largest note the editor will hold. A record past this is never shortened: on load it is kept
+ *  exactly as stored, and on import it is refused by name so the person is told which note did not come
+ *  in. Truncating it would shorten the stored data a little more on every load. */
+export const NOTE_CONTENT_LIMIT = 2_000_000;
+
+/** How a caller wants untrusted notes read. Both options exist for the import path; a plain load
+ *  passes neither, so a stored record is never quietly turned into a copy. */
+export type SanitizeOptions = {
+  /** An import refuses a note it cannot hold instead of keeping a shortened copy of it. */
+  refuseOversized?: boolean;
+  /** An import keeps a second note that carries an id already seen in the same file, as a copy under a
+   *  fresh id. Only parseBackup passes this. A load never does: a repeated id in stored data is a broken
+   *  record, and importing a copy of a broken record is not a favour. */
+  keepDuplicateIds?: boolean;
+  /** An import never believes a file about its own provenance: importedFrom, importedHash and
+   *  importedLength are dropped on the way in, so only adoptIncoming can mark a note as a copy. A file
+   *  that claimed to be a copy of something would otherwise make a real import look already done. */
+  stripProvenance?: boolean;
+};
+
+/** Validates untrusted data (storage, imported files) and reports what it refused.
+ *  Copies only known fields, so nothing else can ride along. */
+export function sanitizeNotesWithReport(
+  raw: unknown,
+  opts: SanitizeOptions = {},
+): { notes: Note[]; skips: NoteSkip[]; total: number; keptCopies: { title: string }[] } {
+  if (!Array.isArray(raw)) return { notes: [], skips: [], total: 0, keptCopies: [] };
   const seen = new Set<string>();
-  const out: Note[] = [];
-  for (const r of raw.slice(0, 5000)) {
-    if (!r || typeof r !== "object") continue;
+  const notes: Note[] = [];
+  const skips: NoteSkip[] = [];
+  const keptCopies: { title: string }[] = [];
+  raw.forEach((r, index) => {
+    if (index >= NOTE_LIMIT) {
+      skips.push({ index, reason: "over the limit" });
+      return;
+    }
+    if (!r || typeof r !== "object") {
+      skips.push({ index, reason: "not an object" });
+      return;
+    }
     const o = r as Record<string, unknown>;
     const id = typeof o.id === "string" && ID_RE.test(o.id) ? o.id : "";
     const title = str(o.title, 200).replace(/[\u0000-\u001f]/g, " ").trim();
-    if (!id || !title || seen.has(id)) continue;
+    if (!id) {
+      skips.push({ index, reason: "bad id" });
+      return;
+    }
+    if (!title) {
+      skips.push({ index, reason: "empty title" });
+      return;
+    }
+    const content = typeof o.content === "string" ? o.content : "";
+    if (content.length > NOTE_CONTENT_LIMIT && opts.refuseOversized) {
+      // an import names the note it did not take instead of keeping a shortened copy of it
+      skips.push({ index, reason: "content too large", title, size: content.length });
+      return;
+    }
+    const repeated = seen.has(id);
+    if (repeated) {
+      if (!opts.keepDuplicateIds) {
+        skips.push({ index, reason: "duplicate id" });
+        return;
+      }
+      // The file lists this id twice. The record is kept exactly as the file wrote it and reported, so
+      // the import decides the copy's id and title against the device. Minting them here was wrong: a
+      // fresh random id on every parse looked like a new note to the next import, so each import of the
+      // same file added another copy, and a title made unique only within the file collided on the device.
+      keptCopies.push({ title });
+    }
     seen.add(id);
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Date.now());
-    out.push({ id, title, folder: cleanFolder(o.folder), content: str(o.content, 2_000_000), created: n(o.created), updated: n(o.updated) });
-  }
-  return out;
+    const deletedAt = typeof o.deletedAt === "number" && Number.isFinite(o.deletedAt) && o.deletedAt > 0 ? o.deletedAt : undefined;
+    // never slice: a note read from storage comes back whole, so a load cannot shorten what is stored
+    // importedFrom records which note in a backup this row is a kept copy of, so importing the same
+    // file again does not add a second copy of it
+    const keepProvenance = !opts.stripProvenance;
+    const importedFrom = keepProvenance && typeof o.importedFrom === "string" && IMPORTED_FROM_RE.test(o.importedFrom) ? o.importedFrom : undefined;
+    const importedHash = keepProvenance && typeof o.importedHash === "string" && CONTENT_HASH_RE.test(o.importedHash) ? o.importedHash : undefined;
+    const importedLength = keepProvenance && typeof o.importedLength === "number" && Number.isInteger(o.importedLength) && o.importedLength >= 0 ? o.importedLength : undefined;
+    notes.push({
+      id, title, folder: cleanFolder(o.folder), content, created: n(o.created), updated: n(o.updated),
+      ...(deletedAt ? { deletedAt } : {}), ...(importedFrom ? { importedFrom } : {}),
+      ...(importedHash ? { importedHash } : {}), ...(importedLength !== undefined ? { importedLength } : {}),
+    });
+  });
+  return { notes, skips, total: raw.length, keptCopies };
+}
+
+/** Validates untrusted data (storage, imported files). Copies only known fields, so nothing else can
+ *  ride along. Use sanitizeNotesWithReport when the caller has to say what it skipped. */
+export function sanitizeNotes(raw: unknown): Note[] {
+  return sanitizeNotesWithReport(raw).notes;
 }
 export function sanitizeFolders(raw: unknown): string[] {
   return Array.isArray(raw) ? Array.from(new Set(raw.slice(0, 2000).map(cleanFolder).filter(Boolean))) : [];
@@ -115,4 +220,164 @@ export function migrateBrand(notes: Note[]): Note[] {
     const title = n.id === oldNote.id ? NEW : n.title;
     return title === n.title && content === n.content ? n : { ...n, title, content, updated: now };
   });
+}
+
+/** The mark carried by an imported copy's title, so the note list itself shows which row came from the
+ *  file and which one was already on this device. */
+export const IMPORTED_COPY_MARK = "imported copy";
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+/** SHA-256 of a note's text, as 64 hex characters, written here so a kept copy can recognise the exact
+ *  version that came in without adding a dependency and without an async call. A 32-bit hash collides
+ *  easily enough to drop an incoming note silently, which is why this one is 256 bits. */
+export function contentHash(text: string) {
+  const msg = new TextEncoder().encode(text);
+  const padded = new Uint8Array(Math.ceil((msg.length + 9) / 64) * 64);
+  padded.set(msg);
+  padded[msg.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  const bits = msg.length * 8;
+  view.setUint32(padded.length - 8, Math.floor(bits / 4_294_967_296));
+  view.setUint32(padded.length - 4, bits >>> 0);
+  const h = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+  const w = new Uint32Array(64);
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < padded.length; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (k + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      k = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h[0] = (h[0] + a) >>> 0; h[1] = (h[1] + b) >>> 0; h[2] = (h[2] + c) >>> 0; h[3] = (h[3] + d) >>> 0;
+    h[4] = (h[4] + e) >>> 0; h[5] = (h[5] + f) >>> 0; h[6] = (h[6] + g) >>> 0; h[7] = (h[7] + k) >>> 0;
+  }
+  return Array.from(h, (x) => x.toString(16).padStart(8, "0")).join("");
+}
+
+export type ImportAdoption = {
+  /** Notes added to the device. */
+  added: Note[];
+  /** Copies kept because the device already had a note under that id. */
+  keptBoth: Note[];
+  /** Copies kept because the file itself listed the id twice. */
+  keptFileCopies: Note[];
+  /** Notes that were in the trash and are back because the file asked for them again. */
+  restored: Note[];
+  /** Notes this file already put here, which add nothing. */
+  alreadyImported: number;
+  /** Notes the file itself listed more than once, and how many times it listed each. Nothing was
+   *  imported before; these were added once. */
+  repeatedInFile: { id: string; title: string; times: number }[];
+};
+
+/** The id a copy gets: derived from the note it came from, its text hash and its length, so the same
+ *  incoming version always lands on the same id instead of a new random one on every parse. */
+function copyId(sourceId: string, hash: string, length: number, taken: Map<string, Note>) {
+  const base = contentHash(`${sourceId}:${hash}:${length}`).slice(0, 12);
+  let id = base;
+  let i = 2;
+  while (taken.has(id)) id = `${base.slice(0, 10)}${(i++).toString(36).padStart(2, "0")}`;
+  return id;
+}
+
+/** Works out what an import does with each note in a file, without touching the device.
+ *
+ *  Outcomes, checked in this order:
+ *  1. A copy of this exact incoming version is already here (same source id, same text hash, same
+ *     length). If that copy is in the trash it is put back and reported, because the person deleted it
+ *     and has now asked for that file again. Otherwise there is nothing to add.
+ *  2. The id is free on the device: the note is adopted unchanged.
+ *  3. The device already has a note under that id. If it is identical, nothing is added (or it comes back
+ *     from the trash); otherwise both are kept and the incoming note becomes a copy under a derived id
+ *     with a title carrying IMPORTED_COPY_MARK, made unique against the device.
+ *  A collision with a note added earlier in this same file is reported separately from a collision with
+ *  the device, so the import can say which case it was. */
+export function adoptIncoming(local: Note[], incoming: Note[], now: number): ImportAdoption {
+  const all = [...local];
+  const taken = new Map(all.map((n) => [n.id, n] as const));
+  const onDevice = new Set(local.map((n) => n.id));
+  const added: Note[] = [];
+  const keptBoth: Note[] = [];
+  const keptFileCopies: Note[] = [];
+  const restored: Note[] = [];
+  const addedHere = new Set<string>();
+  const countedAlready = new Set<string>();
+  let alreadyImported = 0;
+  const repeatedInFile: { id: string; title: string; times: number }[] = [];
+
+  const backFromTrash = (note: Note) => {
+    const back: Note = { ...note, deletedAt: undefined, updated: now };
+    const at = all.findIndex((n) => n.id === note.id);
+    if (at >= 0) all[at] = back;
+    taken.set(back.id, back);
+    restored.push(back);
+  };
+
+  for (const rec of incoming) {
+    const hash = contentHash(rec.content);
+    const length = rec.content.length;
+    const kept = all.find((n) => n.importedFrom === rec.id && n.importedHash === hash && n.importedLength === length);
+    if (kept) {
+      if (kept.deletedAt !== undefined) backFromTrash(kept);
+      else alreadyImported++;
+      continue;
+    }
+    const same = taken.get(rec.id);
+    if (!same) {
+      all.push(rec);
+      taken.set(rec.id, rec);
+      added.push(rec);
+      addedHere.add(rec.id);
+      continue;
+    }
+    // A note the person renamed is still the same note. When the match is in the trash, identify it by
+    // id and text rather than by title, so renaming a copy before deleting it cannot defeat the restore.
+    const sameNote = same.deletedAt !== undefined
+      ? same.content === rec.content
+      : same.title === rec.title && same.content === rec.content && same.folder === rec.folder;
+    if (sameNote) {
+      if (same.deletedAt !== undefined) backFromTrash(same);
+      else if (addedHere.has(same.id)) {
+        // the file listed this note again: say how many times it listed it, not how many notes it listed
+        const seen = repeatedInFile.find((r) => r.id === same.id);
+        if (seen) seen.times++;
+        else repeatedInFile.push({ id: same.id, title: same.title, times: 2 });
+      }
+      // one note already here is one note, however many times the file lists it
+      else if (!countedAlready.has(same.id)) { countedAlready.add(same.id); alreadyImported++; }
+      continue;
+    }
+    const id = copyId(rec.id, hash, length, taken);
+    const copy: Note = {
+      ...rec, id, title: uniqueTitle(all, `${rec.title} (${IMPORTED_COPY_MARK})`), updated: now,
+      importedFrom: rec.id, importedHash: hash, importedLength: length,
+    };
+    all.push(copy);
+    taken.set(id, copy);
+    added.push(copy);
+    if (onDevice.has(rec.id)) keptBoth.push(copy);
+    else keptFileCopies.push(copy);
+  }
+  return { added, keptBoth, keptFileCopies, restored, alreadyImported, repeatedInFile };
 }

@@ -1,6 +1,7 @@
+import { revisionsForImport } from "./backup";
 import { describe, expect, it } from "vitest";
 import { BACKUP_VERSION, BackupError, buildBackup, parseBackup } from "./backup";
-import { base64ToBlob, blobToBase64, listFiles, putFile, restoreFile, urlFor } from "./attachments";
+import { base64ToBlob, blobToBase64, clearFiles, listFiles, putFile, restoreFile, urlFor } from "./attachments";
 import type { Note } from "./notes";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
@@ -21,14 +22,14 @@ describe("base64 round trip", () => {
 });
 
 describe("buildBackup", () => {
-  it("writes a version 2 file with the notes and folders", async () => {
+  it("writes a current-version file with the notes and folders", async () => {
     const { blob, fileCount, bytes } = await buildBackup(NOTES, ["عمل"]);
-    expect(BACKUP_VERSION).toBe(2);
+    expect(BACKUP_VERSION).toBe(3);
     expect(bytes).toBe(0);
 
     const parsed = JSON.parse(await blob.text());
     expect(parsed.app).toBe("mindcraft");
-    expect(parsed.version).toBe(2);
+    expect(parsed.version).toBe(3);
     expect(parsed.notes).toHaveLength(2);
     expect(parsed.folders).toEqual(["عمل"]);
     expect(Array.isArray(parsed.files)).toBe(true);
@@ -90,7 +91,9 @@ describe("parseBackup", () => {
     expect(() => parseBackup("null")).toThrow(BackupError);
   });
 
-  it("drops notes it cannot trust and de-duplicates ids", () => {
+  it("drops notes it cannot trust and keeps a repeated id as a named copy", () => {
+    // the contract changed on 2026-12-05: an import no longer drops a note because the file lists its id
+    // twice, since that loses a note without saying which. It keeps the second one as a marked copy.
     const parsed = parseBackup(JSON.stringify({
       app: "mindcraft",
       notes: [
@@ -100,7 +103,10 @@ describe("parseBackup", () => {
         { title: "no id" },
       ],
     }));
-    expect(parsed.notes.map((n) => n.title)).toEqual(["keep"]);
+    expect(parsed.notes.map((n) => n.title)).toEqual(["keep", "duplicate"]);
+    expect(parsed.notes.map((n) => n.id)).toEqual(["abcd1234", "abcd1234"]);
+    expect(parsed.keptDuplicates).toEqual([{ title: "duplicate" }]);
+    expect(parsed.noteSkips.map((x) => x.reason)).toEqual(["bad id", "bad id"]);
   });
 
   it("counts a broken file and keeps the good ones", () => {
@@ -136,5 +142,160 @@ describe("restoring a file from a backup", () => {
     const blob = base64ToBlob("AAAA", "text/plain");
     await restoreFile({ id: "restored01", name: "a.txt", type: "text/plain", blob });
     expect(urlFor("restored01")).toMatch(/^blob:/);
+  });
+});
+
+describe("version history in a backup", () => {
+  it("reads revisions out of a version 3 backup", () => {
+    const revisions = { abc12345: [{ at: 5, title: "Ideas", content: "# older\n", folder: "" }] };
+    const v3 = JSON.stringify({ app: "mindcraft", version: 3, exported: "2026-01-01", notes: [], folders: [], files: [], revisions });
+    const parsed = parseBackup(v3);
+    expect(parsed.version).toBe(3);
+    expect(parsed.revisions).toEqual(revisions);
+  });
+
+  it("writes the current version, which carries history", async () => {
+    // fake-indexeddb hands stored bytes back as plain objects, so no attachment is in play here
+    await clearFiles();
+    const notes = [{ id: "abc12345", title: "Ideas", folder: "", content: "# Ideas\n", created: 1, updated: 2 }];
+    const revisions = { abc12345: [{ at: 5, title: "Ideas", content: "# older\n", folder: "" }] };
+    const { blob } = await buildBackup(notes, ["Work"], revisions);
+    const parsed = parseBackup(await blob.text());
+    expect(parsed.version).toBe(BACKUP_VERSION);
+    expect(parsed.revisions).toEqual(revisions);
+  });
+
+  it("still reads a version 2 backup, which has no history", () => {
+    const v2 = JSON.stringify({ app: "mindcraft", version: 2, exported: "2026-01-01", notes: [], folders: [], files: [] });
+    const parsed = parseBackup(v2);
+    expect(parsed.version).toBe(2);
+    expect(parsed.revisions).toEqual({});
+  });
+});
+
+describe("whose history an import may bring in", () => {
+  it("keeps history for the notes the file brought in and drops the rest", () => {
+    const revisions = {
+      abc12345: [{ at: 5, title: "Ideas", content: "# older\n", folder: "" }],
+      zzz99999: [{ at: 6, title: "Mine", content: "# mine\n", folder: "" }],
+    };
+    const own = revisionsForImport(revisions, ["abc12345"]);
+    expect(Object.keys(own)).toEqual(["abc12345"]);
+    expect(own.abc12345).toEqual(revisions.abc12345);
+  });
+
+  it("brings in nothing when the import added no notes", () => {
+    const revisions = { abc12345: [{ at: 5, title: "Ideas", content: "# older\n", folder: "" }] };
+    expect(revisionsForImport(revisions, [])).toEqual({});
+  });
+});
+
+describe("what an import reads", () => {
+  for (const version of [1, 2, 3] as const) {
+    it(`keeps the files of a version ${version} backup`, () => {
+      const text = JSON.stringify({
+        app: "mindcraft",
+        version,
+        exported: "2026-12-05T00:00:00.000Z",
+        notes: NOTES,
+        folders: [],
+        files: [{ id: "file0001", name: "notes.txt", type: "text/plain", data: "AQID" }],
+        ...(version === 3 ? { revisions: {} } : {}),
+      });
+      const parsed = parseBackup(text);
+      // version 1 never carried files, so a file listed there is not read: that is the documented shape
+      expect(parsed.files).toHaveLength(version === 1 ? 0 : 1);
+      if (version > 1) expect(parsed.files[0].id).toBe("file0001");
+    });
+  }
+
+  it("reads the attachments of a version 3 backup, which is what the app writes today", () => {
+    const text = JSON.stringify({
+      app: "mindcraft",
+      version: 3,
+      exported: "2026-12-05T00:00:00.000Z",
+      notes: NOTES,
+      folders: [],
+      files: [{ id: "file0001", name: "notes.txt", type: "text/plain", data: "AQID" }],
+      revisions: {},
+    });
+    const parsed = parseBackup(text);
+    expect(parsed.files).toHaveLength(1);
+    expect(parsed.files[0].id).toBe("file0001");
+  });
+});
+
+describe("what an import counts", () => {
+  it("counts the attachments a backup carries past the per-import limit", () => {
+    const files = Array.from({ length: 2001 }, (_, i) => ({ id: `file${String(i).padStart(4, "0")}`, name: "a.txt", type: "text/plain", data: "AQID" }));
+    const text = JSON.stringify({ app: "mindcraft", version: 3, exported: "2026-12-05T00:00:00.000Z", notes: NOTES, folders: [], files, revisions: {} });
+    const parsed = parseBackup(text);
+    expect(parsed.files).toHaveLength(2000);
+    expect(parsed.skippedFiles).toBe(1);
+  });
+});
+
+describe("what an import reports about notes", () => {
+  it("says how many notes the file listed and why the rest were not taken", () => {
+    const text = JSON.stringify({
+      app: "mindcraft",
+      version: 3,
+      exported: "2026-12-05T00:00:00.000Z",
+      notes: [
+        { id: "aaaa1111", title: "kept", content: "" },
+        { id: "bad id!", title: "x" },
+        { id: "bbbb2222", title: "" },
+      ],
+      folders: [],
+      files: [],
+      revisions: {},
+    });
+    const parsed = parseBackup(text);
+    expect(parsed.noteCount).toBe(3);
+    expect(parsed.notes).toHaveLength(1);
+    expect(parsed.noteSkips.map((s) => s.reason)).toEqual(["bad id", "empty title"]);
+  });
+});
+
+describe("a backup that lists the same note id twice", () => {
+  it("keeps both notes as copies and names the second one instead of dropping it", () => {
+    const v1 = JSON.stringify({
+      app: "mindcraft",
+      version: 1,
+      notes: [
+        { id: "abcd1234", title: "Ideas", content: "first" },
+        { id: "abcd1234", title: "Ideas", content: "second" },
+      ],
+    });
+    const parsed = parseBackup(v1);
+    expect(parsed.notes).toHaveLength(2);
+    expect(parsed.noteSkips).toHaveLength(0);
+    // both records survive the parse under the id the file gave them; the import mints the copy's id and
+    // title against the device, so a repeat import is recognised instead of adding another copy
+    expect(parsed.notes.map((n) => n.id)).toEqual(["abcd1234", "abcd1234"]);
+    expect(parsed.notes[1].content).toBe("second");
+    expect(parsed.keptDuplicates).toEqual([{ title: "Ideas" }]);
+  });
+});
+
+describe("a file that claims a note is a copy", () => {
+  it("strips the provenance fields, so a real import is not mistaken for a repeat", () => {
+    const v1 = JSON.stringify({
+      app: "mindcraft",
+      version: 1,
+      notes: [{
+        id: "abcd1234",
+        title: "Claiming to be a copy",
+        content: "the real text",
+        importedFrom: "realnote",
+        importedHash: "a".repeat(64),
+        importedLength: 13,
+      }],
+    });
+    const parsed = parseBackup(v1);
+    expect(parsed.notes).toHaveLength(1);
+    expect(parsed.notes[0].importedFrom).toBeUndefined();
+    expect(parsed.notes[0].importedHash).toBeUndefined();
+    expect(parsed.notes[0].importedLength).toBeUndefined();
   });
 });

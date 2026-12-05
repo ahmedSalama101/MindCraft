@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { AI_KEY, WORKSPACE_KEY, clearDocs, deleteDoc, describeStorageError, docKeys, readDoc, writeDoc } from "./store";
+import { AI_KEY, WORKSPACE_KEY, clearDocs, deleteDoc, describeStorageError, docKeys, readDoc, updateDoc, writeDoc } from "./store";
 import type { Workspace } from "./store";
 
 const workspace = (title: string): Workspace => ({
@@ -63,5 +63,27 @@ describe("error messages", () => {
   it("falls back to the message it was given", () => {
     expect(describeStorageError(new Error("Something specific"))).toBe("Something specific");
     expect(describeStorageError(null)).toBe("The device refused to store the change.");
+  });
+});
+
+describe("changing a document in place", () => {
+  it("does not lose a change when two updates overlap", async () => {
+    await writeDoc<{ n: number }>("counter", { n: 0 });
+    await Promise.all([
+      updateDoc<{ n: number }>("counter", (cur) => ({ n: (cur?.n ?? 0) + 1 })),
+      updateDoc<{ n: number }>("counter", (cur) => ({ n: (cur?.n ?? 0) + 1 })),
+    ]);
+    expect((await readDoc<{ n: number }>("counter"))?.n).toBe(2);
+  });
+
+  it("keeps the old value when the change throws", async () => {
+    await writeDoc<{ n: number }>("counter", { n: 7 });
+    await expect(updateDoc<{ n: number }>("counter", () => { throw new Error("bad"); })).rejects.toThrow("bad");
+    expect((await readDoc<{ n: number }>("counter"))?.n).toBe(7);
+  });
+
+  it("starts from nothing when the document does not exist yet", async () => {
+    const made = await updateDoc<{ n: number }>("fresh", (cur) => ({ n: (cur?.n ?? 0) + 5 }));
+    expect(made.n).toBe(5);
   });
 });

@@ -4,10 +4,17 @@ import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes"
 import { renderMarkdown } from "@/lib/markdown";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
+import { assistRefusal, seenOf, withAssistText, type AssistSeen } from "@/lib/assist";
+import { recordRevision } from "@/lib/revisions";
 
 type Props = {
   note: Note; notes: Note[]; folders: string[];
+  /** Recorded versions of this note, newest last. */
+  history: { at: number; title: string }[];
+  onRestoreVersion: (at: number) => void;
   onChange: (patch: Partial<Note>) => void;
+  /** Applies an edit only if the stored note is still the revision the caller saw. */
+  onApplyEdit: (id: string, seen: AssistSeen, change: (note: Note) => Note) => Promise<{ ok: boolean; reason?: string }>;
   onRename: (title: string) => void;
   onOpenTitle: (title: string) => void;
   onOpen: (id: string) => void;
@@ -26,10 +33,11 @@ function Btn({ children, onClick, label }: { children: React.ReactNode; onClick:
   );
 }
 
-export default function Editor({ note, notes, folders, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach }: Props) {
+export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
+  const [hist, setHist] = useState(false);
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
   const [outline, setOutline] = useState(false);
@@ -66,6 +74,21 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
     const next = note.content.slice(0, start) + t + "]]" + note.content.slice(sel);
     setContent(next, start + t.length + 2);
   };
+  /** Applies an AI result as an edit to this note, never as a replacement of it. The note has to be the
+   *  one the person asked about, the current text is written as a version first so there is a way back,
+   *  and only then is the result added. */
+  const applyAssist = async (text: string, where: "top" | "end", seen: AssistSeen) => {
+    const refusal = assistRefusal(note, seen);
+    if (refusal) return { ok: false as const, reason: refusal };
+    try {
+      await recordRevision(note);
+    } catch {
+      return { ok: false as const, reason: "A version of this note could not be saved, so nothing was applied. Try again in a moment." };
+    }
+    // the write itself refuses if the note moved while the version was being written
+    return onApplyEdit(note.id, seen, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
+  };
+
   const download = () => {
     const blob = new Blob([note.content], { type: "text/markdown" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${safeFileName(note.title)}.md`; a.click(); URL.revokeObjectURL(a.href);
@@ -119,10 +142,11 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
                 <option value="">(root)</option>
                 {folders.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
+              <button onClick={() => { setHist(!hist); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Version history ({history.length})</button>
               <button onClick={() => { download(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Download .md</button>
               <button onClick={() => { setOutline(!outline); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line md:hidden">Outline</button>
               <button onClick={() => { filePick.current?.click(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line md:hidden">Attach file</button>
-              <button onClick={() => { if (confirm(`Delete "${note.title}"?`)) onDelete(); }} className="block w-full rounded px-2 py-2 text-start text-sm text-red-400 active:bg-line">Delete note</button>
+              <button onClick={() => { if (confirm(`Move "${note.title}" to Trash? You can restore it from the trash.`)) onDelete(); }} className="block w-full rounded px-2 py-2 text-start text-sm text-red-400 active:bg-line">Move to Trash</button>
             </div>
           )}
         </div>
@@ -130,7 +154,7 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
 
       {ai && (
         <AssistSheet note={note} notes={notes} cfg={cfg} onClose={() => setAi(false)} onSetup={() => { setAi(false); onSetup(); }}
-          onInsert={(t, where) => onChange({ content: where === "top" ? t + note.content : note.content.replace(/\s+$/, "") + t })}
+          onInsert={applyAssist}
           onLink={(t) => onChange({ content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${t}]]\n` })} />
       )}
       {links && (
@@ -138,6 +162,19 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
           <div className="mb-1 text-xs uppercase tracking-wide text-dim">Backlinks</div>
           {back.length === 0 && <div className="text-dim">No notes link here yet. Use [[{note.title}]] in another note.</div>}
           {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent">{b.title}</button>)}
+        </div>
+      )}
+
+      {hist && (
+        <div className="max-h-56 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
+          <div className="mb-1 text-xs uppercase tracking-wide text-dim">Version history</div>
+          {history.length === 0 && <div className="text-dim">No earlier versions yet. A version is saved each time you open this note to edit it.</div>}
+          {history.map((h) => (
+            <div key={h.at} className="flex items-center gap-2 py-1">
+              <span className="min-w-0 flex-1 truncate text-dim" dir="auto">{new Date(h.at).toLocaleString()} · {h.title}</span>
+              <button onClick={() => onRestoreVersion(h.at)} className="shrink-0 rounded-md bg-line px-2.5 py-1 text-xs text-accent">Restore</button>
+            </div>
+          ))}
         </div>
       )}
 

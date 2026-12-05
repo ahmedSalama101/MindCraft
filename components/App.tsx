@@ -4,16 +4,22 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
-import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, writeDoc } from "@/lib/store";
+import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, updateDoc, writeDoc } from "@/lib/store";
 import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
-import { Note, WELCOME, LINK_RE, extractLinks, findByTitle, norm, snippet, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
+import { NOTE_CONTENT_LIMIT, Note, WELCOME, LINK_RE, activeNotes, adoptIncoming, extractLinks, findByTitle, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
+import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
 import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile } from "@/lib/attachments";
-import { BackupError, buildBackup, parseBackup } from "@/lib/backup";
+import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
+import { decideStartup } from "@/lib/startup";
+import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
+import { confirmEmptyTrash, emptyTrashWithHistory, restoreNote as restoreTrashed, softDelete } from "@/lib/trash";
+import { UndoEntry, describeDelete, peekUndo, popUndo, pushUndo, undoDelete } from "@/lib/undo";
+import Trash from "./Trash";
 
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -35,38 +41,36 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [save, setSave] = useState<SaveState>({ state: "idle" });
   const [storageProblem, setStorageProblem] = useState<string | null>(null);
+  /** Set when the first read failed. A failed start refuses to write: the store may hold anything, and
+   *  writing the seed over it is what turns a storage hiccup into lost notes. */
+  const [loadFailed, setLoadFailed] = useState(false);
+  /** Session-only undo history. Each entry holds the notes array from before the operation, so undo
+   *  puts the notebook back exactly rather than re-deriving what it should have been. */
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [revs, setRevs] = useState<{ noteId: string; list: Revision[] }>({ noteId: "", list: [] });
   /** The newest snapshot, so a retry re-sends the latest text and not the text of the failed attempt. */
   const latest = useRef<Workspace | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      let loaded: Workspace | null = null;
-      try {
-        const outcome = await migrateLocalStorage();
-        if (outcome.status === "failed") setStorageProblem(outcome.error);
-        if (outcome.status !== "nothing-to-migrate" && outcome.notes) {
-          loaded = { notes: migrateBrand(sanitizeNotes(outcome.notes)), folders: sanitizeFolders(outcome.folders) };
-        }
-      } catch (err) {
-        setStorageProblem(describeStorageError(err));
-      }
-      if (!loaded) {
-        try {
-          const doc = await readDoc<Workspace>(WORKSPACE_KEY);
-          if (doc) loaded = { notes: migrateBrand(sanitizeNotes(doc.notes)), folders: sanitizeFolders(doc.folders) };
-        } catch (err) {
-          setStorageProblem(describeStorageError(err));
-        }
-      }
+      const outcome = await decideStartup({
+        migrate: migrateLocalStorage,
+        read: () => readDoc<Workspace>(WORKSPACE_KEY),
+      });
       if (cancelled) return;
-      if (loaded) {
-        setNotes(loaded.notes);
-        setFolders(loaded.folders);
-      } else {
+      if (outcome.status === "loaded") {
+        setNotes(outcome.notes);
+        setFolders(outcome.folders);
+      } else if (outcome.status === "empty") {
         const now = Date.now();
         setNotes(WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i })));
         setFolders(["Projects"]);
+      } else {
+        setLoadFailed(true);
+        setStorageProblem(outcome.error);
       }
       try {
         setCfg(await loadConfig());
@@ -104,12 +108,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    // nothing persists until the first read succeeded or the store was confirmed empty
+    if (!ready || loadFailed) return;
     const data: Workspace = { notes, folders };
     latest.current = data;
     const t = setTimeout(() => { void persist(data); }, 250);
     return () => clearTimeout(t);
-  }, [notes, folders, ready, persist]);
+  }, [notes, folders, ready, persist, loadFailed]);
 
   // A change made just before the app goes to the background still gets one more attempt.
   useEffect(() => {
@@ -127,11 +132,27 @@ export default function App() {
   const retrySave = useCallback(() => { void persist(latest.current ?? { notes, folders }); }, [notes, folders, persist]);
 
   const active = notes.find((n) => n.id === activeId) || null;
-  const allFolders = useMemo(() => Array.from(new Set([...folders, ...notes.map((n) => n.folder).filter(Boolean)])).sort(), [folders, notes]);
+  /** Everything the person can see. Trashed notes stay in `notes` so their rows and content survive,
+   *  but they are out of the tree, search, tags and graph until they are restored. */
+  const live = useMemo(() => activeNotes(notes), [notes]);
+  const trashed = useMemo(() => trashedNotes(notes), [notes]);
+  const undoable = peekUndo(undoStack);
+  const allFolders = useMemo(() => Array.from(new Set([...folders, ...live.map((n) => n.folder).filter(Boolean)])).sort(), [folders, live]);
 
-  const openNote = useCallback((id: string) => { setActiveId(id); setOpen(true); setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t)); }, []);
+  const openNote = (id: string) => {
+    const n = notes.find((x) => x.id === id);
+    // The note as it stands becomes a version, so whatever this editing session changes can be undone
+    // back to it. Recording is per session, not per keystroke; identical snapshots are not repeated.
+    if (n && n.deletedAt === undefined) {
+      recordRevision(n).then((list) => setRevs({ noteId: n.id, list })).catch((err) => setStorageProblem(describeStorageError(err)));
+    }
+    setActiveId(id);
+    setOpen(true);
+    setTrashOpen(false);
+    setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t));
+  };
   const create = (title?: string, folder = "", content?: string) => {
-    const t = uniqueTitle(notes, title || "Untitled");
+    const t = uniqueTitle(live, title || "Untitled");
     const n: Note = { id: uid(), title: t, folder, content: content ?? `# ${t}\n\n`, created: 0, updated: 0 };
     // The clock is read inside the updater, not while rendering, so a re-render never invents a new time.
     setNotes((p) => { const now = Date.now(); return [{ ...n, created: now, updated: now }, ...p]; });
@@ -140,7 +161,7 @@ export default function App() {
   const patch = (id: string, p: Partial<Note>) => setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, ...p, updated: Date.now() } : n)));
   const rename = (id: string, title: string) => {
     const cur = notes.find((n) => n.id === id)!;
-    const t = notes.some((n) => n.id !== id && norm(n.title) === norm(title)) ? uniqueTitle(notes, title) : title;
+    const t = live.some((n) => n.id !== id && norm(n.title) === norm(title)) ? uniqueTitle(live, title) : title;
     const oldN = norm(cur.title);
     setNotes((ns) => ns.map((n) => {
       if (n.id === id) {
@@ -151,16 +172,96 @@ export default function App() {
       return c === n.content ? n : { ...n, content: c, updated: Date.now() };
     }));
   };
-  const remove = (id: string) => { setNotes((ns) => ns.filter((n) => n.id !== id)); setOpen(false); setActiveId(null); };
-  const openTitle = (t: string) => { const f = findByTitle(notes, t); f ? openNote(f.id) : create(t); };
+  /** Delete moves the note to the trash. The row, its content, its folder and everything derived from
+   *  the text stay exactly as they were, so this is reversible from the trash and from Undo. */
+  const remove = (id: string) => {
+    const n = notes.find((x) => x.id === id);
+    if (!n) return;
+    // The note as it was at the moment of deletion becomes a version, so a deleted note is not left
+    // with only its older history.
+    recordRevision(n).catch((err) => setStorageProblem(describeStorageError(err)));
+    setUndoStack((s) => pushUndo(s, { id, title: n.title, at: Date.now() }));
+    setNotes((ns) => softDelete(ns, id));
+    setOpen(false);
+    setActiveId(null);
+    setToast(`Moved "${n.title}" to Trash`);
+  };
+  /** Undo touches the one note it names. Anything done since the delete, on any note, stays. */
+  const undoLast = () => {
+    const { entry, rest } = popUndo(undoStack);
+    if (!entry) return;
+    const outcome = undoDelete(notes, entry);
+    setUndoStack(rest);
+    if (!outcome.restored) { setToast(`"${entry.title}" is no longer in the trash`); return; }
+    setNotes(outcome.notes);
+    setToast(`Undid ${describeDelete(entry.title)}`);
+  };
+  const restoreNote = (id: string) => {
+    const outcome = restoreTrashed(notes, id);
+    setNotes(outcome.notes);
+    setToast(outcome.renamed ? `Note restored as "${outcome.title}" because another note has that title` : "Note restored");
+  };
+  /** The only path that removes rows in bulk, and it asks twice. */
+  const emptyAll = async () => {
+    if (!confirmEmptyTrash(trashed.length, (q) => confirm(q))) return;
+    // the rows reach disk before any history is touched, and the toast reports what committed
+    const outcome = await emptyTrashWithHistory(
+      notes,
+      async (remaining) => {
+        await writeDoc(WORKSPACE_KEY, { notes: remaining, folders });
+        setNotes(remaining);
+        setSave({ state: "saved", at: Date.now() });
+      },
+      clearRevisions,
+    );
+    if (!outcome.ok) {
+      setStorageProblem(describeStorageError(outcome.error));
+      setToast("Nothing was deleted: the trash could not be saved. Try again.");
+      return;
+    }
+    if (outcome.historyFailures) {
+      setToast(`Trash emptied, but ${outcome.historyFailures} ${outcome.historyFailures === 1 ? "note's" : "notes'"} version history could not be deleted`);
+      return;
+    }
+    setToast("Trash emptied");
+  };
+  const restoreVersion = (at: number) => {
+    const cur = notes.find((n) => n.id === activeId);
+    if (!cur || revs.noteId !== cur.id) return;
+    const rev = revs.list.find((r) => r.at === at);
+    if (!rev) return;
+    // The state being replaced is itself a version, so restoring is not a one-way door.
+    recordRevision(cur).then((list) => setRevs({ noteId: cur.id, list })).catch((err) => setStorageProblem(describeStorageError(err)));
+    setNotes((ns) => ns.map((n) => (n.id === cur.id ? revisionToNote(n, rev) : n)));
+    setToast("Version restored");
+  };
+  /** Writes an edit only if the stored note is still the revision the caller saw. The comparison and the
+   *  write happen inside one transaction, so a change that lands while a version is being written is
+   *  refused here instead of being overwritten. */
+  const applyEdit = useCallback(async (id: string, seen: AssistSeen, change: (n: Note) => Note) => {
+    try {
+      const next = await updateDoc<Workspace>(WORKSPACE_KEY, (cur) =>
+        editIfUnchanged(cur ?? { notes, folders }, id, seen, change),
+      );
+      setNotes(next.notes);
+      setSave({ state: "saved", at: Date.now() });
+      return { ok: true as const };
+    } catch (err) {
+      if (err instanceof EditConflict) return { ok: false as const, reason: err.message };
+      setStorageProblem(describeStorageError(err));
+      return { ok: false as const, reason: "The change could not be saved, so nothing was applied." };
+    }
+  }, [notes, folders]);
+
+  const openTitle = (t: string) => { const f = findByTitle(live, t); f ? openNote(f.id) : create(t); };
   const newFolder = () => {
     const name = prompt("Folder name (use / for nested, e.g. Work/Ideas)")?.trim().replace(/^\/+|\/+$/g, "");
     if (name) setFolders((f) => (f.includes(name) ? f : [...f, name]));
   };
 
-  const results = useMemo(() => runSearch(notes, q).slice(0, 50), [q, notes]);
-  const tags = useMemo(() => tagCounts(notes), [notes]);
-  const tagged = useMemo(() => (tagFilter ? notes.filter((n) => hasTag(n, tagFilter)) : []), [notes, tagFilter]);
+  const results = useMemo(() => runSearch(live, q).slice(0, 50), [q, live]);
+  const tags = useMemo(() => tagCounts(live), [live]);
+  const tagged = useMemo(() => (tagFilter ? live.filter((n) => hasTag(n, tagFilter)) : []), [live, tagFilter]);
 
   const [gq, setGq] = useState("");
   const [gFolder, setGFolder] = useState("");
@@ -169,31 +270,61 @@ export default function App() {
 
   const graphNotes = useMemo(() => {
     const linked = new Set<string>();
-    for (const n of notes) for (const l of extractLinks(n.content)) { const t = findByTitle(notes, l); if (t) { linked.add(n.id); linked.add(t.id); } }
-    return notes.filter((n) => {
+    for (const n of live) for (const l of extractLinks(n.content)) { const t = findByTitle(live, l); if (t) { linked.add(n.id); linked.add(t.id); } }
+    return live.filter((n) => {
       if (gq && !norm(n.title).includes(norm(gq))) return false;
       if (gFolder && !(n.folder === gFolder || n.folder.startsWith(gFolder + "/"))) return false;
       if (gTag && !hasTag(n, gTag)) return false;
       if (orphans && linked.has(n.id)) return false;
       return true;
     });
-  }, [notes, gq, gFolder, gTag, orphans]);
+  }, [live, gq, gFolder, gTag, orphans]);
 
   const toggleTheme = () => { const t: Theme = theme === "dark" ? "light" : "dark"; setTheme(t); applyTheme(t); };
 
   const dayTitle = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   const openDaily = () => {
     const t = dayTitle();
-    const found = findByTitle(notes, t);
+    const found = findByTitle(live, t);
     if (found) openNote(found.id); else create(t, "Daily", `# ${t}\n\n`);
   };
   const quickCapture = (text: string) => {
     const t = dayTitle();
-    const found = findByTitle(notes, t);
+    const found = findByTitle(live, t);
     const line = `- ${text}`;
     if (found) patch(found.id, { content: `${found.content.replace(/\s+$/, "")}\n${line}\n` });
     else create(t, "Daily", `# ${t}\n\n${line}\n`);
   };
+
+  useEffect(() => {
+    if (!activeId) return;
+    let cancelled = false;
+    readRevisions(activeId)
+      .then((list) => { if (!cancelled) setRevs({ noteId: activeId, list }); })
+      .catch(() => { if (!cancelled) setRevs({ noteId: activeId, list: [] }); });
+    return () => { cancelled = true; };
+  }, [activeId]);
+
+  // Undo is app-level, and it deliberately steps aside while the person is typing in a field: there,
+  // Ctrl/⌘+Z belongs to the browser's own text undo, which knows the caret and the selection.
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (!undoStack.length) return;
+      e.preventDefault();
+      undoLast();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  });
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 8000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -203,9 +334,9 @@ export default function App() {
     return () => window.removeEventListener("keydown", h);
   }, []);
 
-  const templates = useMemo(() => notes.filter((n) => n.folder === "Templates"), [notes]);
+  const templates = useMemo(() => live.filter((n) => n.folder === "Templates"), [live]);
   const fromTemplate = (t: Note) => {
-    const title = uniqueTitle(notes, t.title + " " + dayTitle());
+    const title = uniqueTitle(live, t.title + " " + dayTitle());
     create(title, "", t.content.replace(/^#\s+.*$/m, "# " + title));
   };
   const newTemplate = () => {
@@ -227,6 +358,7 @@ export default function App() {
     { id: "more", label: "Settings, backup and import", run: () => { setTab("settings"); setOpen(false); } },
     { id: "export", label: "Export backup (.json)", run: exportAll },
     { id: "import", label: "Import backup or .md file", run: () => fileRef.current?.click() },
+    { id: "trash", label: `Trash (${trashed.length})`, hint: "deleted notes", run: () => { setTrashOpen(true); setOpen(false); setTab("notes"); } },
   ];
 
   const attachTo = async (id: string, f: File) => {
@@ -243,7 +375,7 @@ export default function App() {
       const total = stored.reduce((n, f) => n + f.size, 0);
       const approx = Math.round((total * 1.34) / 1_048_576);
       if (total > 50 * 1_048_576 && !confirm(`Your attachments add up to ${(total / 1_048_576).toFixed(1)} MB, so the backup will be about ${approx} MB and may take a while to write on a phone. Include the attachments anyway?`)) return;
-      const { blob, fileCount, bytes } = await buildBackup(notes, folders);
+      const { blob, fileCount, bytes } = await buildBackup(notes, folders, await allRevisions(notes.map((n) => n.id)));
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `mindcraft-backup-${new Date().toISOString().slice(0, 10)}.json`;
@@ -264,18 +396,60 @@ export default function App() {
       if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }
       const parsed = parseBackup(await f.text());
       let restored = 0;
+      let keptSeparately = 0;
       for (const rec of parsed.files) {
         try {
-          await restoreFile({ id: rec.id, name: rec.name, type: rec.type, blob: base64ToBlob(rec.data, rec.type) });
-          restored++;
+          const done = await restoreFile({ id: rec.id, name: rec.name, type: rec.type, blob: base64ToBlob(rec.data, rec.type) });
+          if (done.keptSeparately) keptSeparately++;
+          else restored++;
         } catch { /* one bad file must not lose the rest of the backup */ }
       }
       if (restored) await loadAllUrls();
-      const have = new Set(notes.map((n) => n.id));
-      const add = parsed.notes.filter((n) => !have.has(n.id));
-      setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
-      const skipped = parsed.skippedFiles + (parsed.files.length - restored);
-      alert(`Imported ${add.length} notes${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}`);
+      const { added: add, keptBoth, keptFileCopies, restored: backFromTrash, alreadyImported, repeatedInFile } = adoptIncoming(notes, parsed.notes, Date.now());
+      // a version log belongs to a note this import actually brought in. A file cannot rewrite the
+      // history of a note it never imported.
+      const ownRevisions = revisionsForImport(parsed.revisions, add.map((n) => n.id));
+      if (Object.keys(ownRevisions).length) await importRevisions(ownRevisions).catch(() => 0);
+      const back = new Map(backFromTrash.map((n) => [n.id, n]));
+      setNotes((p) => [...add, ...p.map((n) => back.get(n.id) ?? n)]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
+      const skipped = parsed.skippedFiles + (parsed.files.length - restored - keptSeparately);
+      const kept = keptSeparately
+        ? ` (${keptSeparately} ${keptSeparately === 1 ? "file was" : "files were"} already here, so the incoming copy was kept under a new id)`
+        : "";
+      // one report per note, and each says which case it was
+      const dup = keptFileCopies;
+      const dupText = dup.length
+        ? ` (${dup.length} ${dup.length === 1 ? "note in the file shared" : "notes in the file shared"} an id with another: ${dup.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${dup.length > 3 ? " and more" : ""})`
+        : "";
+      const trashedNow = add.filter((n) => n.deletedAt !== undefined);
+      const trashText = trashedNow.length
+        ? ` (${trashedNow.length} ${trashedNow.length === 1 ? "note went" : "notes went"} into the trash, because that is where the backup had ${trashedNow.length === 1 ? "it" : "them"}: ${trashedNow.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${trashedNow.length > 3 ? " and more" : ""})`
+        : "";
+      const backText = backFromTrash.length
+        ? ` (${backFromTrash.length} ${backFromTrash.length === 1 ? "note" : "notes"} you had deleted ${backFromTrash.length === 1 ? "was" : "were"} put back from the trash: ${backFromTrash.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${backFromTrash.length > 3 ? " and more" : ""})`
+        : "";
+      const bothNotes = keptBoth.length
+        ? ` (${keptBoth.length} ${keptBoth.length === 1 ? "note was" : "notes were"} already on this device, so both copies are kept: ${keptBoth.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${keptBoth.length > 3 ? " and more" : ""})`
+        : "";
+      const skipReasons = new Map<string, number>();
+      for (const s of parsed.noteSkips) skipReasons.set(s.reason, (skipReasons.get(s.reason) ?? 0) + 1);
+      const tooBig = parsed.noteSkips
+        .filter((s) => s.reason === "content too large")
+        .map((s) => `"${s.title ?? "untitled"}" (${(s.size ?? 0).toLocaleString()} characters, limit ${NOTE_CONTENT_LIMIT.toLocaleString()})`);
+      const skipText = [
+        ...Array.from(skipReasons, ([reason, n]) => `${n} ${reason}`),
+        ...(tooBig.length ? [`too large to hold: ${tooBig.join(", ")}`] : []),
+      ].join(", ");
+      const skippedNotes = parsed.noteSkips.length ? ` (${parsed.noteSkips.length} of ${parsed.noteCount} notes not imported: ${skipText})` : "";
+      const alreadyText = alreadyImported ? ` (${alreadyImported} already imported, so not added again)` : "";
+      const repeatText = repeatedInFile.length === 1
+        ? ` (the file listed "${repeatedInFile[0].title}" ${repeatedInFile[0].times} times, so it was added once)`
+        : repeatedInFile.length > 1
+          ? ` (${repeatedInFile.length} notes were listed more than once, so each was added once: ${repeatedInFile.slice(0, 3).map((r) => `"${r.title}"`).join(", ")}${repeatedInFile.length > 3 ? " and more" : ""})`
+          : "";
+      const nNote = (n: number) => `${n} ${n === 1 ? "note" : "notes"}`;
+      const nFile = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
+      alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
 
@@ -295,12 +469,12 @@ export default function App() {
 
   const tree = (
     <div className="flex-1 overflow-auto px-2 pb-4">
-      {notes.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title)).map((n) => <NoteRow key={n.id} n={n} />)}
+      {live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title)).map((n) => <NoteRow key={n.id} n={n} />)}
       {allFolders.map((f) => {
         const depth = f.split("/").length - 1;
         const hidden = [...collapsed].some((c) => f.startsWith(c + "/"));
         if (hidden) return null;
-        const items = notes.filter((n) => n.folder === f).sort((a, b) => a.title.localeCompare(b.title));
+        const items = live.filter((n) => n.folder === f).sort((a, b) => a.title.localeCompare(b.title));
         const isC = collapsed.has(f);
         return (
           <div key={f} style={{ paddingInlineStart: depth * 12 }}>
@@ -312,7 +486,10 @@ export default function App() {
           </div>
         );
       })}
-      {notes.length === 0 && <p className="p-4 text-sm text-dim">No notes yet. Tap + to write your first one.</p>}
+      {live.length === 0 && <p className="p-4 text-sm text-dim">No notes yet. Tap + to write your first one.</p>}
+      {trashed.length > 0 && (
+        <button onClick={() => { setTrashOpen(true); setOpen(false); }} className="mt-2 w-full rounded-md px-3 py-2 text-start text-xs text-dim active:bg-line">Trash ({trashed.length})</button>
+      )}
     </div>
   );
 
@@ -356,12 +533,13 @@ export default function App() {
   const settings = (
     <div className="safe-t flex-1 overflow-auto p-5">
       <h2 className="mb-1 text-xl font-semibold">MindCraft</h2>
-      <p className="mb-5 text-sm text-dim">{notes.length} notes · stored only on this device · open source (Apache-2.0)</p>
+      <p className="mb-5 text-sm text-dim">{live.length} notes · stored only on this device · open source (Apache-2.0)</p>
       <div className="space-y-3">
         <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette (Ctrl/⌘ K)</button>
         <button onClick={toggleTheme} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Switch to {theme === "dark" ? "light" : "dark"} theme</button>
         {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg bg-accent px-4 py-3 font-medium text-black">Install app</button>}
         <p className="rounded-lg bg-panel p-3 text-sm text-dim">To install: Chrome menu ⋮ → <b>Add to Home screen</b> (iPhone Safari: Share → Add to Home Screen).</p>
+        <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Trash ({trashed.length})</button>
         <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
         <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
         <input ref={fileRef} type="file" accept=".json,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAll(f); e.target.value = ""; }} />
@@ -373,8 +551,8 @@ export default function App() {
 
   if (!ready) return <div className="h-dvh bg-bg" />;
 
-  const showSidebar = (tab === "notes" || tab === "search") && !open;
-  const showMain = open || tab === "graph" || tab === "settings" || tab === "ai";
+  const showSidebar = (tab === "notes" || tab === "search") && !open && !trashOpen;
+  const showMain = open || trashOpen || tab === "graph" || tab === "settings" || tab === "ai";
   const tabs: [Tab, string, string][] = [["notes", "Notes", "☰"], ["search", "Search", "⌕"], ["graph", "Graph", "◉"], ["ai", "AI", "✦"], ["settings", "More", "⋯"]];
 
   return (
@@ -384,6 +562,13 @@ export default function App() {
           message={save.state === "error" ? `Not saved. ${save.error}` : `Storage problem: ${storageProblem}`}
           onRetry={retrySave}
         />
+      )}
+      {toast && (
+        <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-sm">
+          <span className="min-w-0 flex-1 truncate" dir="auto">{toast}</span>
+          {undoable && <button onClick={undoLast} className="shrink-0 rounded-md bg-line px-3 py-1.5 font-medium text-accent">Undo</button>}
+          <button onClick={() => setToast(null)} aria-label="Dismiss" className="shrink-0 px-2 text-dim">✕</button>
+        </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-16 md:flex-col md:border-r md:border-t-0">
@@ -411,7 +596,7 @@ export default function App() {
 
       <main className={`${showMain ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
         {tab === "ai" ? (
-          <AIPanel notes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
+          <AIPanel notes={live} cfg={cfg} setCfg={setCfg} activeId={activeId} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-2 px-3 pb-1 pt-3 text-sm">
@@ -426,19 +611,21 @@ export default function App() {
               </select>
               <button onClick={() => setOrphans(!orphans)} className={`rounded-md px-2 py-1.5 ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
             </div>
-            <div className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {notes.length} notes · tap to open · drag to move</div>
+            <div className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
             <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} /></div>
           </div>
-        ) : tab === "settings" ? settings : open && active ? (
-          <Editor key={active.id} note={active} notes={notes} folders={allFolders}
-            onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
+        ) : tab === "settings" ? settings : trashOpen ? (
+          <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
+        ) : open && active ? (
+          <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
+            onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(f) => attachTo(active.id, f)} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}
       </main>
       </div>
-      {palette && <Palette notes={notes} actions={actions} onOpenNote={openNote} onCapture={quickCapture} onClose={() => setPalette(false)} />}
+      {palette && <Palette notes={live} actions={actions} onOpenNote={openNote} onCapture={quickCapture} onClose={() => setPalette(false)} />}
     </div>
   );
 }

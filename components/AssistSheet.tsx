@@ -4,15 +4,17 @@ import { AIConfig, AIError, complete, hasKey } from "@/lib/ai";
 import { Note } from "@/lib/notes";
 import { related } from "@/lib/retrieval";
 import { renderMarkdown } from "@/lib/markdown";
+import { seenOf, type AssistSeen } from "@/lib/assist";
 
 const SUM = "You summarize the user's note faithfully. Reply in the note's language. 3 to 6 short bullet points of Markdown, no preamble. Do not add facts that are not in the note.";
 const TASKS = "Extract concrete action items from the user's note. Reply only with a Markdown checklist, one '- [ ] ' line per task, in the note's language. If there are no tasks, reply exactly: NO_TASKS";
 
 export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInsert, onLink }: {
   note: Note; notes: Note[]; cfg: AIConfig; onSetup: () => void; onClose: () => void;
-  onInsert: (text: string, where: "top" | "end") => void; onLink: (title: string) => void;
+  onInsert: (text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>; onLink: (title: string) => void;
 }) {
-  const [out, setOut] = useState<{ kind: "sum" | "tasks"; text: string } | null>(null);
+  const [out, setOut] = useState<{ kind: "sum" | "tasks"; text: string; seen: AssistSeen } | null>(null);
+  const [applying, setApplying] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState<"" | "sum" | "tasks">("");
   const [added, setAdded] = useState<Set<string>>(new Set());
@@ -25,7 +27,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
     try {
       const t = await complete(cfg, kind === "sum" ? SUM : TASKS, [{ role: "user", content: `${note.title}\n\n${note.content.slice(0, 12000)}` }]);
       if (kind === "tasks" && t.trim() === "NO_TASKS") setErr("No tasks found in this note.");
-      else setOut({ kind, text: t });
+      else setOut({ kind, text: t, seen: seenOf(note) });
     } catch (e) { setErr(e instanceof AIError ? e.message : "Something went wrong."); }
     setBusy("");
   };
@@ -48,7 +50,15 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
           <div className="mb-4 rounded-xl bg-bg p-3">
             <div className="prose-md text-[15px]" dir="auto" dangerouslySetInnerHTML={{ __html: renderMarkdown(out.text, notes) }} />
             <div className="mt-3 flex gap-2">
-              <button onClick={() => { onInsert(out.kind === "sum" ? `> **Summary**\n${out.text.split("\n").map((l) => `> ${l}`).join("\n")}\n\n` : `\n\n## Tasks\n${out.text}\n`, out.kind === "sum" ? "top" : "end"); onClose(); }} className="flex-1 rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-black">{out.kind === "sum" ? "Insert at top" : "Add to note"}</button>
+              <button
+                disabled={applying}
+                onClick={async () => {
+                  setApplying(true); setErr("");
+                  const res = await onInsert(out.kind === "sum" ? `> **Summary**\n${out.text.split("\n").map((l) => `> ${l}`).join("\n")}\n\n` : `\n\n## Tasks\n${out.text}\n`, out.kind === "sum" ? "top" : "end", out.seen);
+                  setApplying(false);
+                  if (res.ok) onClose(); else setErr(res.reason ?? "Nothing was applied.");
+                }}
+                className="flex-1 rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-black disabled:opacity-50">{applying ? "Adding…" : out.kind === "sum" ? "Insert at top" : "Add to note"}</button>
               <button onClick={() => navigator.clipboard?.writeText(out.text)} className="rounded-lg bg-line px-3 py-2.5 text-sm">Copy</button>
             </div>
           </div>
