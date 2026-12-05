@@ -370,7 +370,7 @@ export default function App() {
         } catch { /* one bad file must not lose the rest of the backup */ }
       }
       if (restored) await loadAllUrls();
-      const { added: add, keptBoth, keptFileCopies, restored: backFromTrash, alreadyImported } = adoptIncoming(notes, parsed.notes, Date.now());
+      const { added: add, keptBoth, keptFileCopies, restored: backFromTrash, alreadyImported, repeatedInFile } = adoptIncoming(notes, parsed.notes, Date.now());
       // a version log belongs to a note this import actually brought in. A file cannot rewrite the
       // history of a note it never imported.
       const ownRevisions = revisionsForImport(parsed.revisions, add.map((n) => n.id));
@@ -407,9 +407,12 @@ export default function App() {
       ].join(", ");
       const skippedNotes = parsed.noteSkips.length ? ` (${parsed.noteSkips.length} of ${parsed.noteCount} notes not imported: ${skipText})` : "";
       const alreadyText = alreadyImported ? ` (${alreadyImported} already imported, so not added again)` : "";
+      const repeatText = repeatedInFile
+        ? ` (the file listed ${repeatedInFile} ${repeatedInFile === 1 ? "note" : "notes"} more than once, so ${repeatedInFile === 1 ? "it was" : "they were"} added once)`
+        : "";
       const nNote = (n: number) => `${n} ${n === 1 ? "note" : "notes"}`;
       const nFile = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
-      alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${dupText}${trashText}${bothNotes}${backText}${kept}`);
+      alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
 

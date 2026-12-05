@@ -388,6 +388,21 @@ describe("a repeated id inside one file", () => {
   });
 });
 
+describe("what an import says about a note the file listed twice", () => {
+  it("counts it as added once, not as something imported before", () => {
+    const file = [mk({ id: "a1", title: "Ideas", content: "same" }), mk({ id: "a1", title: "Ideas", content: "same" })];
+    const first = adoptIncoming([], file, 99);
+    expect(first.added).toHaveLength(1);
+    expect(first.repeatedInFile).toBe(1);
+    expect(first.alreadyImported).toBe(0);
+
+    const again = adoptIncoming(first.added, file, 100);
+    expect(again.added).toHaveLength(0);
+    expect(again.repeatedInFile).toBe(0);
+    expect(again.alreadyImported).toBe(1);
+  });
+});
+
 describe("what an import says about a collision", () => {
   it("says whether a collision came from the device or from inside the file", () => {
     const file = [mk({ id: "a1", title: "X", content: "one" }), mk({ id: "a1", title: "X", content: "two" })];

@@ -286,6 +286,8 @@ export type ImportAdoption = {
   restored: Note[];
   /** Notes this file already put here, which add nothing. */
   alreadyImported: number;
+  /** Notes the file itself listed more than once, which were added once. Nothing was imported before. */
+  repeatedInFile: number;
 };
 
 /** The id a copy gets: derived from the note it came from, its text hash and its length, so the same
@@ -318,7 +320,10 @@ export function adoptIncoming(local: Note[], incoming: Note[], now: number): Imp
   const keptBoth: Note[] = [];
   const keptFileCopies: Note[] = [];
   const restored: Note[] = [];
+  const addedHere = new Set<string>();
+  const countedAlready = new Set<string>();
   let alreadyImported = 0;
+  let repeatedInFile = 0;
 
   const backFromTrash = (note: Note) => {
     const back: Note = { ...note, deletedAt: undefined, updated: now };
@@ -342,6 +347,7 @@ export function adoptIncoming(local: Note[], incoming: Note[], now: number): Imp
       all.push(rec);
       taken.set(rec.id, rec);
       added.push(rec);
+      addedHere.add(rec.id);
       continue;
     }
     // A note the person renamed is still the same note. When the match is in the trash, identify it by
@@ -351,7 +357,9 @@ export function adoptIncoming(local: Note[], incoming: Note[], now: number): Imp
       : same.title === rec.title && same.content === rec.content && same.folder === rec.folder;
     if (sameNote) {
       if (same.deletedAt !== undefined) backFromTrash(same);
-      else alreadyImported++;
+      else if (addedHere.has(same.id)) repeatedInFile++;
+      // one note already here is one note, however many times the file lists it
+      else if (!countedAlready.has(same.id)) { countedAlready.add(same.id); alreadyImported++; }
       continue;
     }
     const id = copyId(rec.id, hash, length, taken);
@@ -365,5 +373,5 @@ export function adoptIncoming(local: Note[], incoming: Note[], now: number): Imp
     if (onDevice.has(rec.id)) keptBoth.push(copy);
     else keptFileCopies.push(copy);
   }
-  return { added, keptBoth, keptFileCopies, restored, alreadyImported };
+  return { added, keptBoth, keptFileCopies, restored, alreadyImported, repeatedInFile };
 }
