@@ -1,4 +1,4 @@
-export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number };
+export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; importedFrom?: string };
 
 /** A note in the trash keeps its row and its content; only this stamp marks it. Notes written before
  *  the trash existed simply have no `deletedAt`, which reads as "not deleted". */
@@ -81,6 +81,9 @@ Install it: browser menu, then **Add to Home screen**.
 ];
 
 const ID_RE = /^[a-z0-9]{4,32}$/i;
+/** A copy records the id of the note it was kept from; any plain id shape is accepted, since the copy
+ *  must keep that record across a reload for a repeat import to be recognised. */
+const IMPORTED_FROM_RE = /^[a-z0-9]{1,64}$/i;
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const cleanFolder = (v: unknown) => str(v, 200).replace(/\\/g, "/").split("/").map((x) => x.trim()).filter(Boolean).join("/");
 
@@ -152,7 +155,10 @@ export function sanitizeNotesWithReport(
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Date.now());
     const deletedAt = typeof o.deletedAt === "number" && Number.isFinite(o.deletedAt) && o.deletedAt > 0 ? o.deletedAt : undefined;
     // never slice: a note read from storage comes back whole, so a load cannot shorten what is stored
-    notes.push({ id, title, folder: cleanFolder(o.folder), content, created: n(o.created), updated: n(o.updated), ...(deletedAt ? { deletedAt } : {}) });
+    // importedFrom records which note in a backup this row is a kept copy of, so importing the same
+    // file again does not add a second copy of it
+    const importedFrom = typeof o.importedFrom === "string" && IMPORTED_FROM_RE.test(o.importedFrom) ? o.importedFrom : undefined;
+    notes.push({ id, title, folder: cleanFolder(o.folder), content, created: n(o.created), updated: n(o.updated), ...(deletedAt ? { deletedAt } : {}), ...(importedFrom ? { importedFrom } : {}) });
   });
   return { notes, skips, total: raw.length };
 }
@@ -182,4 +188,41 @@ export function migrateBrand(notes: Note[]): Note[] {
     const title = n.id === oldNote.id ? NEW : n.title;
     return title === n.title && content === n.content ? n : { ...n, title, content, updated: now };
   });
+}
+
+/** The mark carried by an imported copy's title, so the note list itself shows which row came from the
+ *  file and which one was already on this device. */
+export const IMPORTED_COPY_MARK = "imported copy";
+
+export type ImportAdoption = { added: Note[]; keptBoth: Note[] };
+
+/** A backup note whose id is already here is never dropped and never replaces the local note. The local
+ *  note keeps its id, title and content; the incoming note joins as a second copy under a fresh id whose
+ *  title carries IMPORTED_COPY_MARK, so both rows are visible in the note list and the user can compare
+ *  them and delete whichever they do not want. Notes whose id is new are adopted unchanged. */
+export function adoptIncoming(local: Note[], incoming: Note[], now: number): ImportAdoption {
+  const taken = new Set(local.map((n) => n.id));
+  const all = [...local];
+  const added: Note[] = [];
+  const keptBoth: Note[] = [];
+  for (const rec of incoming) {
+    if (!taken.has(rec.id)) {
+      taken.add(rec.id);
+      all.push(rec);
+      added.push(rec);
+      continue;
+    }
+    // importing the same file a second time must not multiply copies: an untouched copy of this exact
+    // incoming version is already here, so there is nothing to add
+    const already = all.find((n) => n.importedFrom === rec.id && n.content === rec.content && n.title.startsWith(`${rec.title} (`));
+    if (already) continue;
+    let id = uid();
+    while (taken.has(id)) id = uid();
+    taken.add(id);
+    const copy: Note = { ...rec, id, title: uniqueTitle(all, `${rec.title} (${IMPORTED_COPY_MARK})`), updated: now, importedFrom: rec.id };
+    all.push(copy);
+    added.push(copy);
+    keptBoth.push(copy);
+  }
+  return { added, keptBoth };
 }

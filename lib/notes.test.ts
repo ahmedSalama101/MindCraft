@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  backlinks, editableTitle, extractLinks, findByTitle, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
+  adoptIncoming, backlinks, editableTitle, extractLinks, findByTitle, IMPORTED_COPY_MARK, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
   sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, uid, uniqueTitle,
   type Note,
 } from "./notes";
@@ -235,5 +235,59 @@ describe("a note the app cannot hold", () => {
     const { notes, skips } = sanitizeNotesWithReport([big]);
     expect(skips).toEqual([]);
     expect(notes[0].content.length).toBe(NOTE_CONTENT_LIMIT + 5);
+  });
+});
+
+describe("importing a backup that holds a note this device already has", () => {
+  it("keeps the local note as it is and adds the incoming one as a marked copy under a new id", () => {
+    const local = [mk({ id: "a1", title: "Ideas", content: "# Ideas\n\nwritten on the phone" })];
+    const incoming = [mk({ id: "a1", title: "Ideas", content: "# Ideas\n\nwritten in the file" })];
+    const { added, keptBoth } = adoptIncoming(local, incoming, 99);
+    expect(keptBoth).toHaveLength(1);
+    expect(added).toHaveLength(1);
+    expect(added[0].id).not.toBe("a1");
+    expect(added[0].content).toBe("# Ideas\n\nwritten in the file");
+    expect(added[0].title).toContain(IMPORTED_COPY_MARK);
+    expect(added[0].updated).toBe(99);
+    expect(local[0]).toEqual(mk({ id: "a1", title: "Ideas", content: "# Ideas\n\nwritten on the phone" }));
+  });
+
+  it("adopts a note whose id is new without renaming or renumbering it", () => {
+    const local = [mk({ id: "a1", title: "Ideas" })];
+    const incoming = [mk({ id: "b2", title: "Ideas", content: "from the file" })];
+    const { added, keptBoth } = adoptIncoming(local, incoming, 99);
+    expect(keptBoth).toHaveLength(0);
+    expect(added).toEqual([incoming[0]]);
+  });
+
+  it("gives each collided note its own id and a distinct marked title", () => {
+    const local = [mk({ id: "a1", title: "Ideas" })];
+    const incoming = [mk({ id: "a1", title: "Ideas" }), mk({ id: "a1", title: "Ideas", content: "second" })];
+    const { added, keptBoth } = adoptIncoming(local, incoming, 99);
+    expect(keptBoth).toHaveLength(2);
+    expect(new Set(added.map((n) => n.id)).size).toBe(2);
+    expect(added.every((n) => n.id !== "a1")).toBe(true);
+    expect(new Set(added.map((n) => n.title)).size).toBe(2);
+    expect(added.every((n) => n.title.includes(IMPORTED_COPY_MARK))).toBe(true);
+  });
+
+  it("importing the same file twice does not add a second copy", () => {
+    const local = [mk({ id: "a1", title: "Ideas", content: "phone version" })];
+    const incoming = [mk({ id: "a1", title: "Ideas", content: "file version" })];
+    const first = adoptIncoming(local, incoming, 99);
+    const afterFirst = [...local, ...first.added];
+    const second = adoptIncoming(afterFirst, incoming, 100);
+    expect(first.added).toHaveLength(1);
+    expect(second.added).toHaveLength(0);
+    expect(second.keptBoth).toHaveLength(0);
+    expect(afterFirst).toHaveLength(2);
+  });
+
+  it("keeps the copy marked as a copy of that note when it is stored and read back", () => {
+    const local = [mk({ id: "a1", title: "Ideas", content: "phone version" })];
+    const { added } = adoptIncoming(local, [mk({ id: "a1", title: "Ideas", content: "file version" })], 99);
+    expect(added[0].importedFrom).toBe("a1");
+    expect(sanitizeNotes([added[0]])[0].importedFrom).toBe("a1");
+    expect(sanitizeNotes([{ ...added[0], importedFrom: "../../etc" }])[0].importedFrom).toBeUndefined();
   });
 });

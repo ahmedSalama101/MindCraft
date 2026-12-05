@@ -7,7 +7,7 @@ import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
 import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, writeDoc } from "@/lib/store";
 import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
-import { NOTE_CONTENT_LIMIT, Note, WELCOME, LINK_RE, activeNotes, extractLinks, findByTitle, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
+import { NOTE_CONTENT_LIMIT, Note, WELCOME, LINK_RE, activeNotes, adoptIncoming, extractLinks, findByTitle, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
@@ -370,12 +370,14 @@ export default function App() {
         } catch { /* one bad file must not lose the rest of the backup */ }
       }
       if (restored) await loadAllUrls();
-      const have = new Set(notes.map((n) => n.id));
-      const add = parsed.notes.filter((n) => !have.has(n.id));
+      const { added: add, keptBoth } = adoptIncoming(notes, parsed.notes, Date.now());
       if (Object.keys(parsed.revisions).length) await importRevisions(parsed.revisions).catch(() => 0);
       setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
       const skipped = parsed.skippedFiles + (parsed.files.length - restored);
       const kept = keptSeparately ? ` (${keptSeparately} files were already here, so the incoming copy was kept under a new id)` : "";
+      const bothNotes = keptBoth.length
+        ? ` (${keptBoth.length} ${keptBoth.length === 1 ? "note was" : "notes were"} already on this device, so both copies are kept: ${keptBoth.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${keptBoth.length > 3 ? " and more" : ""})`
+        : "";
       const skipReasons = new Map<string, number>();
       for (const s of parsed.noteSkips) skipReasons.set(s.reason, (skipReasons.get(s.reason) ?? 0) + 1);
       const tooBig = parsed.noteSkips
@@ -386,7 +388,7 @@ export default function App() {
         ...(tooBig.length ? [`too large to hold: ${tooBig.join(", ")}`] : []),
       ].join(", ");
       const skippedNotes = parsed.noteSkips.length ? ` (${parsed.noteSkips.length} of ${parsed.noteCount} notes not imported: ${skipText})` : "";
-      alert(`Imported ${add.length} notes${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}${skippedNotes}${kept}`);
+      alert(`Imported ${add.length} notes${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}${skippedNotes}${bothNotes}${kept}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
 
