@@ -75,6 +75,10 @@ The bucket must already exist (the API never creates one) and the credentials ne
 
 `ListBucket` is only needed by the test helper that empties the prefix; the running API uses `PutObject`, `HeadObject` (covered by `s3:GetObject`), `GetObject` and `DeleteObject`. Keep the bucket private: attachment bytes are served through the API, never from a public URL.
 
+### Render (the live API)
+
+The API runs on Render as the `mindcraft-api` service in Frankfurt, on the free plan, built from a Dockerfile in `services/api`. Deploys are configured from the connected GitHub repository: a push to `main` is the deploy trigger once Render's auto-deploy is on for the service, and a deploy can always be started by hand from the dashboard ("Manual Deploy" then "Deploy latest commit"). The free plan has no persistent disk, so attachments and backups need the S3 backend described above; the instance also sleeps after inactivity, which makes the first request after a quiet spell take up to about a minute.
+
 ## 3. Backups
 
 - Server: `pg_dump --format=custom` nightly plus a copy of the attachment directory. Restore is `pg_restore` plus the directory, verified by a scripted drill before each release.
