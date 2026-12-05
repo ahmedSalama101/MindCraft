@@ -94,12 +94,12 @@ export type CommandDef<S> = {
 
 /** What the dispatcher hands the persistence adapter after a commit. The adapter computes the
  *  revision and enqueues it; the command layer never invents a revision number (ADR-0014:26). */
-export type AfterCommit<S> = (call: CommandCall, next: S) => void;
+export type AfterCommit<S> = (call: CommandCall, next: S, affectedIds: string[]) => void;
 
 export type DispatchHooks<S> = {
   afterCommit?: AfterCommit<S>;
 };
 
 export type DispatchResult<S> =
-  | { ok: true; state: S; entry: HistoryEntry; hookError?: string }
+  | { ok: true; state: S; entry: HistoryEntry; affectedIds: string[]; hookError?: string }
   | { ok: false; reason: string };
