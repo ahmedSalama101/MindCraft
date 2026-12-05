@@ -37,7 +37,11 @@ describe("restoring a note", () => {
     expect(back.folder).toBe("Work/Ideas");
     expect(back.content).toBe("keep #work and [[Reading list]]");
     expect(back.deletedAt).toBeUndefined();
-    expect(back.updated).toBe(2000);
+  });
+
+  it("keeps the note's own updated time, so a restore is not an edit", () => {
+    const [back] = restoreNote([mk({ created: 42, updated: 43, deletedAt: 50 })], "a1", 60).notes;
+    expect(back.updated, "the restore must not restamp the note as edited now").toBe(43);
   });
 
   it("brings back the tags and links that the text carries", () => {
