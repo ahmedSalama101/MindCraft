@@ -106,6 +106,64 @@ class Tag(Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class TagCorrection(Base):
+    """A rename (old -> new) or a deletion (new is null), applied after derivation and before note_tags.
+
+    Without this a body edit re-derives the old hashtag and the tag comes back, so a rename or
+    delete only lasted until the next save.
+    """
+
+    __tablename__ = "tag_corrections"
+    __table_args__ = (UniqueConstraint("workspace_id", "old_name", name="tag_corrections_ws_old_key"),)
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    old_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    new_name: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class OrphanedFile(Base):
+    """Bytes whose rows are gone but whose delete failed. A sweeper retries these; nothing reads them."""
+
+    __tablename__ = "orphaned_files"
+
+    storage_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="SET NULL")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class Collection(Base):
+    __tablename__ = "collections"
+    __table_args__ = (Index("collections_ws_parent", "workspace_id", "parent_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("collections.id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class NoteCollection(Base):
+    __tablename__ = "note_collections"
+
+    note_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("notes.id", ondelete="CASCADE"), primary_key=True)
+    collection_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("collections.id", ondelete="CASCADE"), primary_key=True
+    )
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class NoteTag(Base):
     __tablename__ = "note_tags"
 

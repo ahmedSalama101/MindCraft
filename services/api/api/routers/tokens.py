@@ -8,8 +8,9 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from api.core.audit import record
 from api.core.deps import Principal, get_principal
-from api.core.errors import NotFound
+from api.core.errors import Forbidden, NotFound
 from api.core.security import new_api_token
 from api.db.base import get_session
 from api.db.models import ApiToken
@@ -24,10 +25,21 @@ def create_token(
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
 ) -> ApiTokenCreated:
+    if principal.kind == "token":
+        # A token can hand on only what it holds, otherwise a read token mints an admin one.
+        excess = sorted(set(body.scopes) - set(principal.scopes))
+        if excess:
+            raise Forbidden(f"This token cannot create a token with the {', '.join(excess)} scope")
     plaintext, hashed = new_api_token()
+    now = datetime.now(UTC)
     expires_at = None
     if body.expires_in_days is not None:
-        expires_at = datetime.now(UTC) + timedelta(days=body.expires_in_days)
+        expires_at = now + timedelta(days=body.expires_in_days)
+    # A child can never outlive its parent: otherwise a short-lived token mints a long-lived one.
+    if principal.token_expires_at is not None and (
+        expires_at is None or expires_at > principal.token_expires_at
+    ):
+        expires_at = principal.token_expires_at
     row = ApiToken(
         user_id=principal.user.id,
         name=body.name,
@@ -36,6 +48,14 @@ def create_token(
         expires_at=expires_at,
     )
     session.add(row)
+    record(
+        session,
+        "token.create",
+        principal=principal,
+        target_type="api_token",
+        target_id=row.id,
+        detail={"scopes": sorted(row.scopes), "expires_at": row.expires_at.isoformat() if row.expires_at else None},
+    )
     session.commit()
     return ApiTokenCreated(
         id=row.id, name=row.name, scopes=list(row.scopes), token=plaintext, expires_at=row.expires_at
@@ -72,6 +92,7 @@ def revoke_token(
     row = session.get(ApiToken, token_id)
     if row is None or row.user_id != principal.user.id:
         raise NotFound("Token not found")
+    record(session, "token.revoke", principal=principal, target_type="api_token", target_id=row.id)
     session.delete(row)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

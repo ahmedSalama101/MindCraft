@@ -15,7 +15,7 @@ Status codes: 400 validation, 401 missing or bad token, 403 wrong workspace or r
 - Auth: `Authorization: Bearer <jwt>` for the app, `Authorization: Bearer mc_<token>` for API tokens. Every request resolves to one user and one workspace; the workspace comes from the path and is checked against membership.
 - Writes accept `Idempotency-Key: <uuid>`; the server stores the key with the response for 24 hours and replays the response on a repeat.
 - Pagination: `?limit=50&cursor=<opaque>`, response `{ "items": [...], "next_cursor": "..." }`.
-- Optimistic concurrency: `PATCH /notes/{id}` accepts `If-Match: <revision>`. A stale revision returns 409 with the current note.
+- Optimistic concurrency: `PATCH /notes/{id}` accepts `If-Match: <revision>`. A stale revision returns 409 with the current note. A note deleted by someone else between your read and your write is the same 409, not a 404: your edit lost a race, and the details carry the note that is now there. `DELETE /notes/{id}?purge=true` requires the header too, because purging cannot be undone; a soft delete does not, because restoring it is one call.
 - Every response that includes AI output carries `provenance` with provider, model and source ids.
 
 ## Auth

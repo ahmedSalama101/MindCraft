@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from api.core.audit import record
 from api.core.deps import WorkspaceAccess, require_workspace
 from api.core.errors import AppError, Invalid
 from api.db.base import get_session
@@ -42,4 +43,15 @@ async def import_workspace(
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise Invalid("That file is not valid JSON") from exc
-    return import_backup(session, access.workspace, payload)
+    result = import_backup(session, access.workspace, payload)
+    record(
+        session,
+        "workspace.import",
+        principal=access.principal,
+        workspace_id=access.workspace.id,
+        target_type="workspace",
+        target_id=access.workspace.id,
+        detail={"counts": {key: value for key, value in result.items() if isinstance(value, int)}},
+    )
+    session.commit()
+    return result

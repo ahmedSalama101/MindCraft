@@ -121,7 +121,7 @@ def test_soft_delete_hides_the_note_then_restore_brings_it_back(db_client):
 def test_purge_removes_the_row(db_client, db_engine):
     body = register(db_client, "purge@example.com")
     note = create_note(db_client, body, body["workspace_id"])
-    headers = auth(body["access_token"])
+    headers = {**auth(body["access_token"]), "If-Match": str(note["revision"])}
     assert db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers=headers).status_code == 204
     with db_engine.connect() as connection:
         remaining = connection.execute(text("select count(*) from notes")).scalar_one()
@@ -158,3 +158,27 @@ def test_a_viewer_member_can_read_but_not_write(db_client, db_engine):
 def _user_id(engine, email: str) -> str:
     with engine.connect() as connection:
         return str(connection.execute(text("select id from users where email = :email"), {"email": email}).scalar_one())
+
+
+def test_properties_only_patch_persists_and_bumps_the_revision(db_client, db_engine):
+    """B1 check: a PATCH that changes only properties must reach the database, not just the response."""
+    body = register(db_client, "props-only@example.com")
+    note = create_note(db_client, body, body["workspace_id"])
+    patched = db_client.patch(
+        f"/api/v1/notes/{note['id']}",
+        json={"properties": {"status": "draft", "rank": 2}},
+        headers={**auth(body["access_token"]), "If-Match": str(note["revision"])},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["properties"] == {"status": "draft", "rank": 2}
+    assert patched.json()["revision"] == note["revision"] + 1
+
+    with db_engine.connect() as connection:
+        row = connection.execute(
+            text("select properties, revision from notes where id = :id"), {"id": note["id"]}
+        ).one()
+    assert row.properties == {"status": "draft", "rank": 2}
+    assert row.revision == note["revision"] + 1
+
+    reread = db_client.get(f"/api/v1/notes/{note['id']}", headers=auth(body["access_token"]))
+    assert reread.json()["properties"] == {"status": "draft", "rank": 2}

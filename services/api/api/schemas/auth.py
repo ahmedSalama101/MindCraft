@@ -37,6 +37,11 @@ class LoginRequest(_EmailMixin):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=10, max_length=1024)
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=10, max_length=200)
 
@@ -102,6 +107,28 @@ class WorkspaceCreate(BaseModel):
 class WorkspacePatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     settings: dict | None = None
+
+
+class MemberAdd(BaseModel):
+    email: str
+    role: str = Field(default="editor", pattern="^(owner|editor|viewer)$")
+
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, value: str) -> str:
+        return normalise_email(value)
+
+
+class MemberPatch(BaseModel):
+    role: str = Field(pattern="^(owner|editor|viewer)$")
+
+
+class MemberOut(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    display_name: str | None
+    role: str
+    created_at: datetime
 
 
 class WorkspaceOut(BaseModel):

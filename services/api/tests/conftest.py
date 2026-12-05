@@ -18,8 +18,8 @@ from api.db.base import get_session
 from api.main import create_app
 
 TABLES = (
-    "refresh_tokens, api_tokens, note_tags, links, tags, notes, attachments, audit_logs, "
-    "memberships, workspaces, users"
+    "tag_corrections, orphaned_files, note_collections, collections, refresh_tokens, api_tokens, note_tags, links, tags, "
+    "notes, attachments, audit_logs, memberships, workspaces, users"
 )
 
 

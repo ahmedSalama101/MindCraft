@@ -34,6 +34,7 @@ class Principal:
     scopes: frozenset[str]
     kind: str  # "session" or "token"
     quota_key: str  # one API token, or one user's session; the unit the quota counts
+    token_expires_at: datetime | None = None  # an API token's own expiry, so a child can never outlive it
 
 
 @dataclass(frozen=True)
@@ -63,7 +64,13 @@ def _api_token_principal(session: Session, token: str) -> Principal:
         raise TokenError("Token is not valid")
     row.last_used_at = now
     session.commit()
-    return Principal(user=user, scopes=frozenset(row.scopes or []), kind="token", quota_key=f"token:{row.id}")
+    return Principal(
+        user=user,
+        scopes=frozenset(row.scopes or []),
+        kind="token",
+        quota_key=f"token:{row.id}",
+        token_expires_at=row.expires_at,
+    )
 
 
 def _enforce_quota(principal: Principal, scope: str, limit: int, window_seconds: int) -> None:

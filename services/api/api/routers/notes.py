@@ -11,9 +11,10 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from api.core.audit import record
 from api.core.deps import NoteAccess, WorkspaceAccess, require_note, require_workspace
 from api.core.errors import AppError, Conflict, Invalid
 from api.db.base import get_session
@@ -30,6 +31,7 @@ from api.schemas.notes import (
 )
 from api.services.markup import clean_explicit_tags
 from api.services.notes_sync import resolve_title, retitle_links, sync_links, sync_tags
+from api.services.purge import delete_bytes_after_commit
 
 router = APIRouter(tags=["notes"])
 
@@ -150,8 +152,10 @@ def list_notes(
     if folder is not None:
         statement = statement.where(Note.folder == folder)
     if q:
-        pattern = f"%{q}%"
-        statement = statement.where(or_(Note.title.ilike(pattern), Note.body.ilike(pattern)))
+        # autoescape so a typed % or _ means itself, not "anything"
+        statement = statement.where(
+            or_(Note.title.icontains(q, autoescape=True), Note.body.icontains(q, autoescape=True))
+        )
     if updated_after is not None:
         statement = statement.where(Note.updated_at > updated_after)
     if tag:
@@ -209,6 +213,14 @@ def create_note(
     sync_tags(session, note)
     sync_links(session, note)
     resolve_title(session, note.workspace_id, note.title, note.id)
+    record(
+        session,
+        "note.create",
+        principal=access.principal,
+        workspace_id=note.workspace_id,
+        target_type="note",
+        target_id=note.id,
+    )
     session.commit()
     return _detail(session, note)
 
@@ -235,28 +247,44 @@ def patch_note(
             "This note changed since you loaded it",
             details={"current": _out(note).model_dump(mode="json")},
         )
-    changed = False
     previous_title = note.title
+    updates: dict[str, object] = {}
     if body.title is not None and body.title != note.title:
-        note.title = body.title
-        changed = True
+        updates["title"] = body.title
     if body.body is not None and body.body != note.body:
-        note.body = body.body
-        changed = True
+        updates["body"] = body.body
     if body.folder is not None and body.folder != note.folder:
-        note.folder = body.folder
-        changed = True
-    if body.properties is not None:
-        note.properties = body.properties
-        changed = True
+        updates["folder"] = body.folder
+    if body.properties is not None and body.properties != (note.properties or {}):
+        updates["properties"] = body.properties
     if body.pinned is not None and body.pinned != note.pinned:
-        note.pinned = body.pinned
-        changed = True
+        updates["pinned"] = body.pinned
+    cleaned_tags: list[str] | None = None
     if body.tags is not None:
-        cleaned = clean_explicit_tags(body.tags)
-        if cleaned != list(note.tags or []):
-            note.tags = cleaned
-            changed = True
+        cleaned_tags = clean_explicit_tags(body.tags)
+        if cleaned_tags != list(note.tags or []):
+            updates["tags"] = cleaned_tags
+
+    if updates:
+        # One statement decides who wins: it matches only while the row still has the revision the
+        # caller loaded. A second writer with the same base blocks on this row until the first
+        # commits, then matches nothing and is told the note changed.
+        claimed = session.execute(
+            update(Note)
+            .where(Note.id == note.id, Note.revision == expected, Note.deleted_at.is_(None))
+            .values(revision=Note.revision + 1, updated_at=datetime.now(UTC))
+        )
+        if claimed.rowcount != 1:
+            session.rollback()
+            session.refresh(note)
+            raise Conflict(
+                "This note changed since you loaded it",
+                details={"current": _out(note).model_dump(mode="json")},
+            )
+        session.refresh(note)
+        for field, value in updates.items():
+            setattr(note, field, value)
+
     if body.body is not None or body.tags is not None:
         sync_tags(session, note)
     if body.body is not None:
@@ -264,9 +292,16 @@ def patch_note(
     if note.title != previous_title:
         retitle_links(session, note, previous_title)
         resolve_title(session, note.workspace_id, note.title, note.id)
-    if changed:
-        note.revision = note.revision + 1
-        note.updated_at = datetime.now(UTC)
+    if updates:
+        record(
+            session,
+            "note.update",
+            principal=access.principal,
+            workspace_id=note.workspace_id,
+            target_type="note",
+            target_id=note.id,
+            detail={"fields": sorted(updates)},
+        )
         session.commit()
     return _detail(session, note)
 
@@ -276,14 +311,49 @@ def delete_note(
     access: NoteAccess = Depends(require_note("editor")),
     session: Session = Depends(get_session),
     purge: bool = Query(default=False),
+    if_match: str | None = Header(default=None, alias="If-Match"),
 ) -> Response:
     note = access.note
+    keys: set[str] = set()
     if purge:
+        # Irreversible, so it carries the same compare-and-set as an edit: a stale client must not
+        # destroy a note it never saw. A soft delete stays header-free because it is reversible.
+        expected = _revision_from_if_match(if_match)
+        if expected != note.revision:
+            raise Conflict(
+                "This note changed since you loaded it",
+                details={"current": _out(note).model_dump(mode="json")},
+            )
+    if purge:
+        # The note's files go with it. FK SET NULL would orphan the rows and their bytes.
+        owned = session.scalars(select(Attachment).where(Attachment.note_id == note.id)).all()
+        candidates = {row.storage_key for row in owned}
+        for row in owned:
+            session.delete(row)
         session.delete(note)
+        session.flush()
+        for key in candidates:
+            # Bytes are shared by content hash across attachments; keep them while any row uses them.
+            if session.scalar(select(Attachment.id).where(Attachment.storage_key == key).limit(1)) is None:
+                keys.add(key)
     else:
-        note.deleted_at = datetime.now(UTC)
+        now = datetime.now(UTC)
+        note.deleted_at = now
+        note.updated_at = now
         note.revision = note.revision + 1
+    record(
+        session,
+        "note.purge" if purge else "note.delete",
+        principal=access.principal,
+        workspace_id=note.workspace_id,
+        target_type="note",
+        target_id=note.id,
+    )
+    workspace_id = note.workspace_id
     session.commit()
+    if keys:
+        # Bytes go only after the rows are gone for good, so no committed row can point at nothing.
+        delete_bytes_after_commit(session, keys, workspace_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -297,6 +367,14 @@ def restore_note(
         note.deleted_at = None
         note.revision = note.revision + 1
         note.updated_at = datetime.now(UTC)
+        record(
+            session,
+            "note.restore",
+            principal=access.principal,
+            workspace_id=note.workspace_id,
+            target_type="note",
+            target_id=note.id,
+        )
         session.commit()
     return _detail(session, note)
 
