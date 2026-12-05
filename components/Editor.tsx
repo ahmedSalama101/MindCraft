@@ -108,6 +108,13 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   const linkCursor = Math.min(linkIdx, Math.max(suggestions.length - 1, 0));
   const moveLink = (step: number) =>
     setLinkCursorState((s) => ({ key: s.key, index: (s.index + step + suggestions.length) % suggestions.length }));
+  /** A mouse moving over a row moves the cursor to that row, which is what a pointer user expects: the
+   *  highlighted row is the one under the pointer. Only a mouse: a tap fires a pointer event too, and on a
+   *  phone the cursor would jump to whatever the finger passed over before the click landed. */
+  const hoverLink = (i: number, pointerType: string) => {
+    if (pointerType !== "mouse" || i === linkIdx) return;
+    setLinkCursorState((s) => ({ key: s.key, index: i }));
+  };
   useEffect(() => {
     // A cursor that walks off the end of a scrolling row of pills is a cursor nobody can see. `nearest`
     // keeps the scroll still when the row is already on screen.
@@ -407,6 +414,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
                   role="option"
                   aria-selected={i === linkCursor}
                   onMouseDown={(e) => e.preventDefault()}
+                  onPointerMove={(e) => hoverLink(i, e.pointerType)}
                   onClick={() => pick(s)}
                   title={s.hint}
                   className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${i === linkCursor ? "bg-accent text-on-accent" : "bg-line text-accent-ink"}`}
