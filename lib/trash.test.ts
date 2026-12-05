@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { activeNotes, extractLinks, sanitizeNotes, trashedNotes, type Note } from "./notes";
-import { confirmEmptyTrash, emptyTrash, isTrashed, restoreNote, softDelete } from "./trash";
+import { confirmEmptyTrash, emptyTrash, emptyTrashWithHistory, isTrashed, restoreNote, softDelete } from "./trash";
 import { tagsIn } from "./tags";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
@@ -183,5 +183,55 @@ describe("notes written before the trash existed", () => {
   it("list the most recently deleted note first", () => {
     const list = [mk({ id: "a1", deletedAt: 10 }), mk({ id: "b2", deletedAt: 30 }), mk({ id: "c3", deletedAt: 20 })];
     expect(trashedNotes(list).map((n) => n.id)).toEqual(["b2", "c3", "a1"]);
+  });
+});
+
+describe("emptying the trash", () => {
+  const notes = [
+    { id: "a1", title: "Keep", folder: "", content: "live", created: 1, updated: 1 },
+    { id: "b2", title: "Gone", folder: "", content: "trashed", created: 1, updated: 1, deletedAt: 10 },
+    { id: "c3", title: "Also gone", folder: "", content: "trashed too", created: 1, updated: 1, deletedAt: 20 },
+  ] as Note[];
+
+  it("writes the rows before any history is touched, and only for the trashed notes", async () => {
+    const order: string[] = [];
+    const out = await emptyTrashWithHistory(
+      notes,
+      async (remaining) => { order.push(`write:${remaining.map((n) => n.id).join(",")}`); },
+      async (id) => { order.push(`history:${id}`); },
+    );
+    expect(out).toEqual({ ok: true, removed: 2, historyFailures: 0 });
+    expect(order).toEqual(["write:a1", "history:b2", "history:c3"]);
+  });
+
+  it("deletes nothing and keeps every history when the rows cannot be written", async () => {
+    const cleared: string[] = [];
+    const out = await emptyTrashWithHistory(
+      notes,
+      async () => { throw new Error("quota"); },
+      async (id) => { cleared.push(id); },
+    );
+    expect(out.ok).toBe(false);
+    expect(out.removed).toBe(0);
+    expect(cleared).toEqual([]);
+  });
+
+  it("counts a history it could not delete instead of swallowing it", async () => {
+    const cleared: string[] = [];
+    const out = await emptyTrashWithHistory(
+      notes,
+      async () => {},
+      async (id) => { if (id === "b2") throw new Error("blocked"); cleared.push(id); },
+    );
+    expect(out.ok).toBe(true);
+    expect(out.historyFailures).toBe(1);
+    expect(cleared).toEqual(["c3"]);
+  });
+
+  it("does nothing at all when the trash is already empty", async () => {
+    let wrote = false;
+    const out = await emptyTrashWithHistory([notes[0]], async () => { wrote = true; }, async () => {});
+    expect(wrote).toBe(false);
+    expect(out).toEqual({ ok: true, removed: 0, historyFailures: 0 });
   });
 });

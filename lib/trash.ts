@@ -51,3 +51,30 @@ export function confirmEmptyTrash(count: number, ask: (question: string) => bool
 }
 
 export const isTrashed = (n: Note) => n.deletedAt !== undefined;
+
+/** Empties the trash in the only order that cannot lose history it should keep: the note rows are
+ *  written and committed first, then each note's version log. If the write fails, nothing is deleted and
+ *  no history is touched. If one log fails to delete, the note is still gone and the caller hears about
+ *  the log instead of the failure being dropped. */
+export async function emptyTrashWithHistory(
+  notes: Note[],
+  write: (remaining: Note[]) => Promise<void>,
+  clearHistory: (id: string) => Promise<void>,
+): Promise<{ ok: boolean; removed: number; historyFailures: number; error?: unknown }> {
+  const ids = notes.filter(isTrashed).map((n) => n.id);
+  if (!ids.length) return { ok: true, removed: 0, historyFailures: 0 };
+  try {
+    await write(emptyTrash(notes));
+  } catch (error) {
+    return { ok: false, removed: 0, historyFailures: 0, error };
+  }
+  let historyFailures = 0;
+  for (const id of ids) {
+    try {
+      await clearHistory(id);
+    } catch {
+      historyFailures++;
+    }
+  }
+  return { ok: true, removed: ids.length, historyFailures };
+}

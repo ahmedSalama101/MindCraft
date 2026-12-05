@@ -16,7 +16,7 @@ import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile }
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
-import { confirmEmptyTrash, emptyTrash, restoreNote as restoreTrashed, softDelete } from "@/lib/trash";
+import { confirmEmptyTrash, emptyTrashWithHistory, restoreNote as restoreTrashed, softDelete } from "@/lib/trash";
 import { UndoEntry, describeDelete, peekUndo, popUndo, pushUndo, undoDelete } from "@/lib/undo";
 import Trash from "./Trash";
 
@@ -201,11 +201,27 @@ export default function App() {
     setToast(outcome.renamed ? `Note restored as "${outcome.title}" because another note has that title` : "Note restored");
   };
   /** The only path that removes rows in bulk, and it asks twice. */
-  const emptyAll = () => {
+  const emptyAll = async () => {
     if (!confirmEmptyTrash(trashed.length, (q) => confirm(q))) return;
-    const ids = trashed.map((n) => n.id);
-    setNotes((ns) => emptyTrash(ns));
-    for (const id of ids) clearRevisions(id).catch(() => {});
+    // the rows reach disk before any history is touched, and the toast reports what committed
+    const outcome = await emptyTrashWithHistory(
+      notes,
+      async (remaining) => {
+        await writeDoc(WORKSPACE_KEY, { notes: remaining, folders });
+        setNotes(remaining);
+        setSave({ state: "saved", at: Date.now() });
+      },
+      clearRevisions,
+    );
+    if (!outcome.ok) {
+      setStorageProblem(describeStorageError(outcome.error));
+      setToast("Nothing was deleted: the trash could not be saved. Try again.");
+      return;
+    }
+    if (outcome.historyFailures) {
+      setToast(`Trash emptied, but ${outcome.historyFailures} ${outcome.historyFailures === 1 ? "note's" : "notes'"} version history could not be deleted`);
+      return;
+    }
     setToast("Trash emptied");
   };
   const restoreVersion = (at: number) => {
