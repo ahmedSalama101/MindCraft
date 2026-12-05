@@ -313,13 +313,22 @@ export default function App() {
     }
     setToast("Trash emptied");
   };
-  const restoreVersion = (at: number) => {
+  const restoreVersion = async (at: number) => {
     const cur = notes.find((n) => n.id === activeId);
     if (!cur || revs.noteId !== cur.id) return;
     const rev = revs.list.find((r) => r.at === at);
     if (!rev) return;
-    // The state being replaced is itself a version, so restoring is not a one-way door.
-    recordRevision(cur).then((list) => setRevs({ noteId: cur.id, list })).catch((err) => setStorageProblem(describeStorageError(err)));
+    // The state being replaced is itself a version, so restoring is not a one-way door. That is only true
+    // if the version is actually written: replacing the note when the snapshot failed destroys the only
+    // copy of what is on screen, and a toast saying "Version restored" hides it.
+    try {
+      const list = await recordRevision(cur);
+      setRevs({ noteId: cur.id, list });
+    } catch (err) {
+      setStorageProblem(describeStorageError(err));
+      setToast("Nothing was restored: the current version could not be saved first, so the note was left as it is.");
+      return;
+    }
     setNotes((ns) => ns.map((n) => (n.id === cur.id ? revisionToNote(n, rev) : n)));
     setToast("Version restored");
   };
