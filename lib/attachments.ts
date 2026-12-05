@@ -18,12 +18,26 @@ function db(): Promise<IDBDatabase> {
   return dbp;
 }
 
+/** Runs one request and resolves only when the transaction has committed, the same rule lib/store.ts
+ *  uses: a resolved write is a write that is actually on the device. An aborted transaction, which is
+ *  what a full disk produces, rejects instead of looking like a success. */
 function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return db().then((d) => new Promise<T>((res, rej) => {
-    const t = d.transaction(STORE, mode);
+    let t: IDBTransaction;
+    try {
+      t = d.transaction(STORE, mode);
+    } catch (err) {
+      rej(err);
+      return;
+    }
+    let result: T;
+    let failure: unknown = null;
+    t.oncomplete = () => (failure ? rej(failure) : res(result));
+    t.onerror = () => rej(failure ?? t.error ?? new Error("The file could not be stored."));
+    t.onabort = () => rej(failure ?? t.error ?? new Error("Storing the file was aborted, most likely because the device is full."));
     const req = fn(t.objectStore(STORE));
-    req.onsuccess = () => res(req.result);
-    req.onerror = () => rej(req.error);
+    req.onsuccess = () => { result = req.result; };
+    req.onerror = () => { failure = req.error; };
   }));
 }
 
@@ -102,12 +116,43 @@ export type RestoredFile = { id: string; keptSeparately: boolean };
  *  a fresh id, with `keptSeparately` telling the caller to say so. ADR-0004 keeps both copies; it does
  *  not pick a winner, and an import is never a reason to lose a file the person already had. */
 export async function restoreFile(rec: { id: string; name: string; type: string; blob: Blob }): Promise<RestoredFile> {
-  const existing = await getFile(rec.id);
-  const id = existing ? newId() : rec.id;
+  const d = await db();
   const size = rec.blob.size;
-  await tx("readwrite", (s) => s.put({ id, name: rec.name, type: rec.type, size, blob: rec.blob }));
-  if (!urls.has(id)) urls.set(id, URL.createObjectURL(rec.blob));
-  return { id, keptSeparately: Boolean(existing) };
+  // one readwrite transaction: the id is checked and the bytes are added in the same breath, so two tabs
+  // or two fast restores of the same id cannot both see it absent and overwrite each other
+  const done = await new Promise<RestoredFile>((res, rej) => {
+    let t: IDBTransaction;
+    try {
+      t = d.transaction(STORE, "readwrite");
+    } catch (err) {
+      rej(err);
+      return;
+    }
+    const store = t.objectStore(STORE);
+    let outcome: RestoredFile | null = null;
+    let failure: unknown = null;
+    t.oncomplete = () => (outcome ? res(outcome) : rej(failure ?? new Error("The file could not be stored.")));
+    t.onerror = () => rej(failure ?? t.error ?? new Error("The file could not be stored."));
+    t.onabort = () => rej(failure ?? t.error ?? new Error("Storing the file was aborted, most likely because the device is full."));
+    const add = (id: string, keptSeparately: boolean) => {
+      const req = store.add({ id, name: rec.name, type: rec.type, size, blob: rec.blob });
+      req.onsuccess = () => { outcome = { id, keptSeparately }; };
+      req.onerror = (event) => {
+        const err = req.error;
+        if (err && err.name === "ConstraintError" && !keptSeparately) {
+          // that id is already on the device: keep both, and let the transaction continue under a fresh id
+          event.preventDefault();
+          event.stopPropagation();
+          add(newId(), true);
+          return;
+        }
+        failure = err;
+      };
+    };
+    add(rec.id, false);
+  });
+  if (!urls.has(done.id)) urls.set(done.id, URL.createObjectURL(rec.blob));
+  return done;
 }
 
 export function blobToBase64(b: Blob): Promise<string> {

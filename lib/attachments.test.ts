@@ -40,3 +40,16 @@ describe("restoring a file from a backup", () => {
     expect(await listFiles()).toHaveLength(2);
   });
 });
+
+describe("two restores of the same id at the same moment", () => {
+  it("stores both, one under a fresh id, instead of one overwriting the other", async () => {
+    const blob = new Blob([bytes(6)]);
+    const [one, two] = await Promise.all([
+      restoreFile({ id: "file0009", name: "a.png", type: "image/png", blob }),
+      restoreFile({ id: "file0009", name: "a.png", type: "image/png", blob }),
+    ]);
+    expect(one.id).not.toBe(two.id);
+    expect([one.keptSeparately, two.keptSeparately].sort()).toEqual([false, true]);
+    expect((await listFiles()).filter((f) => f.id === one.id || f.id === two.id)).toHaveLength(2);
+  });
+});
