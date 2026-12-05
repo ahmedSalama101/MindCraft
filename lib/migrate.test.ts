@@ -37,7 +37,7 @@ beforeEach(async () => {
     if (!parsed) throw new Error("the legacy blob was not readable");
     expect(parsed.notes).toHaveLength(4);
     expect(new Set(parsed.notes.map((n) => n.id)).size).toBe(4);
-    expect(parsed.notes.map((n) => n.content).sort()).toEqual(["four", "one", "three", "\n  \nNo title here"]);
+    expect(parsed.notes.map((n) => n.content).sort()).toEqual(["\n  \nNo title here", "four", "one", "three"]);
     expect(parsed.notes.find((n) => n.content === "\n  \nNo title here")!.title).toBe("No title here");
   });
 describe("reading the old localStorage copy", () => {
