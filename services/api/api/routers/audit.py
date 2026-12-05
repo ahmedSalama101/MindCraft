@@ -114,6 +114,8 @@ def my_audit(
     cursor: str | None = Query(default=None),
 ) -> AuditPage:
     """Everything you did, workspace or not, including work in a workspace you have since lost or deleted."""
+    if not has_scope(principal, "read"):
+        raise Forbidden("The read scope is required")
     query = select(AuditLog).where(AuditLog.actor_id == principal.user.id)
     if action:
         query = query.where(AuditLog.action == action)
