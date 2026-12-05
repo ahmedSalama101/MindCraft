@@ -150,8 +150,10 @@ def list_notes(
     if folder is not None:
         statement = statement.where(Note.folder == folder)
     if q:
-        pattern = f"%{q}%"
-        statement = statement.where(or_(Note.title.ilike(pattern), Note.body.ilike(pattern)))
+        # autoescape so a typed % or _ means itself, not "anything"
+        statement = statement.where(
+            or_(Note.title.icontains(q, autoescape=True), Note.body.icontains(q, autoescape=True))
+        )
     if updated_after is not None:
         statement = statement.where(Note.updated_at > updated_after)
     if tag:
