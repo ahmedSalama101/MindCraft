@@ -28,15 +28,25 @@ export function parseQuery(q: string): Query {
       const list = isTag ? tags : paths;
       const seen = isTag ? list.includes(value) : list.some((p) => p.toLowerCase() === value.toLowerCase());
       if (value && !seen) list.push(value);
+    } else if (kv && /^(tag|path)$/i.test(kv[1])) {
+      // "tag:" with nothing after it is a half-typed operator, not a word to search for. Searching for the
+      // literal "tag:" narrowed the result to notes containing it and returned nothing, which is what a
+      // person sees when they type the operator before the value.
+      continue;
     } else if (tok.trim()) words.push(tok.toLowerCase());
   }
   return { words, exact, tags, paths };
 }
 
-/** The words a piece of text is made of, so a query word is compared to whole words instead of to any
- *  run of characters inside them. Splitting on everything that is not a letter or a digit keeps Arabic,
- *  accents and `#tag` usable without a table of separators. */
-const wordTokens = (text: string) => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** Whether `word` appears in `text` as a whole word: an occurrence with no letter or digit on either side.
+ *  indexOf-driven, so it allocates nothing, and it is only used for the plural fold. */
+const hasWord = (text: string, word: string) => {
+  const edge = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+  for (let i = text.indexOf(word); i !== -1; i = text.indexOf(word, i + 1)) {
+    if (!edge(text[i - 1]) && !edge(text[i + word.length])) return true;
+  }
+  return false;
+};
 
 /** The one English rule the client carries: a trailing plural `s` does not make a different word.
  *
@@ -44,7 +54,7 @@ const wordTokens = (text: string) => text.split(/[^\p{L}\p{N}]+/u).filter(Boolea
  *  plural case (`plural-query-matches-singular`: "meetings" must find "meeting"), and because the two
  *  rules that matter for that case are "strip one trailing s" and "leave `ss` alone", which is a rule a
  *  reader can check. A real stemmer lives in the API, which is the engine the corpus was measured on;
- *  `stem-query-matches` ("meet" finds "meeting") still fails here, and the test file says so. */
+ *  `stem-query-matches` ("meet" finds "meeting") needs no stemmer now that a bare term matches a substring. */
 const pluralStem = (word: string) => (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word);
 
 export function runSearch(notes: Note[], q: string): Note[] {
@@ -60,27 +70,17 @@ export function runSearch(notes: Note[], q: string): Note[] {
       const path = f.toLowerCase();
       return folder === path || folder.startsWith(path + "/");
     })) return false;
-    const bodyWords = wordTokens(body);
-    const titleWords = wordTokens(title);
-    const folderWords = wordTokens(folder);
     for (const w of p.words) {
-      // The query word is split the same way the text is, so "follow-up" is "follow" and "up", "2026-12-05"
-      // is three numbers and "v1.2" is "v1" and "2". Every piece has to be there: that is what a person
-      // means when they type a date or a version, and it is what keeps a bare word with punctuation in it
-      // from matching nothing at all. A word with no letters or digits in it keeps the old substring test.
-      const pieces = wordTokens(w);
-      if (!pieces.length) {
-        if (!title.includes(w) && !body.includes(w) && !folder.includes(w)) return false;
-        continue;
-      }
-      // A piece matches the same word, or the same word with the plural s on either side. It does not match
-      // a longer word that happens to start with it: that is `stem-not-substring`, the case where a note
-      // titled "Notebook" came back for the query "note".
-      for (const piece of pieces) {
-        const stem = pluralStem(piece);
-        const hit = [titleWords, folderWords, bodyWords].some((words) => words.some((t) => pluralStem(t) === stem));
-        if (!hit) return false;
-      }
+      // The corpus (v2, matching block) is the spec: every query word must be present as a case-insensitive
+      // substring of the title, the body or the folder, so "work" finds "Workflow" and "Homework" and "meet"
+      // finds "meeting" while he types.
+      if (title.includes(w) || body.includes(w) || folder.includes(w)) continue;
+      // A word ending in a plural s also matches the singular, as a whole word: "meetings" finds a note that
+      // says "meeting". The fold is deliberate and it is a second, cheaper test on the same text rather
+      // than a token pass over it, so a query that already matched costs nothing extra.
+      const stem = pluralStem(w);
+      if (stem !== w && (hasWord(title, stem) || hasWord(body, stem) || hasWord(folder, stem))) continue;
+      return false;
     }
     for (const e of p.exact) if (!title.includes(e) && !body.includes(e)) return false;
     return true;

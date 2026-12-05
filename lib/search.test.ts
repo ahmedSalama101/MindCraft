@@ -27,9 +27,12 @@ describe("parseQuery", () => {
     expect(q.paths).toEqual(["Projects"]);
   });
 
-  it("treats an unknown prefix as an ordinary word", () => {
+  it("treats an unknown prefix as an ordinary word, and a bare operator as nothing", () => {
     const q = parseQuery("date:2026 tag:");
-    expect(q.words).toEqual(["date:2026", "tag:"]);
+    // `date:` is not an operator this app has, so "date:2026" is a word to search for. `tag:` with nothing
+    // after it is a half-typed operator, not a word: searching for the literal "tag:" narrowed the result
+    // to notes containing it and returned nothing (query corpus: empty-operator-value).
+    expect(q.words).toEqual(["date:2026"]);
     expect(q.tags).toEqual([]);
   });
 
@@ -126,5 +129,29 @@ describe("a bare word with punctuation in it", () => {
 
   it("still finds a quoted phrase with punctuation in it", () => {
     expect(runSearch(DOCS, '"follow-up"').map((n) => n.id)).toEqual(["p1"]);
+  });
+});
+
+describe("letters-first live search", () => {
+  // The owner's ruling: the notes that contain the words or the letters in the search box appear as he
+  // types. A bare term is a substring of the note, not a whole word.
+  const DOCS: Note[] = [
+    mk({ id: "w1", title: "Workflow ideas", content: "how the pipeline could look" }),
+    mk({ id: "w2", title: "Homework", content: "maths for Tuesday" }),
+    mk({ id: "w3", title: "Standup", content: "working on it, nothing blocked" }),
+    mk({ id: "w4", title: "Meeting notes", content: "the meeting agenda" }),
+    mk({ id: "w5", title: "Errands", content: "buy milk" }),
+  ];
+
+  it("finds the letters inside longer words", () => {
+    expect(runSearch(DOCS, "work").map((n) => n.id)).toEqual(["w1", "w2", "w3"]);
+  });
+
+  it("finds a prefix of a word as he types", () => {
+    expect(runSearch(DOCS, "meet").map((n) => n.id)).toEqual(["w4"]);
+  });
+
+  it("finds nothing when the letters are not there", () => {
+    expect(runSearch(DOCS, "xyz")).toEqual([]);
   });
 });
