@@ -49,29 +49,26 @@ cd /tmp/pr23 && npm ci && npm run build
 cd - && E2E_APP_DIR=/tmp/pr23/out E2E_PORT=4183 npm run test:e2e
 ```
 
-## One test is expected to fail right now
+## Two known defects, both marked `test.fail`
 
-`tabs.spec.ts` is red on `main` and on PR #23 (checked at 8c55482). Two tabs share one IndexedDB, and
-the app saves the whole workspace as one snapshot from the memory of the tab that saves, so a tab that
-has been open for a while writes a snapshot that predates the other tab's note and erases it. The test
-asserts the outcome (no note lost, both tabs agree after a reload), so it goes green with any correct
-fix: a version check, a merge, a re-read before writing, or a message between tabs.
+Both are data loss: the person sees nothing wrong, and the note is gone after a reload. Each test asserts
+the outcome rather than the mechanism, so any correct fix turns the run red ("Expected to fail, but
+passed") and the marker comes off without touching the assertions.
 
-It is deliberately not marked `test.fail`: the defect is being fixed now, and a red run is the honest
-signal until it is. When the fix lands this file turns green with no edit.
+**A save from one tab overwrites a note another tab wrote** (`tabs.spec.ts`). Two tabs share one
+IndexedDB, and the app saves the whole workspace as one snapshot from the memory of the tab that saves,
+so a tab that has been open for a while writes a snapshot that predates the other tab's note and erases
+it. Measured on `main` at 19b3f4d and on PR #23 at 8c55482: the note written in tab A is absent from
+IndexedDB after tab B saves, and both tabs show the same list after a reload. The marker was checked by
+building a fix that re-reads the device and merges before writing, and confirming the run fails with
+"Expected to fail, but passed". The commit that lands the two-tab fix must delete the `test.fail()` call
+in the same commit.
 
-## Known defect markers
-
-One test is marked `test.fail`: *"a restored backup leaves no two notes with the same title"*. On both
-`main` and PR #23 a backup restored onto a fresh install carries the sender's three seeded welcome
-notes with their own ids, so "Welcome to MindCraft", "Ideas" and "Reading list" exist twice and
-`[[wiki links]]` resolve to whichever comes first. The fix direction is deterministic ids for the
-seeded notes.
-
-`test.fail` keeps CI green while the defect is known, and turns **red** the moment the behaviour is
-fixed ("Expected to fail, but passed"). When that happens, delete the marker: the test is then a normal
-assertion. The marker was checked by building the proposed fix (deterministic seed ids) and confirming
-the run fails that way.
+**A restored backup leaves two notes with the same title** (`backup.spec.ts`). On both `main` and PR #23
+a backup restored onto a fresh install carries the sender's three seeded welcome notes with their own
+ids, so "Welcome to MindCraft", "Ideas" and "Reading list" exist twice and `[[wiki links]]` resolve to
+whichever comes first. The fix direction is deterministic ids for the seeded notes; the marker was
+checked by building that fix and confirming the run fails the same way.
 
 ## Run it
 
