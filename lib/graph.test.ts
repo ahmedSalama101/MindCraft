@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  DENSITY_FROM,
   GRAPH_DEFAULTS,
+  RING_RADIUS_MAX,
   type GraphModel,
   type GraphNode,
   buildGraph,
   cacheLayout,
+  ringRadiusFor,
   fitView,
   forgetLayout,
   labelledNodes,
@@ -154,6 +157,55 @@ describe("one frame of the simulation", () => {
     const later = stepSimulation(model).meanSpeed;
     expect(later, "the layout has to be calmer after a second of frames than on its first").toBeLessThan(first);
     expect(model.alpha ?? 1).toBeLessThan(1);
+  });
+});
+
+describe("density, which has to follow the size of the notebook", () => {
+  it("leaves a small notebook exactly as it was", () => {
+    // The invariant QA pinned: below DENSITY_FROM nothing about the picture changes, at any size, so a
+    // notebook that looked right before this change still looks right after it.
+    for (const count of [1, 17, 50, 100, 149, DENSITY_FROM]) {
+      expect(ringRadiusFor(count), `${count} notes`).toBe(80);
+    }
+  });
+
+  it("widens the ring above that size, and stops at the radius known to settle", () => {
+    expect(ringRadiusFor(600)).toBeGreaterThan(80);
+    expect(ringRadiusFor(2000)).toBeGreaterThan(ringRadiusFor(600));
+    expect(ringRadiusFor(5000)).toBe(RING_RADIUS_MAX);
+    expect(ringRadiusFor(100_000)).toBe(RING_RADIUS_MAX);
+  });
+
+  it("starts a big notebook on the wider ring, not the small one", () => {
+    const model = buildGraph(Array.from({ length: 600 }, (_, i) => note(`n${i}`, `N${i}`)));
+    const radii = new Set(model.nodes.map((n) => Math.round(Math.hypot(n.x, n.y))));
+    expect(radii).toEqual(new Set([Math.round(ringRadiusFor(600))]));
+  });
+
+  it("draws a big graph wider than the old fixed ring did, and still settles", () => {
+    // The behaviour, not a pixel count: at every size the layout has to stop inside its frame budget - a
+    // mean speed at or below the settle speed, not merely "it ran out of frames" - and it has to end wider
+    // than the 80px seed produced. The numbers are printed so a change in them is visible.
+    const run = (count: number, radius: number) => {
+      const model = ring(count, radius);
+      let frames = 0;
+      let stats = stepSimulation(model);
+      while (frames < GRAPH_DEFAULTS.maxFrames && stats.meanSpeed > GRAPH_DEFAULTS.settleSpeed) {
+        stats = stepSimulation(model);
+        frames++;
+      }
+      const spread = model.nodes.reduce((sum, n) => sum + Math.hypot(n.x, n.y), 0) / model.nodes.length;
+      return { count, radius, frames, spread: Math.round(spread), meanSpeed: Number(stats.meanSpeed.toFixed(3)) };
+    };
+    const rows = [600, 2000, 5000].flatMap((count) => [run(count, 80), run(count, ringRadiusFor(count))]);
+    console.log("ring seed, old then new:", rows);
+    for (const count of [600, 2000, 5000]) {
+      const old = rows.find((r) => r.count === count && r.radius === 80)!;
+      const next = rows.find((r) => r.count === count && r.radius === ringRadiusFor(count))!;
+      expect(next.spread, `${count} notes end wider than the 80px seed`).toBeGreaterThan(old.spread);
+      expect(next.meanSpeed, `${count} notes settle, not merely stop`).toBeLessThanOrEqual(GRAPH_DEFAULTS.settleSpeed);
+      expect(next.frames).toBeLessThan(GRAPH_DEFAULTS.maxFrames);
+    }
   });
 });
 
