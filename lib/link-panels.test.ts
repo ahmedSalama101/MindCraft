@@ -52,6 +52,16 @@ describe("mentions that are not links", () => {
     expect(unlinkedMentions(notes, target)).toEqual([]);
   });
 
+  it("finds a title broken across a line break", () => {
+    const notes = [target, other("x", "put it on the reading\nlist tonight")];
+    expect(unlinkedMentions(notes, target).map((n) => n.id)).toEqual(["x"]);
+  });
+
+  it("still does not count a line-broken title inside code", () => {
+    const notes = [target, other("x", "```\nreading\nlist\n```\n")];
+    expect(unlinkedMentions(notes, target)).toEqual([]);
+  });
+
   it("says nothing for a title too short to mean anything", () => {
     const short = note("s", "a");
     const notes = [short, other("x", "a note about a thing")];

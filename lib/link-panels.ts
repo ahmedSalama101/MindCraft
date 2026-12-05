@@ -25,10 +25,16 @@ export function outboundLinks(notes: readonly Note[], note: Note): OutboundLink[
 /** Notes that name this note in their text without linking to it.
  *
  *  Read through the non-prose mask - fences, comments, indented code and inline code spans all blanked - and
- *  with the link spans blanked too, so a mention inside code or inside a `[[link]]` is not counted twice: a
- *  note that already links here is a backlink, not a mention. The match
- *  is on the whole title, case-insensitively, and only for titles long enough to mean something: a note
- *  called "a" would otherwise be mentioned by half the notebook.
+ *  with the link spans blanked too, so text that only looks like a mention is not counted: not inside code,
+ *  and not inside a `[[link]]`. Blanking the link spans also means a note whose `[[Reading list]]` already
+ *  lands here is not listed a second time as a mention. That is the usual case, but it is not the rule: a
+ *  link to a different title, or a link that resolves nowhere, leaves its text out of the count as well,
+ *  because it is a link and this panel is about plain text.
+ *
+ *  The match is on the whole title, case-insensitively, and any run of whitespace in the title matches any
+ *  run of whitespace in the note, so a title broken across a line ("Reading" then "list") still counts. It is
+ *  only for titles long enough to mean something: a note called "a" would otherwise be mentioned by half the
+ *  notebook.
  */
 export function unlinkedMentions(notes: readonly Note[], note: Note, limit = 20): Note[] {
   const title = norm(note.title);
@@ -49,7 +55,7 @@ export function unlinkedMentions(notes: readonly Note[], note: Note, limit = 20)
 /** Whether `text` says `title` as words, not as part of a longer word: "Reading list" is mentioned by
  *  "see the reading list", and not by "reading lists". */
 function mentions(text: string, title: string): boolean {
-  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
   const before = /^[a-z0-9]/i.test(title) ? "(?<![a-z0-9])" : "";
   const after = /[a-z0-9]$/i.test(title) ? "(?![a-z0-9])" : "";
   return new RegExp(`${before}${escaped}${after}`, "i").test(text);
