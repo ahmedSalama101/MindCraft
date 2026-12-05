@@ -485,12 +485,29 @@ export default function App() {
       // file id -> the id its bytes actually landed under. A clash keeps both copies, and the notes that
       // came with that file have to point at the copy that came in with them, not at the file already here.
       const renames = new Map<string, string>();
+      const failedFiles: { id: string; name: string }[] = [];
       for (const rec of parsed.files) {
         try {
           const done = await restoreFile({ id: rec.id, name: rec.name, type: rec.type, blob: base64ToBlob(rec.data, rec.type) });
           if (done.keptSeparately) { keptSeparately++; renames.set(rec.id, done.id); }
           else restored++;
-        } catch { /* one bad file must not lose the rest of the backup */ }
+        } catch {
+          // one bad file must not lose the rest of the backup, but a note that points at it cannot come in
+          // either: the note would land with a reference to bytes that are not here
+          failedFiles.push({ id: rec.id, name: rec.name });
+        }
+      }
+      // A note may only be written if every file it references made it. Anything else writes notes whose
+      // attachments are missing, which is the one thing an import must never do quietly.
+      const referenced = new Set<string>();
+      for (const n of parsed.notes) for (const m of n.content.matchAll(/attach:([A-Za-z0-9_-]+)/g)) referenced.add(m[1]);
+      const blocking = failedFiles.filter((x) => referenced.has(x.id));
+      if (blocking.length) {
+        const named = blocking.slice(0, 3).map((x) => `"${x.name}"`).join(", ");
+        alert(
+          `Nothing was imported: ${blocking.length === 1 ? "a file this backup needs could not be read" : `${blocking.length} files this backup needs could not be read`} (${named}${blocking.length > 3 ? " and more" : ""}). The notes that use ${blocking.length === 1 ? "it" : "them"} were not written either, so this backup brought in no note that points at a file which could not be read.`,
+        );
+        return;
       }
       if (restored || keptSeparately) await loadAllUrls();
       const incoming = remapAttachmentRefs(parsed.notes, renames);
