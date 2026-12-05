@@ -19,7 +19,8 @@ Where each piece stands:
 ```
 phone browser
   +-- Next.js static export (app/, components/, lib/)          [EXISTS]
-        +-- IndexedDB     mindcraft/docs/workspace  notes and folders
+        +-- IndexedDB     mindcraft/docs/workspace  notes and folders, trashed notes included
+        +-- IndexedDB     mindcraft/docs/revisions:<note id>  one note's version history
         +-- IndexedDB     mindcraft/docs/ai         provider + key (never leaves the device)
         +-- IndexedDB     mindcraft-files           attachment bytes
         +-- localStorage  mindcraft:theme           light or dark, read before the first paint
@@ -28,6 +29,13 @@ phone browser
         +-- direct HTTPS to the model provider the user chose
 GitHub Pages serves out/ from the gh-pages branch. No backend.   [EXISTS]
 ```
+
+How a save works today, because it decides what the app can and cannot promise:
+
+- One record, `workspace`, holds every note and folder. An ordinary edit rewrites that whole record after a 250 ms debounce (`components/App.tsx`, `lib/store.ts`). The write is atomic, but it carries the tab's own in-memory copy of everything, so two tabs editing at once is last-write-wins: the second save replaces the first and neither tab is told.
+- Version history sits beside it, one record per note at `revisions:<note id>`, capped at the newest 20 snapshots. A snapshot is taken when an editing session starts, not on every keystroke (`lib/revisions.ts`).
+- Deleting a note stamps `deletedAt` and keeps the row and its content. Restoring clears the stamp, renaming the note first if a live note took the title. Emptying the trash is the only path that removes note rows short of erasing all data on the device, and it asks twice (`lib/trash.ts`).
+- The one write that checks before it overwrites is an AI-applied edit: it compares the note's `updated` stamp and its content inside the same transaction that writes, and refuses with a conflict rather than replacing text that changed while the model was working (`lib/assist.ts`, `editIfUnchanged`).
 
 Consequences, deliberate:
 - There is no server to trust, breach or pay for. The app works offline after first load.

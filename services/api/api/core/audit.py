@@ -1,6 +1,6 @@
 """Audit trail. One row per mutation that matters, written in the same transaction as the change.
 
-What is recorded and why is listed in docs/AUDIT.md. Nothing here stores note bodies, file bytes,
+What is recorded and why is listed in services/api/docs/AUDIT.md. Nothing here stores note bodies, file bytes,
 passwords or token values: detail carries identifiers and field names only.
 """
 from __future__ import annotations
