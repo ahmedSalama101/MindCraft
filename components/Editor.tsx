@@ -13,6 +13,8 @@ type Props = {
   history: { at: number; title: string }[];
   onRestoreVersion: (at: number) => void;
   onChange: (patch: Partial<Note>) => void;
+  /** Applies an edit only if the stored note is still the revision the caller saw. */
+  onApplyEdit: (id: string, expectedUpdated: number, change: (note: Note) => Note) => Promise<{ ok: boolean; reason?: string }>;
   onRename: (title: string) => void;
   onOpenTitle: (title: string) => void;
   onOpen: (id: string) => void;
@@ -31,7 +33,7 @@ function Btn({ children, onClick, label }: { children: React.ReactNode; onClick:
   );
 }
 
-export default function Editor({ note, notes, folders, history, onRestoreVersion, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach }: Props) {
+export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
@@ -83,8 +85,8 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
     } catch {
       return { ok: false as const, reason: "A version of this note could not be saved, so nothing was applied. Try again in a moment." };
     }
-    onChange({ content: withAssistText(note.content, text, where) });
-    return { ok: true as const };
+    // the write itself refuses if the note moved while the version was being written
+    return onApplyEdit(note.id, seen.updated, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
   };
 
   const download = () => {

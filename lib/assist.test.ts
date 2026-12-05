@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { assistRefusal, seenOf, withAssistText } from "./assist";
+import { EditConflict, assistRefusal, editIfUnchanged, seenOf, withAssistText } from "./assist";
 import type { Note } from "./notes";
+import type { Workspace } from "./store";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "my own words", created: 1, updated: 5, ...over });
 
@@ -31,5 +32,32 @@ describe("adding the AI result to a note", () => {
   it("never returns a note that dropped the original text", () => {
     const body = "one\ntwo\nthree";
     for (const where of ["top", "end"] as const) expect(withAssistText(body, "AI", where)).toContain("one\ntwo\nthree");
+  });
+});
+
+describe("the write itself refuses a note that moved while the AI was working", () => {
+  const ws = (note: Note): Workspace => ({ notes: [note], folders: [] });
+
+  it("refuses when the note changed during the await, even though the check before it passed", async () => {
+    let stored = ws(mk());
+    // the check the person sees runs before the version write and finds nothing wrong
+    expect(assistRefusal(stored.notes[0], seenOf(mk()))).toBeNull();
+    // then the note changes while that write is in flight
+    const writeVersion = async () => { stored = ws({ ...mk(), content: "typed while waiting", updated: 6 }); };
+    await writeVersion();
+    const apply = () => editIfUnchanged(stored, "a1", 5, (n) => ({ ...n, content: "AI result" }), 100);
+    expect(apply).toThrow(EditConflict);
+    expect(stored.notes[0].content).toBe("typed while waiting");
+  });
+
+  it("applies the change and stamps the write when nothing moved", () => {
+    const next = editIfUnchanged(ws(mk()), "a1", 5, (n) => ({ ...n, content: "AI result" }), 100);
+    expect(next.notes[0].content).toBe("AI result");
+    expect(next.notes[0].updated).toBe(100);
+    expect(next.notes[0].created).toBe(1);
+  });
+
+  it("refuses a note that is no longer in the workspace", () => {
+    expect(() => editIfUnchanged({ notes: [], folders: [] }, "a1", 5, (n) => n, 100)).toThrow(EditConflict);
   });
 });

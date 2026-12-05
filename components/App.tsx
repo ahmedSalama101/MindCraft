@@ -4,10 +4,11 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
-import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, writeDoc } from "@/lib/store";
+import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, updateDoc, writeDoc } from "@/lib/store";
 import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, Note, WELCOME, LINK_RE, activeNotes, adoptIncoming, extractLinks, findByTitle, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
+import { EditConflict, editIfUnchanged } from "@/lib/assist";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
@@ -234,6 +235,24 @@ export default function App() {
     setNotes((ns) => ns.map((n) => (n.id === cur.id ? revisionToNote(n, rev) : n)));
     setToast("Version restored");
   };
+  /** Writes an edit only if the stored note is still the revision the caller saw. The comparison and the
+   *  write happen inside one transaction, so a change that lands while a version is being written is
+   *  refused here instead of being overwritten. */
+  const applyEdit = useCallback(async (id: string, expectedUpdated: number, change: (n: Note) => Note) => {
+    try {
+      const next = await updateDoc<Workspace>(WORKSPACE_KEY, (cur) =>
+        editIfUnchanged(cur ?? { notes, folders }, id, expectedUpdated, change),
+      );
+      setNotes(next.notes);
+      setSave({ state: "saved", at: Date.now() });
+      return { ok: true as const };
+    } catch (err) {
+      if (err instanceof EditConflict) return { ok: false as const, reason: err.message };
+      setStorageProblem(describeStorageError(err));
+      return { ok: false as const, reason: "The change could not be saved, so nothing was applied." };
+    }
+  }, [notes, folders]);
+
   const openTitle = (t: string) => { const f = findByTitle(live, t); f ? openNote(f.id) : create(t); };
   const newFolder = () => {
     const name = prompt("Folder name (use / for nested, e.g. Work/Ideas)")?.trim().replace(/^\/+|\/+$/g, "");
@@ -599,7 +618,7 @@ export default function App() {
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
           <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
-            onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
+            onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(f) => attachTo(active.id, f)} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
