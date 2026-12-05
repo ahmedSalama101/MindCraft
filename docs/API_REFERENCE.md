@@ -79,6 +79,41 @@ Search response: `{query, mode, filters: {text, tags, paths}, items: [{note_id, 
 
 `mode=hybrid` is refused with 422 and a message naming Phase 2, because hybrid ranking needs embeddings that do not exist yet. It is not silently downgraded to `fts`.
 
+## Collections
+
+A collection is a named grouping beside `notes.folder`, never in place of it: a note can sit in one folder and in any number of collections.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/workspaces/{wid}/collections` | every collection in the workspace, with `note_count` |
+| POST | `/workspaces/{wid}/collections` | create `{name, parent_id}`; 201 with the collection |
+| PATCH | `/collections/{id}` | rename, re-parent, or `move_to_root`; returns the collection |
+| DELETE | `/collections/{id}` | 204; deletes the grouping and its child collections, never the notes |
+| POST | `/collections/{id}/notes` | add `{note_id}`; 201 with the collection |
+| DELETE | `/collections/{id}/notes/{note_id}` | 204; removes the membership only |
+| GET | `/collections/{id}/notes` | the note ids in the collection |
+
+Response body: `{id, name, parent_id, note_count, created_at}`.
+
+Creating and changing need the `editor` role; reading needs membership. Errors: `not_found` (404) for a collection or note that is not there, `forbidden` (403) for a non-member or a token without the scope, `conflict` (409) for a name already used under the same parent and for adding a note that is already in the collection, and `invalid_input` (422) for an empty name, a parent in another workspace, a collection made its own parent, a move under one of its own children, and nesting deeper than 20 levels.
+
+There is no `If-Match` on collections: within a workspace the last write wins, and the unique name under a parent is the only concurrency guard. `notes` is the one resource with a revision check.
+
+## Audit
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/workspaces/{wid}/audit` | the workspace history; owner only |
+| GET | `/audit/me` | the caller's own account events |
+
+Both answer `{entries: [{id, action, workspace_id, actor_id, actor_email, target_type, target_id, detail, created_at}], next_cursor}`.
+
+The workspace route filters on `action`, `actor_id`, `target_type`, `target_id`, `since`, `until`, `limit` (default 50, maximum 200) and `cursor`. The personal route filters on `action`, `since`, `until`, `limit` and `cursor`.
+
+The workspace route answers `forbidden` (403) for a member who is not the owner and for a token without the `admin` scope; the personal route needs only authentication. A cursor that does not decode is `invalid_input` (422). `detail` carries identifiers and field names, never note bodies, file bytes, passwords or token values.
+
+Rows are written by the API inside the same transaction as the change they describe. No endpoint creates, edits or deletes one.
+
 ## Attachments
 
 | Method | Path | Purpose |
