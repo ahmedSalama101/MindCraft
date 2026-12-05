@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, get_principal, has_scope, has_scope
+from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, get_principal, has_scope
 from api.core.errors import Forbidden, Invalid, NotFound
 from api.db.base import get_session
 from api.db.models import AuditLog, Membership, User, Workspace
