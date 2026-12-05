@@ -69,6 +69,13 @@ export type ParsedBackup = {
   keptDuplicates: { title: string }[];
 };
 
+/** Only the version logs of notes this import brought in. A file cannot rewrite the history of a note it
+ *  never imported, or the person could later "restore a version" they never wrote. */
+export function revisionsForImport(revisions: Record<string, Revision[]>, addedIds: Iterable<string>) {
+  const own = new Set(addedIds);
+  return Object.fromEntries(Object.entries(revisions).filter(([id]) => own.has(id)));
+}
+
 /** Anything wrong with an imported file, in words a person can read. */
 export class BackupError extends Error {}
 

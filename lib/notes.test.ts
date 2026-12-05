@@ -413,6 +413,24 @@ describe("what an import says about a collision", () => {
     expect(again.alreadyImported).toBe(0);
   });
 
+  it("puts a renamed trashed note back, because the id and the text are what identify it", () => {
+    const local = [mk({ id: "a1", title: "Shopping", content: "milk", deletedAt: 500 })];
+    const out = adoptIncoming(local, [mk({ id: "a1", title: "Groceries", content: "milk" })], 100);
+    expect(out.added).toHaveLength(0);
+    expect(out.restored).toHaveLength(1);
+    expect(out.restored[0].id).toBe("a1");
+    expect(out.restored[0].deletedAt).toBeUndefined();
+    expect(out.alreadyImported).toBe(0);
+  });
+
+  it("does not put a trashed note back when its text has changed", () => {
+    const local = [mk({ id: "a1", title: "X", content: "edited on this phone", deletedAt: 500 })];
+    const out = adoptIncoming(local, [mk({ id: "a1", title: "X", content: "from the file" })], 100);
+    expect(out.restored).toHaveLength(0);
+    expect(out.added).toHaveLength(1);
+    expect(out.keptBoth).toHaveLength(1);
+  });
+
   it("puts a trashed note back when the file has the same note by id", () => {
     const local = [mk({ id: "a1", title: "X", content: "same text", deletedAt: 500 })];
     const out = adoptIncoming(local, [mk({ id: "a1", title: "X", content: "same text" })], 100);

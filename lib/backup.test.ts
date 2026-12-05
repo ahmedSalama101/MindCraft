@@ -1,3 +1,4 @@
+import { revisionsForImport } from "./backup";
 import { describe, expect, it } from "vitest";
 import { BACKUP_VERSION, BackupError, buildBackup, parseBackup } from "./backup";
 import { base64ToBlob, blobToBase64, clearFiles, listFiles, putFile, restoreFile, urlFor } from "./attachments";
@@ -169,6 +170,23 @@ describe("version history in a backup", () => {
     const parsed = parseBackup(v2);
     expect(parsed.version).toBe(2);
     expect(parsed.revisions).toEqual({});
+  });
+});
+
+describe("whose history an import may bring in", () => {
+  it("keeps history for the notes the file brought in and drops the rest", () => {
+    const revisions = {
+      abc12345: [{ at: 5, title: "Ideas", content: "# older\n", folder: "" }],
+      zzz99999: [{ at: 6, title: "Mine", content: "# mine\n", folder: "" }],
+    };
+    const own = revisionsForImport(revisions, ["abc12345"]);
+    expect(Object.keys(own)).toEqual(["abc12345"]);
+    expect(own.abc12345).toEqual(revisions.abc12345);
+  });
+
+  it("brings in nothing when the import added no notes", () => {
+    const revisions = { abc12345: [{ at: 5, title: "Ideas", content: "# older\n", folder: "" }] };
+    expect(revisionsForImport(revisions, [])).toEqual({});
   });
 });
 

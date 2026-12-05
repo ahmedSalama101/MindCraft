@@ -344,7 +344,12 @@ export function adoptIncoming(local: Note[], incoming: Note[], now: number): Imp
       added.push(rec);
       continue;
     }
-    if (same.title === rec.title && same.content === rec.content && same.folder === rec.folder) {
+    // A note the person renamed is still the same note. When the match is in the trash, identify it by
+    // id and text rather than by title, so renaming a copy before deleting it cannot defeat the restore.
+    const sameNote = same.deletedAt !== undefined
+      ? same.content === rec.content
+      : same.title === rec.title && same.content === rec.content && same.folder === rec.folder;
+    if (sameNote) {
       if (same.deletedAt !== undefined) backFromTrash(same);
       else alreadyImported++;
       continue;

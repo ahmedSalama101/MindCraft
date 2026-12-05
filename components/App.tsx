@@ -13,7 +13,7 @@ import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
 import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile } from "@/lib/attachments";
-import { BackupError, buildBackup, parseBackup } from "@/lib/backup";
+import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
 import { confirmEmptyTrash, emptyTrash, restoreNote as restoreTrashed, softDelete } from "@/lib/trash";
@@ -371,15 +371,24 @@ export default function App() {
       }
       if (restored) await loadAllUrls();
       const { added: add, keptBoth, keptFileCopies, restored: backFromTrash, alreadyImported } = adoptIncoming(notes, parsed.notes, Date.now());
-      if (Object.keys(parsed.revisions).length) await importRevisions(parsed.revisions).catch(() => 0);
+      // a version log belongs to a note this import actually brought in. A file cannot rewrite the
+      // history of a note it never imported.
+      const ownRevisions = revisionsForImport(parsed.revisions, add.map((n) => n.id));
+      if (Object.keys(ownRevisions).length) await importRevisions(ownRevisions).catch(() => 0);
       const back = new Map(backFromTrash.map((n) => [n.id, n]));
       setNotes((p) => [...add, ...p.map((n) => back.get(n.id) ?? n)]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
-      const skipped = parsed.skippedFiles + (parsed.files.length - restored);
-      const kept = keptSeparately ? ` (${keptSeparately} files were already here, so the incoming copy was kept under a new id)` : "";
+      const skipped = parsed.skippedFiles + (parsed.files.length - restored - keptSeparately);
+      const kept = keptSeparately
+        ? ` (${keptSeparately} ${keptSeparately === 1 ? "file was" : "files were"} already here, so the incoming copy was kept under a new id)`
+        : "";
       // one report per note, and each says which case it was
       const dup = keptFileCopies;
       const dupText = dup.length
         ? ` (${dup.length} ${dup.length === 1 ? "note in the file shared" : "notes in the file shared"} an id with another: ${dup.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${dup.length > 3 ? " and more" : ""})`
+        : "";
+      const trashedNow = add.filter((n) => n.deletedAt !== undefined);
+      const trashText = trashedNow.length
+        ? ` (${trashedNow.length} ${trashedNow.length === 1 ? "note went" : "notes went"} into the trash, because that is where the backup had ${trashedNow.length === 1 ? "it" : "them"}: ${trashedNow.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${trashedNow.length > 3 ? " and more" : ""})`
         : "";
       const backText = backFromTrash.length
         ? ` (${backFromTrash.length} ${backFromTrash.length === 1 ? "note" : "notes"} you had deleted ${backFromTrash.length === 1 ? "was" : "were"} put back from the trash: ${backFromTrash.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${backFromTrash.length > 3 ? " and more" : ""})`
@@ -398,7 +407,9 @@ export default function App() {
       ].join(", ");
       const skippedNotes = parsed.noteSkips.length ? ` (${parsed.noteSkips.length} of ${parsed.noteCount} notes not imported: ${skipText})` : "";
       const alreadyText = alreadyImported ? ` (${alreadyImported} already imported, so not added again)` : "";
-      alert(`Imported ${add.length} notes${alreadyText}${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}${skippedNotes}${dupText}${bothNotes}${backText}${kept}`);
+      const nNote = (n: number) => `${n} ${n === 1 ? "note" : "notes"}`;
+      const nFile = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
+      alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${dupText}${trashText}${bothNotes}${backText}${kept}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
 
