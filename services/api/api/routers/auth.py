@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from api.core.config import get_settings
 from api.core.deps import Principal, get_principal
-from api.core.errors import Conflict, TooManyRequests
+from api.core.errors import Conflict, Forbidden, Invalid, TooManyRequests
 from api.core.rate_limit import client_ip, limiter
 from api.core.security import (
     TokenError,
@@ -23,6 +23,7 @@ from api.core.security import (
 from api.db.base import get_session
 from api.db.models import AuditLog, Membership, RefreshToken, User, Workspace
 from api.schemas.auth import (
+    ChangePasswordRequest,
     LoginRequest,
     MembershipOut,
     MeOut,
@@ -142,6 +143,42 @@ def logout(body: RefreshRequest, session: Session = Depends(get_session)) -> Res
         row.revoked_at = datetime.now(UTC)
         session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/change-password", response_model=TokenPair)
+def change_password(
+    body: ChangePasswordRequest,
+    request: Request,
+    principal: Principal = Depends(get_principal),
+    session: Session = Depends(get_session),
+) -> TokenPair:
+    """For a signed-in user who knows the current password. There is no reset: nothing here can mail one.
+
+    Every refresh token the user holds is revoked and a fresh pair is returned for this session, so
+    other devices drop out once their short access token expires.
+    """
+    if principal.kind != "session":
+        raise Forbidden("Change the password from a signed-in session, not with an API token")
+    settings = get_settings()
+    _enforce_limit(
+        request,
+        "change-password:account",
+        str(principal.user.id),
+        settings.rate_limit_login_per_account,
+        settings.rate_limit_login_window_seconds,
+    )
+    user = principal.user
+    if not verify_password(body.current_password, user.password_hash):
+        raise Forbidden("Current password is incorrect", code="invalid_current_password")
+    if body.new_password == body.current_password:
+        raise Invalid("The new password must be different from the current one")
+    user.password_hash = hash_password(body.new_password)
+    now = datetime.now(UTC)
+    for row in session.scalars(
+        select(RefreshToken).where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+    ).all():
+        row.revoked_at = now
+    return _issue_pair(session, user)
 
 
 @router.get("/me", response_model=MeOut)
