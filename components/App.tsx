@@ -370,7 +370,7 @@ export default function App() {
         } catch { /* one bad file must not lose the rest of the backup */ }
       }
       if (restored) await loadAllUrls();
-      const { added: add, keptBoth } = adoptIncoming(notes, parsed.notes, Date.now());
+      const { added: add, keptBoth, alreadyImported } = adoptIncoming(notes, parsed.notes, Date.now());
       if (Object.keys(parsed.revisions).length) await importRevisions(parsed.revisions).catch(() => 0);
       setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
       const skipped = parsed.skippedFiles + (parsed.files.length - restored);
@@ -388,7 +388,8 @@ export default function App() {
         ...(tooBig.length ? [`too large to hold: ${tooBig.join(", ")}`] : []),
       ].join(", ");
       const skippedNotes = parsed.noteSkips.length ? ` (${parsed.noteSkips.length} of ${parsed.noteCount} notes not imported: ${skipText})` : "";
-      alert(`Imported ${add.length} notes${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}${skippedNotes}${bothNotes}${kept}`);
+      const alreadyText = alreadyImported ? ` (${alreadyImported} already imported, so not added again)` : "";
+      alert(`Imported ${add.length} notes${alreadyText}${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}${skippedNotes}${bothNotes}${kept}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
 

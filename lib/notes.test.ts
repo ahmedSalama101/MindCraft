@@ -280,6 +280,8 @@ describe("importing a backup that holds a note this device already has", () => {
     expect(first.added).toHaveLength(1);
     expect(second.added).toHaveLength(0);
     expect(second.keptBoth).toHaveLength(0);
+    expect(second.alreadyImported).toBe(1);
+    expect(first.alreadyImported).toBe(0);
     expect(afterFirst).toHaveLength(2);
   });
 
@@ -316,5 +318,24 @@ describe("importing a backup that holds a note this device already has", () => {
     expect(added[0].importedHash).toBe(contentHash("file version"));
     expect(sanitizeNotes([added[0]])[0].importedHash).toBe(contentHash("file version"));
     expect(sanitizeNotes([{ ...added[0], importedHash: "not a hash" }])[0].importedHash).toBeUndefined();
+  });
+
+  it("hashes text with SHA-256, matching the published vectors", () => {
+    expect(contentHash("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(contentHash("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    expect(contentHash("The quick brown fox jumps over the lazy dog")).toBe(
+      "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592",
+    );
+    expect(contentHash("عربي ونص")).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("keys a kept copy on the hash and the length of the incoming text", () => {
+    const local = [mk({ id: "a1", title: "Ideas", content: "phone version" })];
+    const { added } = adoptIncoming(local, [mk({ id: "a1", title: "Ideas", content: "file version" })], 99);
+    expect(added[0].importedHash).toBe(contentHash("file version"));
+    expect(added[0].importedLength).toBe("file version".length);
+    expect(sanitizeNotes([added[0]])[0].importedLength).toBe("file version".length);
+    expect(sanitizeNotes([{ ...added[0], importedLength: -1 }])[0].importedLength).toBeUndefined();
+    expect(sanitizeNotes([{ ...added[0], importedLength: 1.5 }])[0].importedLength).toBeUndefined();
   });
 });
