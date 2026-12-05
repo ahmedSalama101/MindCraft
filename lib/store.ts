@@ -311,7 +311,18 @@ export function updateRecord<T>(storeName: string, key: string, fn: (current: T 
             try { tx.abort(); } catch { /* already aborting */ }
             return;
           }
-          const put = store.put({ key, value: next });
+          // store.put can throw synchronously (a quota error, a store that is gone) and that throw would
+          // escape the request callback as an uncaught exception: the caller would never see its own
+          // failure message, and the transaction would be left to abort on its own. Inside the try it
+          // aborts the transaction and rejects with the error the caller can explain.
+          let put: IDBRequest;
+          try {
+            put = store.put({ key, value: next });
+          } catch (err) {
+            failure = err;
+            try { tx.abort(); } catch { /* already aborting */ }
+            return;
+          }
           put.onerror = () => { failure = put.error; };
         };
       }),

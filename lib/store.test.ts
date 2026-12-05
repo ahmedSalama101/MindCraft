@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { AI_KEY, StoreNotReadable, WORKSPACE_KEY, clearDocs, deleteDoc, describeStorageError, docKeys, readDoc, setStoreUnreadable, updateDoc, writeDoc } from "./store";
+import { AI_KEY, StoreNotReadable, WORKSPACE_KEY, clearDocs, deleteDoc, describeStorageError, docKeys, readDoc, setStoreUnreadable, updateDoc, updateRecord, writeDoc } from "./store";
 import type { Workspace } from "./store";
 
 const workspace = (title: string): Workspace => ({
@@ -123,5 +123,22 @@ describe("a store that could not be read", () => {
     const message = describeStorageError(new StoreNotReadable());
     expect(message).toContain("could not read your notes when it started");
     expect(message).toContain("Reload");
+  });
+});
+
+describe("updateRecord when the write itself cannot start", () => {
+  it("rejects with the storage error instead of letting it escape as an uncaught exception", async () => {
+    // store.put throws synchronously when the quota is gone or the store has disappeared. That throw used
+    // to leave the request callback and become an "Uncaught exception in event handler": the caller's own
+    // failure message never ran, so a settings write failed with nothing said.
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore) {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    } as typeof IDBObjectStore.prototype.put;
+    try {
+      await expect(updateRecord<{ size: number }>("settings", "prefs", () => ({ size: 15 }))).rejects.toThrow(/quota/i);
+    } finally {
+      IDBObjectStore.prototype.put = original;
+    }
   });
 });

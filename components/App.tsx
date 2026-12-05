@@ -778,10 +778,12 @@ export default function App() {
       const nFile = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
       // A preference is never a reason to refuse a notebook, so what could not be read is said here and
       // the defaults take its place. A backup written before version 4 has no preferences in it at all.
+      // "Adjusted or reset", not "back at the default": a value out of range is clamped rather than reset,
+      // so a uiFontSize of 9999 comes back as the largest allowed size, not as the default.
       const prefsText = !parsed.settingsInFile
         ? " This backup has no preferences in it, so they are back at the defaults."
         : parsed.settingsProblems.length
-          ? ` ${parsed.settingsProblems.length} preference${parsed.settingsProblems.length === 1 ? "" : "s"} in this backup could not be read, so ${parsed.settingsProblems.length === 1 ? "it is" : "they are"} back at the default.`
+          ? ` ${parsed.settingsProblems.length} preference${parsed.settingsProblems.length === 1 ? "" : "s"} in this backup could not be read, so ${parsed.settingsProblems.length === 1 ? "it was" : "they were"} adjusted or reset.`
           : "";
       alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}${prefsText}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
