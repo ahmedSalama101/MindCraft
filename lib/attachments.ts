@@ -109,6 +109,26 @@ export async function allFiles(): Promise<StoredFile[]> {
 
 export type RestoredFile = { id: string; keptSeparately: boolean };
 
+/** Rewrites `attach:<old>` references in note content to `attach:<new>`.
+ *
+ *  An import that finds a file id already on the device keeps both copies and stores the incoming bytes
+ *  under a fresh id. The notes that came in with that file still say `attach:<old>`, and `<old>` is now
+ *  the file that was already here: the note would open somebody else's bytes. This is the step that makes
+ *  the reference follow the copy that actually came in with it.
+ *
+ *  The match is the whole id, not a prefix: `attach:file0001` must not rewrite `attach:file00012`. */
+export function remapAttachmentRefs<T extends { content: string }>(notes: T[], renames: Map<string, string>): T[] {
+  if (!renames.size) return notes;
+  return notes.map((n) => {
+    let content = n.content;
+    for (const [from, to] of renames) {
+      const pattern = new RegExp(`attach:${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_-])`, "g");
+      content = content.replace(pattern, `attach:${to}`);
+    }
+    return content === n.content ? n : { ...n, content };
+  });
+}
+
 /** Puts a file back so `attach:<id>` references in notes keep resolving, and never overwrites a file
  *  that is already stored under that id.
  *

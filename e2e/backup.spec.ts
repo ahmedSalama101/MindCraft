@@ -235,4 +235,62 @@ test.describe("backup", () => {
       await device.close();
     }
   });
+
+  test("an imported file that clashes with a local id leaves the imported note pointing at the copy that came in", async ({
+    page,
+  }, testInfo) => {
+    // The device already holds a file under the id the backup uses. Both copies are kept (the local bytes
+    // are never overwritten), and the incoming bytes land under a fresh id. The note that came in with
+    // that file must follow the copy that came in with it: before this fix it kept `attach:<old>`, which
+    // is the local file, so the note opened somebody else's bytes.
+    const dialogs = scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Local file note");
+    await newNote(page, title, `# ${title}\n\nlocal\n`);
+    const localText = "local bytes\n";
+    const localBytes = Buffer.from(localText, "utf8");
+    const localId = await attachFile(page, { name: "local.txt", mimeType: "text/plain", buffer: localBytes });
+
+    const incomingText = "incoming bytes\n";
+    const incomingBytes = Buffer.from(incomingText, "utf8");
+    const fixture = {
+      app: "mindcraft",
+      version: 3,
+      exported: new Date().toISOString(),
+      notes: [
+        {
+          id: "clashnote01",
+          title: "Imported clash",
+          folder: "",
+          content: `# Imported clash\n\nsee attach:${localId}\n`,
+          created: 1,
+          updated: 1,
+        },
+      ],
+      folders: [],
+      files: [{ id: localId, name: "incoming.txt", type: "text/plain", data: incomingBytes.toString("base64") }],
+    };
+    const fixturePath = testInfo.outputPath("attachment-clash-fixture.json");
+    await writeFile(fixturePath, JSON.stringify(fixture));
+
+    await importBackup(page, dialogs, fixturePath);
+    await page.waitForTimeout(1000);
+
+    const files = await readStoredFiles(page);
+    expect(files, "both copies must be on the device").toHaveLength(2);
+    const local = files.find((f) => f.id === localId);
+    expect(local?.bytes, "the local bytes must not be overwritten by an import").toBe(localBytes.toString("base64"));
+    const incoming = files.find((f) => f.id !== localId);
+    expect(incoming?.bytes, "the incoming bytes must be kept under a fresh id").toBe(incomingBytes.toString("base64"));
+
+    const workspace = await readWorkspace(page);
+    const imported = workspace.notes.find((n) => n.title === "Imported clash");
+    expect(imported, "the note in the file must be on the device").toBeDefined();
+    expect(imported!.content, "the imported note must point at the copy that came in with it").toContain(
+      `attach:${incoming!.id}`,
+    );
+    expect(imported!.content, "it must not still point at the file that was already here").not.toContain(
+      `attach:${localId}`,
+    );
+  });
 });
