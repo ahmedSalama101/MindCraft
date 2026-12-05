@@ -52,7 +52,7 @@ The honest table. "Backend only" means the code and its tests exist in `services
 | Graph view with filters (title, folder, tag, orphans) | Exists in the app |
 | Attachments and images stored on the device | Exists in the app |
 | Light and dark theme, applied before first paint | Exists in the app |
-| Backup export and import, version 2 with attachment bytes | Exists in the app |
+| Backup export and import, version 4: notes, folders, attachment bytes, version history and device settings | Exists in the app |
 | AI chat and actions with your own key | Exists in the app |
 | Unit tests, XSS corpus, lint, dependency audit | Exists, runs in CI |
 | Accounts, sign-in, workspaces | Backend only |
