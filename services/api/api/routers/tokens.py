@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from api.core.audit import record
 from api.core.deps import Principal, get_principal
 from api.core.errors import Forbidden, NotFound
 from api.core.security import new_api_token
@@ -41,6 +42,14 @@ def create_token(
         expires_at=expires_at,
     )
     session.add(row)
+    record(
+        session,
+        "token.create",
+        principal=principal,
+        target_type="api_token",
+        target_id=row.id,
+        detail={"scopes": sorted(row.scopes), "expires_at": row.expires_at.isoformat() if row.expires_at else None},
+    )
     session.commit()
     return ApiTokenCreated(
         id=row.id, name=row.name, scopes=list(row.scopes), token=plaintext, expires_at=row.expires_at
@@ -77,6 +86,7 @@ def revoke_token(
     row = session.get(ApiToken, token_id)
     if row is None or row.user_id != principal.user.id:
         raise NotFound("Token not found")
+    record(session, "token.revoke", principal=principal, target_type="api_token", target_id=row.id)
     session.delete(row)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, statu
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from api.core.audit import record
 from api.core.config import get_settings
 from api.core.deps import NoteAccess, Principal, get_principal, require_note, require_upload_quota
 from api.core.errors import AppError, Forbidden, NotFound
@@ -98,6 +99,15 @@ async def upload_attachment(
         storage_key=key,
     )
     session.add(row)
+    record(
+        session,
+        "attachment.upload",
+        principal=access.principal,
+        workspace_id=row.workspace_id,
+        target_type="attachment",
+        target_id=row.id,
+        detail={"filename": row.filename, "byte_size": row.byte_size},
+    )
     session.commit()
     return _meta(row)
 
@@ -138,6 +148,14 @@ def delete_attachment(
     row = _attachment_for(session, principal, attachment_id, min_role="editor", allow_deleted=purge)
     if not purge:
         row.deleted_at = datetime.now(UTC)
+        record(
+            session,
+            "attachment.delete",
+            principal=principal,
+            workspace_id=row.workspace_id,
+            target_type="attachment",
+            target_id=row.id,
+        )
         session.commit()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     key = row.storage_key
@@ -146,5 +164,13 @@ def delete_attachment(
     still_used = session.scalar(select(Attachment.id).where(Attachment.storage_key == key).limit(1))
     if still_used is None:
         delete_bytes(key)
+    record(
+        session,
+        "attachment.purge",
+        principal=principal,
+        workspace_id=row.workspace_id,
+        target_type="attachment",
+        target_id=row.id,
+    )
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

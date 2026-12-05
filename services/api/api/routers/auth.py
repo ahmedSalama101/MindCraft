@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from api.core.audit import record
 from api.core.config import get_settings
 from api.core.deps import Principal, get_principal
 from api.core.errors import Conflict, Forbidden, Invalid, TooManyRequests
@@ -178,6 +179,7 @@ def change_password(
         select(RefreshToken).where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
     ).all():
         row.revoked_at = now
+    record(session, "user.password_change", principal=principal, target_type="user", target_id=user.id)
     return _issue_pair(session, user)
 
 

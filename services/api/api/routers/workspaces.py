@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from api.core.audit import record
 from api.core.deps import Principal, WorkspaceAccess, get_principal, require_workspace
 from api.core.errors import Conflict, Forbidden, NotFound
 from api.db.base import get_session
@@ -60,6 +61,9 @@ def create_workspace(
     session.add(workspace)
     session.flush()
     session.add(Membership(workspace_id=workspace.id, user_id=principal.user.id, role="owner"))
+    record(
+        session, "workspace.create", principal=principal, workspace_id=workspace.id, target_type="workspace", target_id=workspace.id
+    )
     session.commit()
     return WorkspaceOut(
         id=workspace.id,
@@ -115,6 +119,15 @@ def add_member(
         raise Conflict("That person is already a member of this workspace")
     membership = Membership(workspace_id=workspace.id, user_id=user.id, role=body.role)
     session.add(membership)
+    record(
+        session,
+        "member.add",
+        principal=access.principal,
+        workspace_id=workspace.id,
+        target_type="user",
+        target_id=user.id,
+        detail={"role": body.role},
+    )
     session.commit()
     session.refresh(membership)
     return _member_out(user, membership.role, membership.created_at)
@@ -133,8 +146,18 @@ def change_member_role(
         raise NotFound("That person is not a member of this workspace")
     if membership.role == "owner" and body.role != "owner" and _owner_count(session, workspace.id) <= 1:
         raise Conflict("A workspace must keep at least one owner", code="last_owner")
+    previous = membership.role
     membership.role = body.role
     user = session.get(User, user_id)
+    record(
+        session,
+        "member.role_change",
+        principal=access.principal,
+        workspace_id=workspace.id,
+        target_type="user",
+        target_id=user_id,
+        detail={"from": previous, "to": body.role},
+    )
     session.commit()
     return _member_out(user, membership.role, membership.created_at)
 
@@ -151,6 +174,15 @@ def remove_member(
         raise NotFound("That person is not a member of this workspace")
     if membership.role == "owner" and _owner_count(session, workspace.id) <= 1:
         raise Conflict("A workspace must keep at least one owner", code="last_owner")
+    record(
+        session,
+        "member.remove",
+        principal=access.principal,
+        workspace_id=workspace.id,
+        target_type="user",
+        target_id=user_id,
+        detail={"role": membership.role},
+    )
     session.delete(membership)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -200,6 +232,16 @@ def patch_workspace(
         merged = dict(workspace.settings or {})
         merged.update(body.settings)
         workspace.settings = merged
+    fields = [name for name in ("name", "settings") if getattr(body, name) is not None]
+    record(
+        session,
+        "workspace.update",
+        principal=access.principal,
+        workspace_id=workspace.id,
+        target_type="workspace",
+        target_id=workspace.id,
+        detail={"fields": fields},
+    )
     session.commit()
     return WorkspaceOut(
         id=workspace.id,
@@ -218,5 +260,13 @@ def delete_workspace(
     if access.workspace.owner_id != access.principal.user.id:
         raise Forbidden("Only the owner can delete a workspace")
     access.workspace.deleted_at = datetime.now(UTC)
+    record(
+        session,
+        "workspace.delete",
+        principal=access.principal,
+        workspace_id=access.workspace.id,
+        target_type="workspace",
+        target_id=access.workspace.id,
+    )
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

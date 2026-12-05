@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from api.core.audit import record
 from api.core.deps import NoteAccess, WorkspaceAccess, require_note, require_workspace
 from api.core.errors import AppError, Conflict, Invalid
 from api.db.base import get_session
@@ -212,6 +213,14 @@ def create_note(
     sync_tags(session, note)
     sync_links(session, note)
     resolve_title(session, note.workspace_id, note.title, note.id)
+    record(
+        session,
+        "note.create",
+        principal=access.principal,
+        workspace_id=note.workspace_id,
+        target_type="note",
+        target_id=note.id,
+    )
     session.commit()
     return _detail(session, note)
 
@@ -284,6 +293,15 @@ def patch_note(
         retitle_links(session, note, previous_title)
         resolve_title(session, note.workspace_id, note.title, note.id)
     if updates:
+        record(
+            session,
+            "note.update",
+            principal=access.principal,
+            workspace_id=note.workspace_id,
+            target_type="note",
+            target_id=note.id,
+            detail={"fields": sorted(updates)},
+        )
         session.commit()
     return _detail(session, note)
 
@@ -312,6 +330,14 @@ def delete_note(
         note.deleted_at = now
         note.updated_at = now
         note.revision = note.revision + 1
+    record(
+        session,
+        "note.purge" if purge else "note.delete",
+        principal=access.principal,
+        workspace_id=note.workspace_id,
+        target_type="note",
+        target_id=note.id,
+    )
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -326,6 +352,14 @@ def restore_note(
         note.deleted_at = None
         note.revision = note.revision + 1
         note.updated_at = datetime.now(UTC)
+        record(
+            session,
+            "note.restore",
+            principal=access.principal,
+            workspace_id=note.workspace_id,
+            target_type="note",
+            target_id=note.id,
+        )
         session.commit()
     return _detail(session, note)
 

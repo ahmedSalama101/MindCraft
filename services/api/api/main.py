@@ -5,7 +5,7 @@ from api.core.config import get_settings
 from api.core.errors import install_error_handlers
 from api.core.http_security import install_cors, install_security_headers
 from api.core.logging import configure_logging
-from api.routers import attachments, auth, backup, health, notes, search, tags, tokens, workspaces
+from api.routers import attachments, audit, auth, backup, health, notes, search, tags, tokens, workspaces
 
 API_PREFIX = "/api/v1"
 
@@ -36,6 +36,7 @@ def create_app() -> FastAPI:
     app.include_router(search.router, prefix=API_PREFIX, tags=["search"])
     app.include_router(attachments.router, prefix=API_PREFIX, tags=["attachments"])
     app.include_router(backup.router, prefix=API_PREFIX, tags=["backup"])
+    app.include_router(audit.router, prefix=API_PREFIX, tags=["audit"])
 
     @app.middleware("http")
     async def request_id(request: Request, call_next):

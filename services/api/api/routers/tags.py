@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from api.core.audit import record
 from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, WorkspaceAccess, get_principal, require_workspace
 from api.core.errors import Conflict, Forbidden, NotFound
 from api.db.base import get_session
@@ -82,8 +83,28 @@ def create_or_rename_tag(
         )
         if clash is not None:
             raise Conflict("A tag with that name already exists")
+        old_name = tag.name
         _rewrite_note_tags(session, access.workspace.id, tag.name, new_name)
         tag.name = new_name
+        record(
+            session,
+            "tag.rename",
+            principal=access.principal,
+            workspace_id=access.workspace.id,
+            target_type="tag",
+            target_id=tag.id,
+            detail={"from": old_name, "to": new_name},
+        )
+    else:
+        record(
+            session,
+            "tag.create",
+            principal=access.principal,
+            workspace_id=access.workspace.id,
+            target_type="tag",
+            target_id=tag.id,
+            detail={"name": tag.name},
+        )
     session.commit()
     count = session.scalar(select(func.count()).select_from(NoteTag).where(NoteTag.tag_id == tag.id))
     return TagOut(id=tag.id, name=tag.name, count=int(count or 0))
@@ -108,6 +129,15 @@ def delete_tag(
         raise Forbidden("This action needs the editor role")
     if principal.kind == "token" and ROLE_SCOPE["editor"] not in principal.scopes:
         raise Forbidden("This token does not have the write scope")
+    record(
+        session,
+        "tag.delete",
+        principal=principal,
+        workspace_id=workspace.id,
+        target_type="tag",
+        target_id=tag.id,
+        detail={"name": tag.name},
+    )
     _rewrite_note_tags(session, workspace.id, tag.name, None)
     session.execute(delete(NoteTag).where(NoteTag.tag_id == tag.id))
     session.delete(tag)
