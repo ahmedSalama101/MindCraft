@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   web:
-    name: Web app (typecheck and build)
+    name: Web app (lint, typecheck and build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,11 +20,26 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm run test
       - run: npm run build
         env:
           NEXT_PUBLIC_BASE_PATH: /MindCraft
+
+  web-tests:
+    name: Web app (unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test
+      - name: Dependency audit (production dependencies only)
+        run: npm audit --omit=dev --audit-level=high
 
   api:
     name: API (tests and migration SQL)
@@ -40,6 +55,20 @@ jobs:
           cache: pip
           cache-dependency-path: services/api/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
+      - name: Lint (ruff)
+        run: |
+          pip install ruff==0.17.6
+          ruff check .
+      - name: Dependency audit (pip-audit)
+        run: |
+          pip install pip-audit
+          # Starlette is pinned by fastapi 0.115.6. The fixes for these seven need a FastAPI 0.16x /
+          # Starlette 1.x jump, which is its own task (FastAPI 0.162 was seen crashing under its own
+          # telemetry middleware), so they are listed here on purpose instead of being hidden.
+          pip-audit -r requirements.txt \
+            --ignore-vuln PYSEC-2026-161 --ignore-vuln PYSEC-2026-1941 --ignore-vuln PYSEC-2026-1942 \
+            --ignore-vuln PYSEC-2026-2280 --ignore-vuln PYSEC-2026-2281 --ignore-vuln PYSEC-2026-248 \
+            --ignore-vuln PYSEC-2026-249
       - run: python -m pytest -q
       - name: Migration SQL generates
         env:

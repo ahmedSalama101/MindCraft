@@ -13,7 +13,7 @@ import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
 import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile } from "@/lib/attachments";
-import { buildBackup } from "@/lib/backup";
+import { BackupError, buildBackup, parseBackup } from "@/lib/backup";
 
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -131,10 +131,11 @@ export default function App() {
 
   const openNote = useCallback((id: string) => { setActiveId(id); setOpen(true); setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t)); }, []);
   const create = (title?: string, folder = "", content?: string) => {
-    const now = Date.now();
     const t = uniqueTitle(notes, title || "Untitled");
-    const n: Note = { id: uid(), title: t, folder, content: content ?? `# ${t}\n\n`, created: now, updated: now };
-    setNotes((p) => [n, ...p]); openNote(n.id); return n;
+    const n: Note = { id: uid(), title: t, folder, content: content ?? `# ${t}\n\n`, created: 0, updated: 0 };
+    // The clock is read inside the updater, not while rendering, so a re-render never invents a new time.
+    setNotes((p) => { const now = Date.now(); return [{ ...n, created: now, updated: now }, ...p]; });
+    openNote(n.id); return n;
   };
   const patch = (id: string, p: Partial<Note>) => setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, ...p, updated: Date.now() } : n)));
   const rename = (id: string, title: string) => {
@@ -261,25 +262,21 @@ export default function App() {
         return;
       }
       if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }
-      const d = JSON.parse(await f.text());
-      if (!d || (d.app !== "mindcraft" && d.app !== "mdcraft")) throw new Error();
-      const packed = Array.isArray(d.files) ? d.files : [];
+      const parsed = parseBackup(await f.text());
       let restored = 0;
-      for (const rec of packed) {
+      for (const rec of parsed.files) {
         try {
-          if (!rec || typeof rec.id !== "string" || typeof rec.data !== "string") continue;
-          const type = typeof rec.type === "string" ? rec.type : "";
-          await restoreFile({ id: rec.id, name: String(rec.name || "file").slice(0, 200), type, blob: base64ToBlob(rec.data, type) });
+          await restoreFile({ id: rec.id, name: rec.name, type: rec.type, blob: base64ToBlob(rec.data, rec.type) });
           restored++;
         } catch { /* one bad file must not lose the rest of the backup */ }
       }
       if (restored) await loadAllUrls();
       const have = new Set(notes.map((n) => n.id));
-      const add = sanitizeNotes(d.notes).filter((n) => !have.has(n.id));
-      setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...sanitizeFolders(d.folders)])));
-      const skipped = packed.length - restored;
+      const add = parsed.notes.filter((n) => !have.has(n.id));
+      setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
+      const skipped = parsed.skippedFiles + (parsed.files.length - restored);
       alert(`Imported ${add.length} notes${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}`);
-    } catch { alert("Could not read that file."); }
+    } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
 
   const eraseAll = async () => {

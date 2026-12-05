@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -52,7 +52,7 @@ def _api_token_principal(session: Session, token: str) -> Principal:
     row = session.scalar(select(ApiToken).where(ApiToken.token_hash == hash_refresh_token(token)))
     if row is None:
         raise TokenError("Token is not valid")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if row.expires_at is not None and row.expires_at <= now:
         raise TokenError("Token has expired")
     user = session.get(User, row.user_id)

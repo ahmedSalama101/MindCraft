@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
@@ -59,7 +59,7 @@ def _secret() -> str:
 
 def create_access_token(user_id: uuid.UUID, *, scopes: list[str] | None = None, ttl_minutes: int | None = None) -> str:
     settings = get_settings()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     ttl = ttl_minutes if ttl_minutes is not None else settings.access_token_ttl_minutes
     payload = {
         "sub": str(user_id),

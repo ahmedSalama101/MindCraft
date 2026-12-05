@@ -10,6 +10,7 @@ def _offline_sql() -> str:
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head", "--sql"],
         cwd=API_DIR,
+        check=False,  # the return code is asserted below, with stderr in the message
         capture_output=True,
         text=True,
         env={

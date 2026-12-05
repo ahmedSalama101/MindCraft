@@ -84,14 +84,23 @@ function hook() {
       el.setAttribute("rel", "noopener noreferrer nofollow");
     }
     if (tag === "INPUT") {
-      if (el.getAttribute("type") !== "checkbox") { el.remove(); return; }
+      // DOMPurify drops `type` before this hook runs, so decide by where an input can come from: raw
+      // HTML in a note is escaped as text by the renderer, so the only input left is a task checkbox.
+      el.setAttribute("type", "checkbox");
       el.setAttribute("disabled", "");
     }
-    if (tag === "SPAN") {
-      if (el.hasAttribute("data-wiki") && !el.classList.contains("wikilink")) el.removeAttribute("data-wiki");
-      if (!el.hasAttribute("data-wiki")) { el.removeAttribute("role"); el.removeAttribute("tabindex"); }
+    // data-* attributes are allowed through DOMPurify only so that the wiki link target survives; every
+    // one of them is then removed except `data-wiki` on a span this renderer produced.
+    for (const name of el.getAttributeNames()) {
+      if (name.startsWith("data-") && !(tag === "SPAN" && name === "data-wiki" && el.classList.contains("wikilink"))) {
+        el.removeAttribute(name);
+      }
     }
-    if (tag !== "SPAN") { el.removeAttribute("data-wiki"); el.removeAttribute("role"); el.removeAttribute("tabindex"); }
+    if (tag !== "SPAN" || !el.hasAttribute("data-wiki")) {
+      el.removeAttribute("data-wiki");
+      el.removeAttribute("role");
+      el.removeAttribute("tabindex");
+    }
   });
 }
 
@@ -100,7 +109,7 @@ export function renderMarkdown(content: string, notes: Note[]): string {
   ctx = notes;
   const html = md.parse(content.slice(0, 500_000)) as string;
   return DOMPurify.sanitize(html, {
-    ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
+    ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: true, ALLOW_ARIA_ATTR: false,
     ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|blob:)/i, FORBID_ATTR: ["style", "id", "name"], FORBID_TAGS: ["style", "script", "form", "iframe", "svg", "math"],
   });
 }
