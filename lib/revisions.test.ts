@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Note } from "./notes";
-import { MAX_REVISIONS, clearRevisions, pushRevision, readRevisions, recordRevision, revisionToNote, snapshotOf, type Revision } from "./revisions";
-import { clearDocs } from "./store";
+import { MAX_REVISIONS, allRevisions, clearRevisions, importRevisions, pushRevision, readRevisions, recordRevision, revisionToNote, sanitizeRevisions, snapshotOf, type Revision } from "./revisions";
+import { clearDocs, writeDoc } from "./store";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "v1", created: 1, updated: 1, ...over });
 
@@ -114,5 +114,46 @@ describe("restoring a version", () => {
     const revs = await readRevisions("a1");
     expect(revs.map((r) => r.content)).toEqual(["before restore", "edited"]);
     expect(revisionToNote(mk({ content: "edited" }), revs[0]).content).toBe("before restore");
+  });
+});
+
+describe("records that are not usable", () => {
+  it("drops a version with a missing title or folder instead of restoring undefined into a note", async () => {
+    await writeDoc("revisions:a1", { schemaVersion: 1, noteId: "a1", revisions: [
+      { at: 1, title: "ok", content: "c", folder: "" },
+      { at: 2, content: "no title", folder: "" },
+      { at: 3, title: "no folder", content: "c" },
+      { at: "x", title: "bad at", content: "c", folder: "" },
+      null,
+    ] });
+    const revs = await readRevisions("a1");
+    expect(revs).toEqual([{ at: 1, title: "ok", content: "c", folder: "" }]);
+  });
+
+  it("validates the map that arrives in a backup file", () => {
+    const clean = sanitizeRevisions({
+      aaaa1111: [{ at: 1, title: "t", content: "c", folder: "f" }, { at: 2, title: "t" }],
+      "not a valid id!": [{ at: 1, title: "t", content: "c", folder: "f" }],
+      bbbb2222: "nonsense",
+    });
+    expect(Object.keys(clean)).toEqual(["aaaa1111"]);
+    expect(clean.aaaa1111).toHaveLength(1);
+    expect(sanitizeRevisions(null)).toEqual({});
+  });
+});
+
+describe("history in a backup", () => {
+  it("collects and re-imports without duplicating what is already there", async () => {
+    await recordRevision(mk({ id: "a1", content: "first" }), 1);
+    const map = await allRevisions(["a1", "missing"]);
+    expect(Object.keys(map)).toEqual(["a1"]);
+
+    await clearDocs();
+    expect(await readRevisions("a1")).toEqual([]);
+    expect(await importRevisions(map)).toBe(1);
+    expect((await readRevisions("a1")).map((r) => r.content)).toEqual(["first"]);
+
+    expect(await importRevisions(map)).toBe(0);
+    expect(await readRevisions("a1")).toHaveLength(1);
   });
 });

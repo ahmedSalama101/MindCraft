@@ -1,5 +1,6 @@
 import { type Note, sanitizeNotes, sanitizeFolders } from "./notes";
 import { allFiles, blobToBase64 } from "./attachments";
+import { type Revision, sanitizeRevisions } from "./revisions";
 
 /** One file, everything in it: notes, folders and the attachment bytes.
  *  Base64 in JSON rather than a zip so a phone needs one file and one tap to restore,
@@ -7,16 +8,22 @@ import { allFiles, blobToBase64 } from "./attachments";
 export type BackupFile = { id: string; name: string; type: string; size: number; data: string };
 export type Backup = {
   app: "mindcraft";
-  version: 2;
+  version: 3;
   exported: string;
   notes: Note[];
   folders: string[];
   files: BackupFile[];
+  /** Local version history, so restoring a backup does not silently lose it. */
+  revisions: Record<string, Revision[]>;
 };
 
-export const BACKUP_VERSION = 2;
+export const BACKUP_VERSION = 3;
 
-export async function buildBackup(notes: Note[], folders: string[]): Promise<{ blob: Blob; fileCount: number; bytes: number }> {
+export async function buildBackup(
+  notes: Note[],
+  folders: string[],
+  revisions: Record<string, Revision[]> = {}
+): Promise<{ blob: Blob; fileCount: number; bytes: number }> {
   const stored = await allFiles();
   const files: BackupFile[] = [];
   let bytes = 0;
@@ -32,6 +39,7 @@ export async function buildBackup(notes: Note[], folders: string[]): Promise<{ b
     notes,
     folders,
     files,
+    revisions,
   };
   const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
   return { blob, fileCount: files.length, bytes };
@@ -41,10 +49,12 @@ export async function buildBackup(notes: Note[], folders: string[]): Promise<{ b
 export type PackedFile = { id: string; name: string; type: string; data: string };
 
 export type ParsedBackup = {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   notes: Note[];
   folders: string[];
   files: PackedFile[];
+  /** Empty for backups written before version 3. */
+  revisions: Record<string, Revision[]>;
   /** Files that were in the backup but could not be used (bad id, no bytes, or too large). */
   skippedFiles: number;
 };
@@ -75,7 +85,7 @@ export function parseBackup(text: string): ParsedBackup {
   if (!Array.isArray(d.notes)) {
     throw new BackupError("That backup has no notes in it.");
   }
-  const version: 1 | 2 = d.version === 2 ? 2 : 1;
+  const version: 1 | 2 | 3 = d.version === 3 ? 3 : d.version === 2 ? 2 : 1;
   const files: PackedFile[] = [];
   let skippedFiles = 0;
   if (version === 2 && Array.isArray(d.files)) {
@@ -93,5 +103,6 @@ export function parseBackup(text: string): ParsedBackup {
       });
     }
   }
-  return { version, notes: sanitizeNotes(d.notes), folders: sanitizeFolders(d.folders), files, skippedFiles };
+  const revisions = version === 3 ? sanitizeRevisions(d.revisions) : {};
+  return { version, notes: sanitizeNotes(d.notes), folders: sanitizeFolders(d.folders), files, revisions, skippedFiles };
 }

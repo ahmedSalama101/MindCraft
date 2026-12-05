@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BACKUP_VERSION, BackupError, buildBackup, parseBackup } from "./backup";
-import { base64ToBlob, blobToBase64, listFiles, putFile, restoreFile, urlFor } from "./attachments";
+import { base64ToBlob, blobToBase64, clearFiles, listFiles, putFile, restoreFile, urlFor } from "./attachments";
 import type { Note } from "./notes";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
@@ -21,14 +21,14 @@ describe("base64 round trip", () => {
 });
 
 describe("buildBackup", () => {
-  it("writes a version 2 file with the notes and folders", async () => {
+  it("writes a current-version file with the notes and folders", async () => {
     const { blob, fileCount, bytes } = await buildBackup(NOTES, ["عمل"]);
-    expect(BACKUP_VERSION).toBe(2);
+    expect(BACKUP_VERSION).toBe(3);
     expect(bytes).toBe(0);
 
     const parsed = JSON.parse(await blob.text());
     expect(parsed.app).toBe("mindcraft");
-    expect(parsed.version).toBe(2);
+    expect(parsed.version).toBe(3);
     expect(parsed.notes).toHaveLength(2);
     expect(parsed.folders).toEqual(["عمل"]);
     expect(Array.isArray(parsed.files)).toBe(true);
@@ -136,5 +136,33 @@ describe("restoring a file from a backup", () => {
     const blob = base64ToBlob("AAAA", "text/plain");
     await restoreFile({ id: "restored01", name: "a.txt", type: "text/plain", blob });
     expect(urlFor("restored01")).toMatch(/^blob:/);
+  });
+});
+
+describe("version history in a backup", () => {
+  it("reads revisions out of a version 3 backup", () => {
+    const revisions = { abc12345: [{ at: 5, title: "Ideas", content: "# older\n", folder: "" }] };
+    const v3 = JSON.stringify({ app: "mindcraft", version: 3, exported: "2026-01-01", notes: [], folders: [], files: [], revisions });
+    const parsed = parseBackup(v3);
+    expect(parsed.version).toBe(3);
+    expect(parsed.revisions).toEqual(revisions);
+  });
+
+  it("writes the current version, which carries history", async () => {
+    // fake-indexeddb hands stored bytes back as plain objects, so no attachment is in play here
+    await clearFiles();
+    const notes = [{ id: "abc12345", title: "Ideas", folder: "", content: "# Ideas\n", created: 1, updated: 2 }];
+    const revisions = { abc12345: [{ at: 5, title: "Ideas", content: "# older\n", folder: "" }] };
+    const { blob } = await buildBackup(notes, ["Work"], revisions);
+    const parsed = parseBackup(await blob.text());
+    expect(parsed.version).toBe(BACKUP_VERSION);
+    expect(parsed.revisions).toEqual(revisions);
+  });
+
+  it("still reads a version 2 backup, which has no history", () => {
+    const v2 = JSON.stringify({ app: "mindcraft", version: 2, exported: "2026-01-01", notes: [], folders: [], files: [] });
+    const parsed = parseBackup(v2);
+    expect(parsed.version).toBe(2);
+    expect(parsed.revisions).toEqual({});
   });
 });

@@ -34,10 +34,60 @@ export function pushRevision(revisions: Revision[], snapshot: Revision, cap = MA
   return next.length > cap ? next.slice(next.length - cap) : next;
 }
 
+/** A stored record is only usable if every field is the right type. A version with a missing title or
+ *  folder would otherwise be restored into the note as `undefined`, so those records are dropped here
+ *  rather than half-applied later. */
+export function isRevision(r: unknown): r is Revision {
+  if (!r || typeof r !== "object") return false;
+  const v = r as Record<string, unknown>;
+  return typeof v.at === "number" && Number.isFinite(v.at) && typeof v.title === "string" && typeof v.content === "string" && typeof v.folder === "string";
+}
+
 export async function readRevisions(noteId: string): Promise<Revision[]> {
   const log = await readDoc<RevisionLog>(keyFor(noteId));
   if (!log || !Array.isArray(log.revisions)) return [];
-  return log.revisions.filter((r) => r && typeof r.at === "number" && typeof r.content === "string");
+  return log.revisions.filter(isRevision);
+}
+
+/** Validates the revision map that arrives in a backup file, so a hostile or damaged file cannot put
+ *  anything else into storage. */
+export function sanitizeRevisions(raw: unknown): Record<string, Revision[]> {
+  const out: Record<string, Revision[]> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [noteId, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[a-z0-9]{4,32}$/i.test(noteId) || !Array.isArray(list)) continue;
+    const kept = list
+      .filter(isRevision)
+      .slice(-MAX_REVISIONS)
+      .map((r) => ({ at: r.at, title: r.title.slice(0, 200), content: r.content.slice(0, 2_000_000), folder: r.folder.slice(0, 200) }));
+    if (kept.length) out[noteId] = kept;
+  }
+  return out;
+}
+
+/** Every note's history, for the backup file. */
+export async function allRevisions(noteIds: string[]): Promise<Record<string, Revision[]>> {
+  const out: Record<string, Revision[]> = {};
+  for (const id of noteIds) {
+    const list = await readRevisions(id);
+    if (list.length) out[id] = list;
+  }
+  return out;
+}
+
+/** Merges a backup's history into the device without duplicating what is already there. Returns how
+ *  many notes got history written. */
+export async function importRevisions(map: Record<string, Revision[]>): Promise<number> {
+  let written = 0;
+  for (const [noteId, incoming] of Object.entries(map)) {
+    const existing = await readRevisions(noteId);
+    let merged = existing;
+    for (const r of incoming) merged = pushRevision(merged, r);
+    if (merged.length === existing.length) continue;
+    await writeDoc<RevisionLog>(keyFor(noteId), { schemaVersion: REVISION_SCHEMA_VERSION, noteId, revisions: merged });
+    written++;
+  }
+  return written;
 }
 
 /** Records the note's current state before it is edited again. Failure is reported to the caller

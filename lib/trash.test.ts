@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { activeNotes, extractLinks, sanitizeNotes, trashedNotes, type Note } from "./notes";
-import { emptyTrash, isTrashed, restore, softDelete } from "./trash";
+import { confirmEmptyTrash, emptyTrash, isTrashed, restoreNote, softDelete } from "./trash";
 import { tagsIn } from "./tags";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
@@ -32,7 +32,7 @@ describe("restoring a note", () => {
   const deleted = softDelete([mk({ content: "keep #work and [[Reading list]]", folder: "Work/Ideas" })], "a1", 1000);
 
   it("returns the note to its folder with its content intact", () => {
-    const [back] = restore(deleted, "a1", 2000);
+    const [back] = restoreNote(deleted, "a1", 2000).notes;
     expect(back.folder).toBe("Work/Ideas");
     expect(back.content).toBe("keep #work and [[Reading list]]");
     expect(back.deletedAt).toBeUndefined();
@@ -40,18 +40,18 @@ describe("restoring a note", () => {
   });
 
   it("brings back the tags and links that the text carries", () => {
-    const [back] = restore(deleted, "a1");
+    const [back] = restoreNote(deleted, "a1").notes;
     expect(tagsIn(back.content)).toEqual(["work"]);
     expect(extractLinks(back.content)).toEqual(["Reading list"]);
   });
 
   it("is a no-op on a note that was not deleted", () => {
     const live = [mk()];
-    expect(restore(live, "a1", 9)).toEqual(live);
+    expect(restoreNote(live, "a1", 9).notes).toEqual(live);
   });
 
   it("keeps the original created time, so the note is not a new note", () => {
-    const [back] = restore([mk({ created: 42, updated: 43, deletedAt: 50 })], "a1", 60);
+    const [back] = restoreNote([mk({ created: 42, updated: 43, deletedAt: 50 })], "a1", 60).notes;
     expect(back.created).toBe(42);
   });
 });
@@ -78,7 +78,7 @@ describe("restoring keeps every field", () => {
     const other = mk({ id: "bbbb2222", title: "Other", content: "other" });
     const trashed = softDelete([original, other], original.id, 500);
     expect(trashed).toHaveLength(2);
-    const back = restore(trashed, original.id, 900);
+    const back = restoreNote(trashed, original.id, 900).notes;
     expect(back).toHaveLength(2);
     expect(new Set(back.map((n) => n.id)).size).toBe(2);
     const restored = back.find((n) => n.id === original.id)!;
@@ -93,12 +93,67 @@ describe("restoring keeps every field", () => {
   it("keeps the exact bytes of the text through a storage round trip", () => {
     const stored = { id: "abc12345", title: "خطة", folder: "عمل", content: "# خطة\n\nسطر عربي و english\n\n- [x] تم\n", created: 5, updated: 6 };
     const loaded = sanitizeNotes([stored]);
-    const back = restore(sanitizeNotes(softDelete(loaded, "abc12345", 10)), "abc12345", 20);
+    const back = restoreNote(sanitizeNotes(softDelete(loaded, "abc12345", 10)), "abc12345", 20).notes;
     expect(back).toHaveLength(1);
     expect(back[0].content).toBe(stored.content);
     expect(back[0].title).toBe(stored.title);
     expect(back[0].folder).toBe(stored.folder);
     expect(back[0].created).toBe(stored.created);
+  });
+});
+
+describe("a title taken while the note was in the trash", () => {
+  it("renames the restored note instead of leaving two notes with one title", () => {
+    const notes = [mk({ id: "a1", title: "Ideas", content: "# Ideas\n\nold" })];
+    const afterDelete = softDelete(notes, "a1", 10);
+    const withReplacement = [...afterDelete, mk({ id: "b2", title: "Ideas", content: "# Ideas\n\nnew" })];
+    const outcome = restoreNote(withReplacement, "a1", 20);
+    expect(outcome.renamed).toBe(true);
+    expect(outcome.title).toBe("Ideas 2");
+    const live = outcome.notes.filter((n) => n.deletedAt === undefined);
+    expect(live.map((n) => n.title).sort()).toEqual(["Ideas", "Ideas 2"]);
+    expect(outcome.notes.find((n) => n.id === "a1")!.content).toBe("# Ideas 2\n\nold");
+  });
+
+  it("keeps the title when nothing else took it", () => {
+    const outcome = restoreNote(softDelete([mk({ id: "a1", title: "Ideas" })], "a1", 10), "a1", 20);
+    expect(outcome.renamed).toBe(false);
+    expect(outcome.title).toBe("Ideas");
+  });
+});
+
+describe("emptying the trash asks twice", () => {
+  const answers = (...yes: boolean[]) => {
+    let i = 0;
+    const asked: string[] = [];
+    const ask = (q: string) => { asked.push(q); return yes[i++] ?? false; };
+    return { ask, asked };
+  };
+
+  it("removes nothing when the first question is answered no", () => {
+    const a = answers(false, true);
+    expect(confirmEmptyTrash(2, a.ask)).toBe(false);
+    expect(a.asked).toHaveLength(1);
+  });
+
+  it("removes nothing when the second question is answered no", () => {
+    const a = answers(true, false);
+    expect(confirmEmptyTrash(2, a.ask)).toBe(false);
+    expect(a.asked).toHaveLength(2);
+  });
+
+  it("proceeds only when both are answered yes", () => {
+    const a = answers(true, true);
+    expect(confirmEmptyTrash(2, a.ask)).toBe(true);
+    expect(a.asked).toHaveLength(2);
+    expect(a.asked[0]).toContain("permanently");
+    expect(a.asked[1]).toContain("cannot be undone");
+  });
+
+  it("does nothing on an empty trash", () => {
+    const a = answers(true, true);
+    expect(confirmEmptyTrash(0, a.ask)).toBe(false);
+    expect(a.asked).toHaveLength(0);
   });
 });
 

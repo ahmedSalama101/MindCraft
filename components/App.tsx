@@ -14,9 +14,9 @@ import { Theme, applyTheme, loadTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
 import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile } from "@/lib/attachments";
 import { BackupError, buildBackup, parseBackup } from "@/lib/backup";
-import { Revision, clearRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
-import { emptyTrash, restore, softDelete } from "@/lib/trash";
-import { UndoEntry, describeDelete, describeRename, peekUndo, popUndo, pushUndo } from "@/lib/undo";
+import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
+import { confirmEmptyTrash, emptyTrash, restoreNote as restoreTrashed, softDelete } from "@/lib/trash";
+import { UndoEntry, describeDelete, peekUndo, popUndo, pushUndo, undoDelete } from "@/lib/undo";
 import Trash from "./Trash";
 
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
@@ -167,7 +167,6 @@ export default function App() {
   const rename = (id: string, title: string) => {
     const cur = notes.find((n) => n.id === id)!;
     const t = live.some((n) => n.id !== id && norm(n.title) === norm(title)) ? uniqueTitle(live, title) : title;
-    setUndoStack((s) => pushUndo(s, { label: describeRename(cur.title, t), at: Date.now(), notes }));
     const oldN = norm(cur.title);
     setNotes((ns) => ns.map((n) => {
       if (n.id === id) {
@@ -183,28 +182,33 @@ export default function App() {
   const remove = (id: string) => {
     const n = notes.find((x) => x.id === id);
     if (!n) return;
-    setUndoStack((s) => pushUndo(s, { label: describeDelete(n.title), at: Date.now(), notes }));
+    // The note as it was at the moment of deletion becomes a version, so a deleted note is not left
+    // with only its older history.
+    recordRevision(n).catch((err) => setStorageProblem(describeStorageError(err)));
+    setUndoStack((s) => pushUndo(s, { id, title: n.title, at: Date.now() }));
     setNotes((ns) => softDelete(ns, id));
     setOpen(false);
     setActiveId(null);
     setToast(`Moved "${n.title}" to Trash`);
   };
+  /** Undo touches the one note it names. Anything done since the delete, on any note, stays. */
   const undoLast = () => {
     const { entry, rest } = popUndo(undoStack);
     if (!entry) return;
-    setNotes(entry.notes);
+    const outcome = undoDelete(notes, entry);
     setUndoStack(rest);
-    setToast(`Undid ${entry.label}`);
+    if (!outcome.restored) { setToast(`"${entry.title}" is no longer in the trash`); return; }
+    setNotes(outcome.notes);
+    setToast(`Undid ${describeDelete(entry.title)}`);
   };
   const restoreNote = (id: string) => {
-    setNotes((ns) => restore(ns, id));
-    setToast("Note restored");
+    const outcome = restoreTrashed(notes, id);
+    setNotes(outcome.notes);
+    setToast(outcome.renamed ? `Note restored as "${outcome.title}" because another note has that title` : "Note restored");
   };
   /** The only path that removes rows in bulk, and it asks twice. */
   const emptyAll = () => {
-    if (!trashed.length) return;
-    if (!confirm(`Delete ${trashed.length} note${trashed.length === 1 ? "" : "s"} permanently?`)) return;
-    if (!confirm("This cannot be undone. Empty the trash now?")) return;
+    if (!confirmEmptyTrash(trashed.length, (q) => confirm(q))) return;
     const ids = trashed.map((n) => n.id);
     setNotes((ns) => emptyTrash(ns));
     for (const id of ids) clearRevisions(id).catch(() => {});
@@ -215,7 +219,6 @@ export default function App() {
     if (!cur || revs.noteId !== cur.id) return;
     const rev = revs.list.find((r) => r.at === at);
     if (!rev) return;
-    setUndoStack((s) => pushUndo(s, { label: `Restore a version of "${cur.title}"`, at: Date.now(), notes }));
     // The state being replaced is itself a version, so restoring is not a one-way door.
     recordRevision(cur).then((list) => setRevs({ noteId: cur.id, list })).catch((err) => setStorageProblem(describeStorageError(err)));
     setNotes((ns) => ns.map((n) => (n.id === cur.id ? revisionToNote(n, rev) : n)));
@@ -343,7 +346,7 @@ export default function App() {
       const total = stored.reduce((n, f) => n + f.size, 0);
       const approx = Math.round((total * 1.34) / 1_048_576);
       if (total > 50 * 1_048_576 && !confirm(`Your attachments add up to ${(total / 1_048_576).toFixed(1)} MB, so the backup will be about ${approx} MB and may take a while to write on a phone. Include the attachments anyway?`)) return;
-      const { blob, fileCount, bytes } = await buildBackup(notes, folders);
+      const { blob, fileCount, bytes } = await buildBackup(notes, folders, await allRevisions(notes.map((n) => n.id)));
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `mindcraft-backup-${new Date().toISOString().slice(0, 10)}.json`;
@@ -373,6 +376,7 @@ export default function App() {
       if (restored) await loadAllUrls();
       const have = new Set(notes.map((n) => n.id));
       const add = parsed.notes.filter((n) => !have.has(n.id));
+      if (Object.keys(parsed.revisions).length) await importRevisions(parsed.revisions).catch(() => 0);
       setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
       const skipped = parsed.skippedFiles + (parsed.files.length - restored);
       alert(`Imported ${add.length} notes${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}`);
