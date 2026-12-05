@@ -25,11 +25,11 @@ def create_token(
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
 ) -> ApiTokenCreated:
-    if principal.kind == "token":
-        # A token can hand on only what it holds, otherwise a read token mints an admin one.
-        excess = sorted(scope for scope in body.scopes if not has_scope(principal, scope))
-        if excess:
-            raise Forbidden(f"This token cannot create a token with the {', '.join(excess)} scope")
+    # A caller hands on only what it holds, token or session alike: otherwise a read token, or a
+    # session whose claim says read, mints an admin token and the claim means nothing.
+    excess = sorted(scope for scope in body.scopes if not has_scope(principal, scope))
+    if excess:
+        raise Forbidden(f"This credential cannot create a token with the {', '.join(excess)} scope")
     plaintext, hashed = new_api_token()
     now = datetime.now(UTC)
     expires_at = None

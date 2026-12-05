@@ -5,9 +5,9 @@ Every cell of every table is one parametrised case. The tables are:
   T1  the scope ladder: actor is the workspace owner, only the token's scope varies (69 cases)
   T2  the role gate: actor is a member, the token holds admin, only the role varies (36 cases)
   T3  minting: what a caller may hand on, and the lifetime cap (15 cases)
-  T4  what a route-level matrix cannot express: nine scope cases and one workspace-ownership case (10 cases)
+  T4  what a route-level matrix cannot express: ten scope cases and one workspace-ownership case (11 cases)
 
-The four tables hold 130 cases in all (69 + 36 + 15 + 10).
+The four tables hold 131 cases in all (69 + 36 + 15 + 11).
 
 The model under test: scopes are one ordered ladder (read < write < admin), a token holding a
 scope holds every scope below it, expansion happens once in the principal, and role and scope
@@ -485,3 +485,21 @@ def test_t4_9_a_session_token_claiming_read_is_held_to_read_on_the_routes(db_cli
     assert world.call("PATCH /notes/{N}", read_session).status_code == 403
     audit = db_client.get(f"/api/v1/workspaces/{world.workspace}/audit", headers=auth(read_session))
     assert audit.status_code == 403, audit.text
+
+
+def test_t4_10_a_narrowed_session_cannot_mint_a_wider_token(db_client):
+    """Minting is not a way around the claim: a session whose token says ["read"] may not create
+    an api token holding admin, and may still mint one that holds no more than it does."""
+    from api.core.security import create_access_token
+
+    world = World(db_client)
+    owner_id = uuid.UUID(db_client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"])).json()["id"])
+    read_session = create_access_token(owner_id, scopes=["read"])
+    wider = db_client.post(
+        "/api/v1/tokens", json={"name": "wider", "scopes": ["admin"]}, headers=auth(read_session)
+    )
+    assert wider.status_code == 403, wider.text
+    same = db_client.post(
+        "/api/v1/tokens", json={"name": "same", "scopes": ["read"]}, headers=auth(read_session)
+    )
+    assert same.status_code == 201, same.text
