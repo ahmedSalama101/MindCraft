@@ -13,7 +13,7 @@ export function softDelete(notes: Note[], id: string, at = Date.now()): Note[] {
  *  Titles are how wiki links resolve, so two live notes may never share one: if another live note took
  *  the title while this one was in the trash, the restored note is renamed (and its heading updated to
  *  match) instead of creating an ambiguity that would quietly point every [[link]] at the wrong note. */
-export function restoreNote(notes: Note[], id: string, _at = Date.now()): { notes: Note[]; title: string; renamed: boolean } {
+export function restoreNote(notes: Note[], id: string): { notes: Note[]; title: string; renamed: boolean } {
   const target = notes.find((n) => n.id === id);
   if (!target || target.deletedAt === undefined) {
     return { notes, title: target?.title ?? "", renamed: false };
