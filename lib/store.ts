@@ -28,6 +28,36 @@ export type SaveState =
 
 export class StorageUnavailable extends Error {}
 
+/** A start whose first read failed. The store may hold a whole notebook this run never managed to read,
+ *  so nothing may be written over it: a write here is how a storage hiccup becomes lost notes. Every
+ *  writer refuses with this, and its message is what the person is shown. */
+export class StoreNotReadable extends StorageUnavailable {
+  constructor() {
+    super(
+      "MindCraft could not read your notes when it started, so nothing was saved: writing now would replace notes that are still on this device. Reload to try again.",
+    );
+  }
+}
+
+/** Set when the first read of the workspace failed, which means the store may hold a notebook this run
+ *  never saw. The writers below refuse while it is set, so no caller can write over it - not the
+ *  autosave, not Retry, not an import - and every refusal carries the same sentence for the banner. */
+let unreadable = false;
+
+export function setStoreUnreadable(value: boolean): void {
+  unreadable = value;
+}
+
+export function storeIsUnreadable(): boolean {
+  return unreadable;
+}
+
+/** Refuses every write while the store is unreadable. `clearDocs` is deliberately not guarded: erasing
+ *  the device is a deliberate act that does not depend on reading what is there. */
+function refuseWhenUnreadable(): void {
+  if (unreadable) throw new StoreNotReadable();
+}
+
 let dbp: Promise<IDBDatabase> | null = null;
 
 export const indexedDbAvailable = () => typeof indexedDB !== "undefined";
@@ -100,12 +130,18 @@ export async function readDoc<T>(key: string): Promise<T | null> {
 }
 
 export async function writeDoc<T>(key: string, value: T): Promise<void> {
+  refuseWhenUnreadable();
   await run<IDBValidKey>("readwrite", (store) => store.put({ key, value } satisfies Doc));
 }
 
 /** Reads, changes and writes one document inside a single readwrite transaction, so two tabs cannot both
  *  read the old value and write over each other's change. Resolves with the value that committed. */
 export function updateDoc<T>(key: string, fn: (current: T | null) => T): Promise<T> {
+  try {
+    refuseWhenUnreadable();
+  } catch (err) {
+    return Promise.reject(err);
+  }
   return openDb().then(
     (db) =>
       new Promise<T>((resolve, reject) => {

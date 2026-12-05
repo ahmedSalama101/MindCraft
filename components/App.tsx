@@ -4,7 +4,7 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
-import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, updateDoc, writeDoc } from "@/lib/store";
+import { SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, setStoreUnreadable, storeIsUnreadable, updateDoc, writeDoc } from "@/lib/store";
 import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, NOTE_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
@@ -136,6 +136,9 @@ export default function App() {
         setNotes(WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i })));
         setFolders(["Projects"]);
       } else {
+        // The store may hold a whole notebook this run never read, so the writers are told to refuse
+        // before anything gets the chance to write the empty workspace over it.
+        setStoreUnreadable(true);
         setLoadFailed(true);
         setStorageProblem(outcome.error);
       }
@@ -160,6 +163,16 @@ export default function App() {
     const h = (e: Event) => { e.preventDefault(); setInstallEvt(e); };
     window.addEventListener("beforeinstallprompt", h);
     return () => window.removeEventListener("beforeinstallprompt", h);
+  }, []);
+
+  /** Every writer asks this first. A change made on the screen of a failed start would replace notes this
+   *  run never read, so it is refused with the reason on screen instead of being attempted. Returns the
+   *  sentence it refused with, or null when writing is allowed. */
+  const refuseWrite = useCallback(() => {
+    if (!storeIsUnreadable()) return null;
+    const message = new StoreNotReadable().message;
+    setSave({ state: "error", error: message });
+    return message;
   }, []);
 
   /** Writes the snapshot and records what actually happened. Resolves only once IndexedDB has
@@ -222,6 +235,10 @@ export default function App() {
     setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t));
   }, []);
   const create = (title?: string, folder = "", content?: string): string | null => {
+    // A note that cannot be saved is a note that vanishes on the next reload, so it is not made at all
+    // while the start is failed: the person is told, and the editor never opens on it.
+    const refused = refuseWrite();
+    if (refused) { setToast(refused); return null; }
     const id = uid();
     // The command makes the title unique, seeds the heading from it and reads the clock at the moment it
     // runs, so all three happen in one place and the new note has an undo entry like any other change.
@@ -315,6 +332,8 @@ export default function App() {
     setToast("Trash emptied");
   };
   const restoreVersion = async (at: number) => {
+    const refused = refuseWrite();
+    if (refused) { setToast(refused); return; }
     const cur = notes.find((n) => n.id === activeId);
     if (!cur || revs.noteId !== cur.id) return;
     const rev = revs.list.find((r) => r.at === at);
@@ -340,6 +359,8 @@ export default function App() {
   // compare-and-set, so it never enters the session history. A later undo of an earlier step on this note
   // is therefore refused rather than silently reverting past it.
   const applyEdit = useCallback(async (id: string, seen: AssistSeen, change: (n: Note) => Note) => {
+    const refused = refuseWrite();
+    if (refused) return { ok: false as const, reason: refused };
     try {
       const next = await updateDoc<Workspace>(WORKSPACE_KEY, (cur) =>
         editIfUnchanged(cur ?? { notes, folders }, id, seen, change),
@@ -352,7 +373,7 @@ export default function App() {
       setStorageProblem(describeStorageError(err));
       return { ok: false as const, reason: "The change could not be saved, so nothing was applied." };
     }
-  }, [notes, folders]);
+  }, [notes, folders, refuseWrite]);
 
   const openTitle = (t: string) => { const f = findByTitle(live, t); f ? openNote(f.id) : create(t); };
   const newFolder = () => {
@@ -472,6 +493,8 @@ export default function App() {
   ];
 
   const attachTo = async (id: string, f: File) => {
+    const refused = refuseWrite();
+    if (refused) { setToast(refused); return; }
     // Storing the bytes can fail (a full phone, a browser that refuses storage). Nothing may be written
     // into the note until it has not: a reference to bytes that are not here is a broken note, and the
     // rejection used to escape unhandled, so the person was told nothing at all.
@@ -507,6 +530,10 @@ export default function App() {
     }
   };
   const importAll = async (f: File) => {
+    // An import writes notes and their files. On a failed start it would report notes that are saved
+    // nowhere, so it stops before it touches the device at all.
+    const refused = refuseWrite();
+    if (refused) { alert(refused); return; }
     try {
       if (f.name.endsWith(".md") || f.name.endsWith(".txt")) {
         const text = await f.text();
