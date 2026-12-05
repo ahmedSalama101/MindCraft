@@ -63,6 +63,9 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
    *  the slash is and what has been typed after it, so another line's `/`, or one more character, opens the
    *  menu again: Escape dismisses this command, not the feature. */
   const [slashIdx, setSlashIdx] = useState(0);
+  const [linkCursorState, setLinkCursorState] = useState<{ key: string | null; index: number }>({ key: null, index: 0 });
+  const [linkDismissed, setLinkDismissed] = useState<string | null>(null);
+  const linkRowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
   const [outline, setOutline] = useState(false);
   const [find, setFind] = useState(false);
@@ -88,6 +91,26 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   const before = note.content.slice(0, sel);
   const m = /\[\[([^\]\n|]*)$/.exec(before);
   const suggestions = m ? linkSuggestions(notes, note.id, m[1]) : [];
+  // The menu has a cursor of its own, and the cursor is the selected row, so `aria-selected` is true of
+  // exactly one row and means something. Escape closes the menu for the query that is there now; typing
+  // another character opens it again at the top, which is what a person who dismissed it by accident
+  // expects. The query key carries the caret, because the same text earlier in the note is a different
+  // menu.
+  const linkKey = m ? `${sel}:${m[1]}` : null;
+  const linkOpen = m !== null && linkKey !== linkDismissed && suggestions.length > 0;
+  // A new query is a new menu, so the cursor goes back to the top. Adjusted during render rather than in an
+  // effect: the row the cursor is on is part of what this render shows, and an effect would paint the old
+  // row selected for a frame first.
+  if (linkCursorState.key !== linkKey) setLinkCursorState({ key: linkKey, index: 0 });
+  const linkIdx = linkCursorState.index;
+  const linkCursor = Math.min(linkIdx, Math.max(suggestions.length - 1, 0));
+  const moveLink = (step: number) =>
+    setLinkCursorState((s) => ({ key: s.key, index: (s.index + step + suggestions.length) % suggestions.length }));
+  useEffect(() => {
+    // A cursor that walks off the end of a scrolling row of pills is a cursor nobody can see. `nearest`
+    // keeps the scroll still when the row is already on screen.
+    linkRowRefs.current[linkCursor]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [linkCursor, linkOpen]);
 
   // The `/` menu: only while editing, only at the start of the caret's line, and never once Escape has
   // closed it for the query that is there now. Typing another character opens it again, which is what a
@@ -303,12 +326,21 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
             onKeyDown={(e) => {
               // The `/` menu owns the arrows, Enter and Escape only while it is open, and only while there
               // is something to choose: otherwise a note whose line starts with a slash would stop taking
-              // new lines.
-              if (!slash || !slashList.length) return;
-              if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashList.length); return; }
-              if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return; }
-              if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runSlash(slashList[Math.min(slashIdx, slashList.length - 1)]); return; }
-              if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(typedKey); }
+              // new lines. It is checked first, and it keeps the keys it does not use, because the two
+              // menus are never open on the same caret.
+              if (slash && slashList.length) {
+                if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashList.length); return; }
+                if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return; }
+                if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runSlash(slashList[Math.min(slashIdx, slashList.length - 1)]); return; }
+                if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(typedKey); }
+                return;
+              }
+              // The `[[` menu, on the same terms: only while it is open, and only the keys it uses.
+              if (!linkOpen) return;
+              if (e.key === "ArrowDown") { e.preventDefault(); moveLink(1); return; }
+              if (e.key === "ArrowUp") { e.preventDefault(); moveLink(-1); return; }
+              if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(suggestions[linkCursor]); return; }
+              if (e.key === "Escape") { e.preventDefault(); setLinkDismissed(linkKey); }
             }}
             onPaste={(e) => {
               const files = Array.from(e.clipboardData?.files ?? []);
@@ -354,14 +386,23 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
               ))}
             </div>
           )}
-          {suggestions.length > 0 && (
+          {linkOpen && (
             // Named, because a suggestion pill and a sidebar note row can carry the same title and a reader
-            // (or a test) has to be able to tell which one it is. A group of buttons, not a listbox: these
-            // rows have no keyboard cursor yet, so there is no selection state to report. Keyboard
-            // navigation of this menu is queued as a follow-up.
-            <div role="group" aria-label="Link to a note" className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
-              {suggestions.map((s) => (
-                <button key={s.key} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s)} title={s.hint} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent">{s.label}</button>
+            // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
+            // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
+            // cursor is on, so it reports a state that exists.
+            <div role="listbox" aria-label="Link to a note" className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
+              {suggestions.map((s, i) => (
+                <button
+                  key={s.key}
+                  ref={(el) => { linkRowRefs.current[i] = el; }}
+                  role="option"
+                  aria-selected={i === linkCursor}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pick(s)}
+                  title={s.hint}
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${i === linkCursor ? "bg-accent text-on-accent" : "bg-line text-accent-ink"}`}
+                >{s.label}</button>
               ))}
             </div>
           )}
