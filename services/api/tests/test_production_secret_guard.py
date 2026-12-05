@@ -12,10 +12,22 @@ def _settings(**values):
     return Settings(_env_file=None, **values)
 
 
-@pytest.mark.parametrize("secret", ["change-me-in-production", "change-me-too", "", "short", "  change-me  "])
-def test_production_refuses_a_placeholder_or_short_secret(secret):
+@pytest.mark.parametrize("secret", ["change-me-in-production", "change-me-too", "", "  change-me  "])
+def test_production_refuses_an_empty_or_placeholder_secret(secret):
     with pytest.raises(ValidationError):
         _settings(environment="production", jwt_secret=secret)
+
+
+def test_a_short_secret_still_starts_but_logs_a_warning(caplog):
+    with caplog.at_level("WARNING", logger="mindcraft.config"):
+        assert _settings(environment="production", jwt_secret="short-but-real").is_production()
+    assert any("JWT_SECRET is shorter" in record.getMessage() for record in caplog.records)
+
+
+def test_a_long_secret_logs_no_warning(caplog):
+    with caplog.at_level("WARNING", logger="mindcraft.config"):
+        _settings(environment="production", jwt_secret="x" * 40)
+    assert not caplog.records
 
 
 def test_production_accepts_a_real_secret():

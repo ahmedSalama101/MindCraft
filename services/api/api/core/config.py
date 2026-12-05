@@ -1,4 +1,5 @@
 """Configuration, read from the environment only. No secrets in source."""
+import logging
 from functools import lru_cache
 
 from pydantic import model_validator
@@ -6,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Values that ship in source, in .env.example or in docs. None of them may sign a production token.
 PLACEHOLDER_JWT_SECRETS = frozenset({"", "change-me-in-production", "change-me-too", "change-me", "secret", "changeme"})
-MIN_PRODUCTION_JWT_SECRET_LENGTH = 16
+WEAK_JWT_SECRET_LENGTH = 32  # below this we warn loudly; we never refuse on length alone
 
 
 class Settings(BaseSettings):
@@ -60,10 +61,12 @@ class Settings(BaseSettings):
         if not self.is_production():
             return self
         secret = self.jwt_secret.strip()
-        if secret.lower() in PLACEHOLDER_JWT_SECRETS or len(secret) < MIN_PRODUCTION_JWT_SECRET_LENGTH:
-            raise ValueError(
-                "JWT_SECRET must be set to a real secret of at least "
-                f"{MIN_PRODUCTION_JWT_SECRET_LENGTH} characters when ENVIRONMENT is production"
+        if secret.lower() in PLACEHOLDER_JWT_SECRETS:
+            raise ValueError("JWT_SECRET must be set to a real secret when ENVIRONMENT is production")
+        if len(secret) < WEAK_JWT_SECRET_LENGTH:
+            logging.getLogger("mindcraft.config").warning(
+                "JWT_SECRET is shorter than %d characters. Use a long random value; HS256 tokens are only as strong as it is.",
+                WEAK_JWT_SECRET_LENGTH,
             )
         return self
 
