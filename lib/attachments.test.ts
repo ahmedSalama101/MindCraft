@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { clearFiles, getFile, listFiles, putFile, remapAttachmentRefs, restoreFile } from "./attachments";
+import { AttachmentTooLarge, MAX_ATTACHMENT_BYTES, clearFiles, getFile, listFiles, putFile, remapAttachmentRefs, restoreFile } from "./attachments";
 
 const bytes = (n: number) => new Uint8Array(Array.from({ length: n }, (_, i) => i + 1));
 
@@ -64,5 +64,26 @@ describe("two restores of the same id at the same moment", () => {
     const notes = [{ content: "see attach:file0001" }];
     expect(remapAttachmentRefs(notes, new Map())).toBe(notes);
     expect(remapAttachmentRefs(notes, new Map([["other0009", "fresh0002"]]))[0]).toBe(notes[0]);
+  });
+});
+
+describe("the size a single attachment may be", () => {
+  beforeEach(async () => {
+    await clearFiles();
+  });
+
+  it("takes a file at the limit and refuses one over it, naming the file and the limit", async () => {
+    const atLimit = new File([new Uint8Array(MAX_ATTACHMENT_BYTES)], "at-limit.png", { type: "image/png" });
+    expect((await putFile(atLimit)).name).toBe("at-limit.png");
+
+    const over = new File([new Uint8Array(MAX_ATTACHMENT_BYTES + 1)], "huge.mov", { type: "video/quicktime" });
+    await expect(putFile(over)).rejects.toBeInstanceOf(AttachmentTooLarge);
+    // The message is what a person reads: the file, its size, and the rule.
+    await expect(putFile(over)).rejects.toThrow(/"huge\.mov" is 10\.0 MB, and a single file can be at most 10 MB/);
+  });
+
+  it("stores nothing for a file it refused", async () => {
+    await expect(putFile(new File([new Uint8Array(MAX_ATTACHMENT_BYTES + 1)], "huge.mov", { type: "video/quicktime" }))).rejects.toBeInstanceOf(AttachmentTooLarge);
+    expect(await listFiles()).toEqual([]);
   });
 });

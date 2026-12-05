@@ -3,7 +3,7 @@ import type { Note } from "@/lib/notes";
 import { renameLinks } from "@/lib/links";
 import { MemoryQueue, type OperationKind } from "./queue";
 import { createSession, type SessionChange } from "./session";
-import { appendCapture, createFolder, createNote, moveNote, renameNote, textEdit, wrapSelection } from "./note-commands";
+import { appendCapture, appendToNote, createFolder, createNote, moveNote, renameNote, textEdit, wrapSelection } from "./note-commands";
 import type { CommandCall, NotesState } from "./types";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Alpha", folder: "", content: "# Alpha\n\nhello world", created: 1, updated: 1, ...over });
@@ -133,7 +133,7 @@ describe("the rename seam", () => {
   it("does not offer note.rename without a link rule", () => {
     const h = harness();
     expect(h.session.commands().some((c) => c.id === "note.rename")).toBe(false);
-    expect(h.session.commands()).toHaveLength(14);
+    expect(h.session.commands()).toHaveLength(15);
     const out = h.session.run(renameNote({ noteId: "a1", title: "Beta", at: 1 }));
     expect(out.ok).toBe(false);
   });
@@ -146,7 +146,7 @@ describe("the rename seam", () => {
         return content.replaceAll(`[[${from}]]`, `[[${to}]]`);
       },
     });
-    expect(h.session.commands()).toHaveLength(15);
+    expect(h.session.commands()).toHaveLength(16);
     const out = h.session.run(renameNote({ noteId: "a1", title: "Alpha Prime", at: 1 }));
     expect(out.ok).toBe(true);
     expect(calls).toEqual(["Alpha->Alpha Prime"]);
@@ -261,5 +261,22 @@ describe("work a commit does not have to do", () => {
     expect(ok).toBe(true);
     expect(h.state().notes.find((n) => n.id === "n0")?.content).toBe("hello");
     expect(serialized).toBe(0);
+  });
+});
+
+describe("undo after an attachment", () => {
+  it("takes the appended reference back out through a session, not only through the registry", () => {
+    // The registry-level round trip already passes. This is the app's shape: a state the session reads,
+    // a commit it writes, and undo asked for afterwards, which is what the Undo button and the keyboard
+    // binding both do.
+    const h = harness();
+    const before = h.state().notes[0].content;
+    const applied = h.session.run(appendToNote({ noteId: "a1", text: "\n![](attach:file0001)\n" }));
+    expect(applied.ok).toBe(true);
+    expect(h.state().notes[0].content).toContain("attach:file0001");
+    expect(h.session.canUndo()).toBe(true);
+    const undone = h.session.undo();
+    expect(undone.ok, `undo refused: ${undone.ok ? "" : undone.reason}`).toBe(true);
+    expect(h.state().notes[0].content).toBe(before);
   });
 });

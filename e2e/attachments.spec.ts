@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, scriptDialogs, uniqueTitle } from "./helpers";
+import { newNote, openApp, readStoredFiles, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace } from "./helpers";
 
 /**
  * An attachment is two writes: the bytes into their own database, then a reference to them in the note.
@@ -9,6 +9,135 @@ import { newNote, openApp, scriptDialogs, uniqueTitle } from "./helpers";
  * simply did not appear and nothing said why.
  */
 test.describe("attachments", () => {
+  test("a paste that carries text and a file keeps both", async ({ page }) => {
+    // Copying from a document or a chat app gives text and an image together. Taking the paste over
+    // whenever a file was present threw the text away.
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Mixed clipboard");
+    await newNote(page, title, `# ${title}\n\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.setData("text/plain", "pasted words");
+      transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "mixed.png", { type: "image/png" }));
+      const target = document.querySelector("textarea")!;
+      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+    });
+
+    await waitForWorkspace(
+      page,
+      (workspace) => workspace.notes.some((note) => note.title === title && /attach:[A-Za-z0-9_-]+/.test(note.content)),
+      "the file from a mixed paste, attached",
+    );
+    // The text is the browser's own paste, so it lands where the caret was; the attachment follows it.
+    const workspace = await readWorkspace(page);
+    const note = workspace.notes.find((n) => n.title === title);
+    expect(note?.content, "the text from the same clipboard must not be thrown away").toContain("pasted words");
+  });
+
+  test("a file over the limit is named, and the file beside it still attaches", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("One file too large");
+    await newNote(page, title, `# ${title}\n\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.evaluate(() => {
+      const transfer = new DataTransfer();
+      // 11 MB is over the 10 MB a single file may be; the small one beside it is not.
+      transfer.items.add(new File([new Uint8Array(11 * 1024 * 1024)], "huge.mov", { type: "video/quicktime" }));
+      transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "small.png", { type: "image/png" }));
+      const target = document.querySelector("textarea")!;
+      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+    });
+
+    await waitForWorkspace(
+      page,
+      (workspace) => workspace.notes.some((note) => note.title === title && /attach:[A-Za-z0-9_-]+/.test(note.content)),
+      "the file that fits, attached",
+    );
+    const stored = await readStoredFiles(page);
+    expect(stored.map((f) => f.name), "the file over the limit is not stored").not.toContain("huge.mov");
+    expect(stored.map((f) => f.name), "the file beside it is").toContain("small.png");
+    // And the person is told which file, and why.
+    await expect(page.getByText(/huge\.mov/)).toBeVisible();
+  });
+
+  test("undo takes the attachment reference back out, and leaves the bytes where they are", async ({ page }) => {
+    // Through the command layer, so the reference is one more thing Undo can take back with everything
+    // else. The bytes stay: they are unreferenced, not lost, and removing them is how an undo would turn
+    // into data loss.
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Undo an attachment");
+    await newNote(page, title, `# ${title}\n\nbefore\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "undo.png", { type: "image/png" }));
+      const target = document.querySelector("textarea")!;
+      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+    });
+    await waitForWorkspace(
+      page,
+      (workspace) => workspace.notes.some((note) => note.title === title && /attach:[A-Za-z0-9_-]+/.test(note.content)),
+      "the reference in the note",
+    );
+
+    // The autosave's "Saved" lands a moment after the paste and re-renders the toolbar; clicking through
+    // that re-render loses the click, which is what made this look like a broken undo.
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await page.waitForTimeout(300);
+    // Through the command palette, which is where undo actually lives: the only Undo button on screen is
+    // the one in the toast bar, and a successful attach shows no toast.
+    // The keyboard binding, from outside the textarea: inside it the browser's own undo owns the key.
+    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("Control+z");
+    await waitForWorkspace(
+      page,
+      (workspace) => workspace.notes.some((note) => note.title === title && !/attach:/.test(note.content)),
+      "the note without the reference, after undo",
+    );
+    expect((await readStoredFiles(page)).map((f) => f.name), "the bytes are unreferenced, not gone").toContain("undo.png");
+  });
+
+  test("a screenshot pasted into the editor is attached to the note", async ({ page }) => {
+    // The gesture the plan names: on a phone the file picker is three taps away, and a screenshot is
+    // already on the clipboard. Paste and drop both hand the editor a File, and neither was handled.
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Pasted screenshot");
+    await newNote(page, title, `# ${title}\n\nbefore\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await body.evaluate((el) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "shot.png", { type: "image/png" }));
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+    });
+
+    await waitForWorkspace(
+      page,
+      (workspace) => workspace.notes.some((note) => note.title === title && /!\[\]\(attach:[A-Za-z0-9_-]+\)/.test(note.content)),
+      "the pasted screenshot referenced from the note",
+    );
+    const files = await readStoredFiles(page);
+    expect(files.map((f) => f.name), "the bytes are on the device, not only the reference").toContain("shot.png");
+    // And the note holds a reference to a file that exists: the same id, not a dangling one.
+    const workspace = await readWorkspace(page);
+    const note = workspace.notes.find((n) => n.title === title);
+    const referenced = note?.content.match(/attach:([A-Za-z0-9_-]+)/)?.[1];
+    expect(referenced, "the note references a stored file").toBeTruthy();
+    expect(files.map((f) => f.id)).toContain(referenced);
+  });
+
   test("a file that cannot be stored is reported and never referenced by the note", async ({ page }) => {
     await page.addInitScript(() => {
       const original = IDBObjectStore.prototype.put as (...args: unknown[]) => IDBRequest;

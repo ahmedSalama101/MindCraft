@@ -43,12 +43,28 @@ function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T
 
 const newId = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 20) : Math.random().toString(36).slice(2, 14) + Date.now().toString(36));
 
+/** The most a single file may add to a note. A note's bytes live in this browser's database next to the
+ *  notes themselves, and a phone's quota is not large: a 25 MB video picked from the camera roll would
+ *  take the whole notebook's room and fail every later save. One constant, named here so the message and
+ *  the check cannot drift apart. */
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+/** A file the note cannot take, with the sentence a person can act on. Thrown rather than returned so a
+ *  caller cannot forget to check it: the loop that attaches several files catches it per file. */
+export class AttachmentTooLarge extends Error {
+  constructor(name: string, size: number) {
+    super(`"${name}" is ${(size / 1_048_576).toFixed(1)} MB, and a single file can be at most ${MAX_ATTACHMENT_BYTES / 1_048_576} MB.`);
+    this.name = "AttachmentTooLarge";
+  }
+}
+
 /** Blob URLs for every stored file, kept in memory so markdown rendering stays synchronous. */
 const urls = new Map<string, string>();
 
 export const urlFor = (id: string) => urls.get(id) ?? "";
 
 export async function putFile(f: File): Promise<Attachment> {
+  if (f.size > MAX_ATTACHMENT_BYTES) throw new AttachmentTooLarge(f.name, f.size);
   const rec = { id: newId(), name: f.name.slice(0, 200), type: f.type || "application/octet-stream", size: f.size, blob: f };
   await tx("readwrite", (s) => s.put(rec));
   urls.set(rec.id, URL.createObjectURL(f));

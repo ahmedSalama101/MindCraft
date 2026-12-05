@@ -30,7 +30,7 @@ import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { type Theme, applyTheme, legacyTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
-import { allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
+import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
@@ -38,7 +38,7 @@ import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
 import { createSession } from "@/lib/commands/session";
-import { appendCapture, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
+import { appendCapture, appendToNote, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
 import { labelFor, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
 
@@ -608,24 +608,41 @@ export default function App() {
     { id: "trash", label: `Trash (${trashed.length})`, hint: "deleted notes", run: () => { setTrashOpen(true); setOpen(false); setTab("notes"); } },
   ];
 
-  const attachTo = async (id: string, f: File) => {
+  const attachTo = async (id: string, files: File[]) => {
     const refused = refuseWrite();
     if (refused) { setToast(refused); return; }
     // Storing the bytes can fail (a full phone, a browser that refuses storage). Nothing may be written
     // into the note until it has not: a reference to bytes that are not here is a broken note, and the
     // rejection used to escape unhandled, so the person was told nothing at all.
-    let a: Awaited<ReturnType<typeof putFile>>;
-    try {
-      a = await putFile(f);
-    } catch (err) {
-      setStorageProblem(describeStorageError(err));
-      setToast(`"${f.name}" could not be attached, so the note was left as it was.`);
-      return;
+    // A paste or a drop can carry several files, so each is stored on its own: one file that cannot be
+    // stored does not take the others with it, and it is named in the message that says so.
+    const parts: string[] = [];
+    const failed: string[] = [];
+    const tooLarge: string[] = [];
+    for (const f of files) {
+      let a: Awaited<ReturnType<typeof putFile>>;
+      try {
+        a = await putFile(f);
+      } catch (err) {
+        // A file that is too large is a rule, not a broken device: it is named with its size and the
+        // limit, and the files beside it in the same paste still attach.
+        if (err instanceof AttachmentTooLarge) { tooLarge.push(err.message); continue; }
+        setStorageProblem(describeStorageError(err));
+        failed.push(f.name);
+        continue;
+      }
+      const isImg = (f.type || "").startsWith("image/");
+      const ref = "attach:" + a.id;
+      parts.push(isImg ? "\n![](" + ref + ")\n" : "\n[" + a.name.replace(/[\[\]]/g, "") + "](" + ref + ")\n");
     }
-    const isImg = (f.type || "").startsWith("image/");
-    const ref = "attach:" + a.id;
-    const md = isImg ? "\n![](" + ref + ")\n" : "\n[" + a.name.replace(/[\[\]]/g, "") + "](" + ref + ")\n";
-    setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, content: n.content.replace(/\s+$/, "") + md, updated: Date.now() } : n)));
+    const said = [...tooLarge, ...(failed.length ? [failed.length === 1 ? `"${failed[0]}" could not be attached.` : `${failed.length} files could not be attached: ${failed.join(", ")}.`] : [])];
+    if (said.length) setToast(said.join(" "));
+    if (!parts.length) return;
+    // Through the command layer, so the reference is one more thing Undo can take back with everything
+    // else. The bytes stay in the file store when an undo removes the reference: they are unreferenced,
+    // not lost, and dropping them here is how an undo would become data loss.
+    const out = session.run(appendToNote({ noteId: id, text: parts.join(""), at: Date.now() }));
+    if (!out.ok) setToast(out.reason);
   };
 
   async function exportAll() {
@@ -1045,7 +1062,7 @@ export default function App() {
           <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross}
-            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(f) => attachTo(active.id, f)} />
+            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}
