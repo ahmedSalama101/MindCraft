@@ -305,3 +305,85 @@ export function restoreLayout(model: GraphModel): boolean {
 export function forgetLayout(): void {
   cachedLayout = null;
 }
+
+/** The notes within `depth` links of one note, or the whole model when there is no root or no depth.
+ *
+ *  A global graph at 2,000 notes is a hairball: everything is connected to everything through one or two
+ *  notes, so the picture stops saying anything. The local view is the one that answers "what is around
+ *  this note", and it is also an order of magnitude cheaper to lay out.
+ *
+ *  The walk is undirected - a note that links here is as much a neighbour as one this note links to - and
+ *  it shares the node objects with the full model, so a node that was already on screen stays where it
+ *  was instead of jumping when the depth changes.
+ */
+export function localGraph(model: GraphModel, rootId: string | null, depth: number): GraphModel {
+  if (!rootId || depth <= 0) return model;
+  const byId = new Map(model.nodes.map((n) => [n.id, n]));
+  if (!byId.has(rootId)) return model;
+  const neighbours = new Map<string, string[]>();
+  const link = (from: string, to: string) => {
+    const list = neighbours.get(from);
+    if (list) list.push(to);
+    else neighbours.set(from, [to]);
+  };
+  for (const [a, b] of model.edges) {
+    link(a.id, b.id);
+    link(b.id, a.id);
+  }
+  const seen = new Set<string>([rootId]);
+  let frontier = [rootId];
+  for (let step = 0; step < depth && frontier.length; step++) {
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const other of neighbours.get(id) ?? []) {
+        if (seen.has(other)) continue;
+        seen.add(other);
+        next.push(other);
+      }
+    }
+    frontier = next;
+  }
+  return {
+    nodes: model.nodes.filter((n) => seen.has(n.id)),
+    edges: model.edges.filter(([a, b]) => seen.has(a.id) && seen.has(b.id)),
+    // The heat belongs to the full layout, not to the view of it: switching depth must not reset it.
+    alpha: model.alpha,
+  };
+}
+
+/** Where the canvas is looking: a scale and a translation, both in screen pixels from the centre.
+ *  `screen = centre + pan + world * zoom`, which is the whole of the transform the canvas applies. */
+export type GraphView = { zoom: number; panX: number; panY: number };
+
+export const ZOOM_MIN = 0.2;
+export const ZOOM_MAX = 3;
+export const VIEW_DEFAULTS: GraphView = { zoom: 1, panX: 0, panY: 0 };
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** Zoom about a point given relative to the centre of the canvas, so the note under the fingers stays
+ *  under the fingers instead of sliding away as the scale changes. */
+export function zoomAt(view: GraphView, factor: number, at: { x: number; y: number }): GraphView {
+  const zoom = clamp(view.zoom * factor, ZOOM_MIN, ZOOM_MAX);
+  const k = zoom / view.zoom;
+  return { zoom, panX: at.x - (at.x - view.panX) * k, panY: at.y - (at.y - view.panY) * k };
+}
+
+/** The view that fits every node in the canvas, with a margin so a node's circle and label are not cut
+ *  off at the edge. */
+export function fitView(nodes: readonly GraphNode[], width: number, height: number, padding = 40): GraphView {
+  if (!nodes.length || width <= 0 || height <= 0) return { ...VIEW_DEFAULTS };
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of nodes) {
+    if (n.x < minX) minX = n.x;
+    if (n.x > maxX) maxX = n.x;
+    if (n.y < minY) minY = n.y;
+    if (n.y > maxY) maxY = n.y;
+  }
+  const spanX = Math.max(1, maxX - minX) + padding * 2;
+  const spanY = Math.max(1, maxY - minY) + padding * 2;
+  const zoom = clamp(Math.min(width / spanX, height / spanY), ZOOM_MIN, ZOOM_MAX);
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  return { zoom, panX: -cx * zoom, panY: -cy * zoom };
+}
