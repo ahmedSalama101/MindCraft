@@ -103,6 +103,35 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
     },
 
     {
+      id: "note.duplicate",
+      label: "Duplicate note",
+      labelFor: (state, args) => {
+        const title = state.notes.find((n) => n.id === str(args, "noteId"))?.title;
+        return title ? `Duplicate "${title}"` : "Duplicate note";
+      },
+      args: { noteId: "string", id: "string", at: "number" },
+      precheck(state, args) {
+        const note = state.notes.find((n) => n.id === str(args, "noteId"));
+        if (!note) return "That note is not here any more.";
+        if (isTrashed(note)) return "That note is in the Trash. Restore it first.";
+        if (state.notes.some((n) => n.id === str(args, "id"))) return "A note with that id already exists.";
+        return null;
+      },
+      // A copy is a creation, not an edit of the original: the new note gets its own id, its own
+      // timestamps and a title that does not collide. Everything a person can see is carried over,
+      // including the folder, so a duplicate lands beside the note it came from.
+      apply(state, args) {
+        const at = num(args, "at");
+        const src = mustFind(state, str(args, "noteId"));
+        const title = uniqueTitle(liveNotes(state), `${src.title} copy`);
+        const note: Note = { ...src, id: str(args, "id"), title, created: at, updated: at };
+        return withNotes(state, [note, ...state.notes]);
+      },
+      // One step, one undo: the snapshot covers the note that did not exist, so undo removes it and
+      // redo puts the same bytes back.
+      affected: (_state, args) => [str(args, "id")],
+    },
+    {
       id: "text.edit",
       label: "Edit note",
       // `updated` is optional and only ever set by an inverse, so undo can restore the note's timestamp
@@ -480,6 +509,8 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
  * names are checked where they are written instead of at the dispatcher. */
 export const createNote = (a: { id: string; title: string; folder?: string; content?: string; at?: number }): CommandCall =>
   ({ id: "note.create", args: { ...a } });
+export const duplicateNote = (a: { noteId: string; id: string; at?: number }): CommandCall =>
+  ({ id: "note.duplicate", args: { ...a } });
 export const textEdit = (a: { noteId: string; content: string; at?: number; updated?: number }): CommandCall =>
   ({ id: "text.edit", args: { ...a } });
 export const renameNote = (a: { noteId: string; title: string; at?: number }): CommandCall =>

@@ -4,7 +4,7 @@ import { createHistory, record } from "./history";
 import { createRegistry, redoLast, undoLast } from "./registry";
 import { isDeleted } from "@/lib/notes";
 import {
-  appendCapture, appendToNote, createFolder, createNote, deleteNote, fromTemplate, insertText, moveNote, noteCommands,
+  appendCapture, appendToNote, createFolder, createNote, deleteNote, duplicateNote, fromTemplate, insertText, moveNote, noteCommands,
   prefixLine, renameNote, replaceAcrossNotes, replaceAllInNote, replaceInNote, restoreFromTrash, textEdit,
   wrapSelection,
 } from "./note-commands";
@@ -44,6 +44,49 @@ const roundTrip = (state: NotesState, call: CommandCall) => {
   if (!undone.ok) throw new Error(`expected ${call.id} to undo: ${undone.reason}`);
   return { applied: applied.state, undone: undone.state, history: undone.history };
 };
+
+describe("note.duplicate", () => {
+  it("copies the note under a new id, with its own title and timestamps", () => {
+    const out = dispatch(base(), duplicateNote({ noteId: "a1", id: "d4", at: 700 }));
+    const copy = out.state.notes[0];
+    expect(copy.id).toBe("d4");
+    expect(copy.title).toBe("Alpha copy");
+    expect(copy.content).toBe(alpha.content);
+    expect(copy.folder).toBe("");
+    expect(copy.created).toBe(700);
+    expect(copy.updated).toBe(700);
+  });
+
+  it("makes the copy's title unique when one is already taken", () => {
+    const taken: NotesState = { ...base(), notes: [...base().notes, mk({ id: "x1", title: "Alpha copy" })] };
+    const out = dispatch(taken, duplicateNote({ noteId: "a1", id: "d4", at: 700 }));
+    expect(out.state.notes[0].title).toBe("Alpha copy 2");
+  });
+
+  it("keeps the folder, so the copy lands beside the note it came from", () => {
+    const out = dispatch(base(), duplicateNote({ noteId: "b2", id: "d4", at: 700 }));
+    expect(out.state.notes[0].folder).toBe("Projects");
+  });
+
+  it("is one history step, and undo removes only the copy", () => {
+    const before = base();
+    const { applied, undone } = roundTrip(before, duplicateNote({ noteId: "a1", id: "d4", at: 700 }));
+    expect(applied.notes).toHaveLength(before.notes.length + 1);
+    expect(JSON.stringify(undone)).toBe(JSON.stringify(before));
+  });
+
+  it("refuses a note that is in the trash", () => {
+    const trashed: NotesState = { ...base(), notes: base().notes.map((n) => (n.id === "a1" ? { ...n, deletedAt: 5 } : n)) };
+    const out = liveRegistry.dispatch(trashed, duplicateNote({ noteId: "a1", id: "d4", at: 700 }));
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.reason).toMatch(/Trash/);
+  });
+
+  it("refuses an id that is already here", () => {
+    expect(registry.dispatch(base(), duplicateNote({ noteId: "a1", id: "b2", at: 700 })).ok).toBe(false);
+  });
+});
 
 describe("note.create", () => {
   it("puts the new note first, with the heading seeded from the title", () => {
@@ -488,6 +531,7 @@ describe("every registered command", () => {
     { name: "note.rename", call: renameNote({ noteId: "a1", title: "Alpha Prime", at: 100 }) },
     { name: "note.move", call: moveNote({ noteId: "a1", folder: "Templates", at: 100 }) },
     { name: "folder.create", call: createFolder({ name: "Work", at: 100 }) },
+    { name: "note.duplicate", call: duplicateNote({ noteId: "a1", id: "c3", at: 100 }) },
     { name: "note.fromTemplate", call: fromTemplate({ id: "c3", templateId: "t9", title: "Plan", at: 100 }) },
     { name: "capture.append", call: appendCapture({ noteId: "a1", text: "note to self", at: 100 }) },
     { name: "text.insert", call: insertText({ noteId: "a1", index: 3, text: "inserted ", at: 100 }) },

@@ -27,6 +27,8 @@ import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, NOTE_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
 import { linkTargets, renameLinks } from "@/lib/links";
+import { duplicateNote } from "@/lib/commands/note-commands";
+import { downloadNote } from "@/lib/export-note";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { type Theme, applyAccent, applyTheme, legacyTheme } from "@/lib/theme";
@@ -40,6 +42,7 @@ import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions,
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
+import NoteMenu, { type NoteMenuItem } from "./NoteMenu";
 import { createSession } from "@/lib/commands/session";
 import { appendCapture, appendToNote, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
 import { labelFor, resolve } from "@/lib/commands/keymap";
@@ -161,6 +164,10 @@ export default function App() {
   /** Session-only undo history. Each entry holds the notes array from before the operation, so undo
    *  puts the notebook back exactly rather than re-deriving what it should have been. */
   const [toast, setToast] = useState<string | null>(null);
+  /** The note menu: which note, and the row it anchors to and returns focus to. */
+  const [noteMenu, setNoteMenu] = useState<{ id: string; trigger: HTMLElement } | null>(null);
+  /** The note whose version history the menu asked to open, consumed once by the editor. */
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [revs, setRevs] = useState<{ noteId: string; list: Revision[] }>({ noteId: "", list: [] });
   /** The newest snapshot, so a retry re-sends the latest text and not the text of the failed attempt. */
@@ -340,8 +347,43 @@ export default function App() {
     setActiveId(id);
     setOpen(true);
     setTrashOpen(false);
+    // A history request belongs to the note that asked for it. Opening any other note drops it, so the
+    // panel does not open later on a note nobody asked about.
+    setHistoryFor((f) => (f === id ? f : null));
     setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t));
   }, []);
+  const openNoteMenu = useCallback((id: string, trigger: HTMLElement) => {
+    setNoteMenu({ id, trigger });
+  }, []);
+
+  /** What the row menu offers for one note. Every state change goes through the command layer, so each is
+   *  one history step and undoable; open, copy, export and history change no note state and are not. */
+  const menuItems = (n: Note): NoteMenuItem[] => [
+    { id: "open", label: "Open", onSelect: () => openNote(n.id) },
+    { id: "rename", label: "Rename…", onSelect: () => {
+      const t = prompt("Rename note", n.title)?.trim();
+      if (t && t !== n.title) rename(n.id, t);
+    } },
+    { id: "move", label: "Move to folder…", onSelect: () => {
+      const f = prompt(`Folder for "${n.title}" (use / for nested, blank for none)`, n.folder);
+      if (f === null) return;
+      const clean = f.trim().replace(/^\/+|\/+$/g, "");
+      if (clean !== n.folder) patch(n.id, { folder: clean });
+    } },
+    { id: "duplicate", label: "Duplicate", onSelect: () => {
+      const out = session.run(duplicateNote({ noteId: n.id, id: uid(), at: Date.now() }));
+      setToast(out.ok ? `Duplicated "${n.title}"` : out.reason);
+    } },
+    { id: "copy-link", label: "Copy link", onSelect: () => {
+      const write = navigator.clipboard?.writeText(`[[${n.title}]]`);
+      if (!write) { setToast("This browser will not let the app copy to the clipboard."); return; }
+      write.then(() => setToast("Link copied"), () => setToast("Could not copy the link."));
+    } },
+    { id: "export", label: "Export as .md", onSelect: () => downloadNote(n) },
+    { id: "history", label: "Version history", onSelect: () => { setHistoryFor(n.id); openNote(n.id); } },
+    { id: "trash", label: "Move to Trash", danger: true, onSelect: () => remove(n.id) },
+  ];
+
   const create = (title?: string, folder = "", content?: string): string | null => {
     // A note that cannot be saved is a note that vanishes on the next reload, so it is not made at all
     // while the start is failed: the person is told, and the editor never opens on it.
@@ -968,7 +1010,7 @@ export default function App() {
 
   const tree = (
     <div className="flex-1 overflow-auto px-2 pb-4">
-      {live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title)).map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} />)}
+      {live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title)).map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
       {allFolders.map((f) => {
         const depth = f.split("/").length - 1;
         const hidden = [...collapsed].some((c) => f.startsWith(c + "/"));
@@ -981,7 +1023,7 @@ export default function App() {
               <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex-1 truncate rounded-md px-3 py-2.5 text-start text-[15px] font-medium text-dim active:bg-line">{isC ? "▸" : "▾"} {f.split("/").pop()} <span className="text-xs">({items.length})</span></button>
               <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="rounded-md px-3 py-2 text-dim active:bg-line">+</button>
             </div>
-            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} />)}
+            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })}
@@ -1009,7 +1051,7 @@ export default function App() {
   const filteredTree = tagFilter ? (
     <div className="flex-1 overflow-auto px-2 pb-4">
       <p className="px-3 py-2 text-xs text-dim">{tagged.length} note{tagged.length === 1 ? "" : "s"} tagged #{tagFilter}</p>
-      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} />)}
+      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
       {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
     </div>
   ) : tree;
@@ -1111,6 +1153,11 @@ export default function App() {
           onRetry={retrySave}
         />
       )}
+      {noteMenu && (() => {
+        const n = notes.find((x) => x.id === noteMenu.id);
+        if (!n) return null;
+        return <NoteMenu title={n.title} items={menuItems(n)} trigger={noteMenu.trigger} onClose={() => setNoteMenu(null)} />;
+      })()}
       {toast && (
         <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-sm">
           <span className="min-w-0 flex-1 truncate" dir="auto">{toast}</span>
@@ -1186,7 +1233,7 @@ export default function App() {
           <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross}
-            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} onUndo={undoable ? undoLast : undefined} />
+            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}

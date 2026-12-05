@@ -217,3 +217,19 @@ body :focus-visible {
 .prose-md th, .prose-md td { border: 1px solid rgb(var(--hair)); padding: .35rem .6rem; }
 .prose-md img { max-width: 100%; border-radius: 6px; }
 .prose-md .tag { color: rgb(var(--accent-ink)); font-weight: 500; }
+
+/* ---- The note menu (design ruling, 2026-12-05) ------------------------------------------------
+   Overlay shadow and --panel fill, 1px --line edge, 10px radius, 240px fixed width (set in the
+   component), 6px inner padding. Rows: 44px where the pointer is coarse, 36px on a fine pointer,
+   12px inline padding, a 16px icon with a 10px gap. Hover and focus fill --line, which is the one
+   surface that stays visible in both themes; --sunken measures too close to --panel to read. */
+.note-menu { background: rgb(var(--panel)); border: 1px solid rgb(var(--line)); border-radius: 10px; box-shadow: 0 12px 32px rgb(17 21 27 / .18); }
+.note-menu-row { display: flex; align-items: center; gap: 10px; inline-size: 100%; block-size: 36px; padding-inline: 12px; border-radius: 6px; text-align: start; font-size: 14px; }
+@media (pointer: coarse) { .note-menu-row { block-size: 44px; } }
+.note-menu-row:hover, .note-menu-row:focus { background: rgb(var(--line)); outline: none; }
+.note-menu-icon { display: inline-flex; inline-size: 16px; block-size: 16px; flex: none; }
+.note-menu-danger { color: rgb(var(--danger)); }
+
+/* The long press acknowledgement: the row fills --line at 150ms, before the menu opens at 500ms, so a
+   press that is going to become a menu looks different from one that is not. */
+.note-row-pressing { background: rgb(var(--line)); }
