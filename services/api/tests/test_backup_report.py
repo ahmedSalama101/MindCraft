@@ -43,13 +43,25 @@ def test_a_version_4_file_reports_its_history_and_its_preferences():
 
 
 def test_a_file_with_nothing_in_those_fields_reports_nothing():
+    # `null` is how JSON says the file carried nothing there, which is not the same as carrying something
+    # this server cannot read.
     report = not_imported_report({"notes": [], "files": [], "revisions": {}, "settings": None})
     assert report == {"revisions_not_imported": 0, "settings_not_imported": False, "not_imported": []}
 
 
 def test_a_field_in_the_wrong_shape_is_not_silently_treated_as_kept():
     # A history that is a list instead of a map is not something this server stores, and it is not
-    # something it can count either; what it must not do is claim the file had no history.
+    # something it can count either; what it must not do is claim the file had no history. Preferences
+    # that are a string are the same case, and both are named in the report.
     report = not_imported_report({"revisions": [], "settings": "dark"})
-    assert report["not_imported"] == []
+    assert report["not_imported"] == ["version history", "preferences"]
+    assert report["revisions_not_imported"] == 0
+    assert report["settings_not_imported"] is True
+
+
+def test_a_history_with_an_entry_this_server_cannot_read_is_not_kept():
+    # One unreadable entry is history that did not travel, so the report names it even though the count of
+    # entries it could read is zero.
+    report = not_imported_report({"revisions": {"note-1": "not a list"}})
+    assert report["not_imported"] == ["version history"]
     assert report["revisions_not_imported"] == 0

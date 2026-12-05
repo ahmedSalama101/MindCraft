@@ -171,15 +171,23 @@ def not_imported_report(payload: dict) -> dict:
     Counted from the payload rather than assumed from the version number: a version 4 file written by a
     device with no history and default preferences carries both fields and nothing in them, and reporting
     "version history" there would be a claim about a file that has none. A field that is present but not
-    the shape this server expects is still counted as something not kept, never as something kept.
+    the shape this server expects is still something it did not keep, never something it kept: a history
+    that is a list, or preferences that are a string, are reported here even though neither can be counted.
+    `null` is how JSON says the file carried nothing in that place, so it is not reported.
     """
     revisions = payload.get("revisions")
     revisions_not_imported = 0
+    history_present = "revisions" in payload and revisions is not None
     if isinstance(revisions, dict):
-        revisions_not_imported = sum(len(entries) for entries in revisions.values() if isinstance(entries, list))
-    settings_not_imported = isinstance(payload.get("settings"), dict)
+        entries_lists = [entries for entries in revisions.values() if isinstance(entries, list)]
+        revisions_not_imported = sum(len(entries) for entries in entries_lists)
+        # A map this server can count says nothing by itself; a map with an entry it cannot read is history
+        # it did not keep, even when it can count none of it.
+        history_present = revisions_not_imported > 0 or len(entries_lists) != len(revisions)
+    settings = payload.get("settings")
+    settings_not_imported = "settings" in payload and settings is not None
     not_imported: list[str] = []
-    if revisions_not_imported:
+    if history_present:
         not_imported.append("version history")
     if settings_not_imported:
         not_imported.append("preferences")
