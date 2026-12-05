@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  backlinks, editableTitle, extractLinks, findByTitle, migrateBrand, safeFileName, sanitizeFolders, sanitizeNotes, snippet, uid, uniqueTitle,
+  backlinks, editableTitle, extractLinks, findByTitle, migrateBrand, NOTE_LIMIT, safeFileName, sanitizeFolders, sanitizeNotes,
+  sanitizeNotesWithReport, snippet, uid, uniqueTitle,
   type Note,
 } from "./notes";
 
@@ -191,5 +192,30 @@ describe("new note title", () => {
   it("keeps a title the user actually wrote", () => {
     expect(editableTitle("Shopping", "# Shopping\n\n")).toBe("Shopping");
     expect(editableTitle("Untitled", "# Untitled\n\nfirst line the user typed")).toBe("Untitled");
+  });
+});
+
+describe("what a note list refuses, and why", () => {
+  it("names every reason instead of quietly returning fewer notes", () => {
+    const raw = [
+      { id: "aaaa1111", title: "kept", content: "" },
+      "not a note",
+      { id: "bad id!", title: "x" },
+      { id: "bbbb2222", title: "   " },
+      { id: "aaaa1111", title: "duplicate" },
+    ];
+    const { notes, skips, total } = sanitizeNotesWithReport(raw);
+    expect(total).toBe(5);
+    expect(notes.map((n) => n.title)).toEqual(["kept"]);
+    expect(skips.map((s) => s.reason)).toEqual(["not an object", "bad id", "empty title", "duplicate id"]);
+    expect(skips.map((s) => s.index)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("counts the notes past the limit instead of dropping them silently", () => {
+    const raw = Array.from({ length: NOTE_LIMIT + 2 }, (_, i) => ({ id: `note${String(i).padStart(4, "0")}`, title: `n${i}` }));
+    const { notes, skips } = sanitizeNotesWithReport(raw);
+    expect(notes).toHaveLength(NOTE_LIMIT);
+    expect(skips).toHaveLength(2);
+    expect(skips.every((s) => s.reason === "over the limit")).toBe(true);
   });
 });

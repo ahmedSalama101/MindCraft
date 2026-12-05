@@ -84,23 +84,56 @@ const ID_RE = /^[a-z0-9]{4,32}$/i;
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const cleanFolder = (v: unknown) => str(v, 200).replace(/\\/g, "/").split("/").map((x) => x.trim()).filter(Boolean).join("/");
 
-/** Validates untrusted data (storage, imported files). Copies only known fields, so nothing else can ride along. */
-export function sanitizeNotes(raw: unknown): Note[] {
-  if (!Array.isArray(raw)) return [];
+/** Why a note in an untrusted list was not kept. Every skip is named, so an import can say what it did
+ *  not take instead of reporting a smaller number and leaving the person to wonder. */
+export type NoteSkipReason = "not an object" | "bad id" | "empty title" | "duplicate id" | "over the limit";
+export type NoteSkip = { index: number; reason: NoteSkipReason };
+
+export const NOTE_LIMIT = 5000;
+
+/** Validates untrusted data (storage, imported files) and reports what it refused.
+ *  Copies only known fields, so nothing else can ride along. */
+export function sanitizeNotesWithReport(raw: unknown): { notes: Note[]; skips: NoteSkip[]; total: number } {
+  if (!Array.isArray(raw)) return { notes: [], skips: [], total: 0 };
   const seen = new Set<string>();
-  const out: Note[] = [];
-  for (const r of raw.slice(0, 5000)) {
-    if (!r || typeof r !== "object") continue;
+  const notes: Note[] = [];
+  const skips: NoteSkip[] = [];
+  raw.forEach((r, index) => {
+    if (index >= NOTE_LIMIT) {
+      skips.push({ index, reason: "over the limit" });
+      return;
+    }
+    if (!r || typeof r !== "object") {
+      skips.push({ index, reason: "not an object" });
+      return;
+    }
     const o = r as Record<string, unknown>;
     const id = typeof o.id === "string" && ID_RE.test(o.id) ? o.id : "";
     const title = str(o.title, 200).replace(/[\u0000-\u001f]/g, " ").trim();
-    if (!id || !title || seen.has(id)) continue;
+    if (!id) {
+      skips.push({ index, reason: "bad id" });
+      return;
+    }
+    if (!title) {
+      skips.push({ index, reason: "empty title" });
+      return;
+    }
+    if (seen.has(id)) {
+      skips.push({ index, reason: "duplicate id" });
+      return;
+    }
     seen.add(id);
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Date.now());
     const deletedAt = typeof o.deletedAt === "number" && Number.isFinite(o.deletedAt) && o.deletedAt > 0 ? o.deletedAt : undefined;
-    out.push({ id, title, folder: cleanFolder(o.folder), content: str(o.content, 2_000_000), created: n(o.created), updated: n(o.updated), ...(deletedAt ? { deletedAt } : {}) });
-  }
-  return out;
+    notes.push({ id, title, folder: cleanFolder(o.folder), content: str(o.content, 2_000_000), created: n(o.created), updated: n(o.updated), ...(deletedAt ? { deletedAt } : {}) });
+  });
+  return { notes, skips, total: raw.length };
+}
+
+/** Validates untrusted data (storage, imported files). Copies only known fields, so nothing else can
+ *  ride along. Use sanitizeNotesWithReport when the caller has to say what it skipped. */
+export function sanitizeNotes(raw: unknown): Note[] {
+  return sanitizeNotesWithReport(raw).notes;
 }
 export function sanitizeFolders(raw: unknown): string[] {
   return Array.isArray(raw) ? Array.from(new Set(raw.slice(0, 2000).map(cleanFolder).filter(Boolean))) : [];

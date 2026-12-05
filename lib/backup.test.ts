@@ -211,3 +211,25 @@ describe("what an import counts", () => {
     expect(parsed.skippedFiles).toBe(1);
   });
 });
+
+describe("what an import reports about notes", () => {
+  it("says how many notes the file listed and why the rest were not taken", () => {
+    const text = JSON.stringify({
+      app: "mindcraft",
+      version: 3,
+      exported: "2026-12-05T00:00:00.000Z",
+      notes: [
+        { id: "aaaa1111", title: "kept", content: "" },
+        { id: "bad id!", title: "x" },
+        { id: "bbbb2222", title: "" },
+      ],
+      folders: [],
+      files: [],
+      revisions: {},
+    });
+    const parsed = parseBackup(text);
+    expect(parsed.noteCount).toBe(3);
+    expect(parsed.notes).toHaveLength(1);
+    expect(parsed.noteSkips.map((s) => s.reason)).toEqual(["bad id", "empty title"]);
+  });
+});

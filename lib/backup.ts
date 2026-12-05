@@ -1,4 +1,4 @@
-import { type Note, sanitizeNotes, sanitizeFolders } from "./notes";
+import { type Note, type NoteSkip, sanitizeNotesWithReport, sanitizeFolders } from "./notes";
 import { allFiles, blobToBase64 } from "./attachments";
 import { type Revision, sanitizeRevisions } from "./revisions";
 
@@ -61,6 +61,9 @@ export type ParsedBackup = {
   revisions: Record<string, Revision[]>;
   /** Files that were in the backup but could not be used (bad id, no bytes, or too large). */
   skippedFiles: number;
+  /** How many notes the file listed, and why any of them were not taken. */
+  noteCount: number;
+  noteSkips: NoteSkip[];
 };
 
 /** Anything wrong with an imported file, in words a person can read. */
@@ -110,5 +113,15 @@ export function parseBackup(text: string): ParsedBackup {
   // a backup can carry more files than one import reads; the rest are counted, never silently dropped
   if (Array.isArray(d.files)) skippedFiles += Math.max(0, d.files.length - MAX_BACKUP_FILES);
   const revisions = version === 3 ? sanitizeRevisions(d.revisions) : {};
-  return { version, notes: sanitizeNotes(d.notes), folders: sanitizeFolders(d.folders), files, revisions, skippedFiles };
+  const notesReport = sanitizeNotesWithReport(d.notes);
+  return {
+    version,
+    notes: notesReport.notes,
+    noteCount: notesReport.total,
+    noteSkips: notesReport.skips,
+    folders: sanitizeFolders(d.folders),
+    files,
+    revisions,
+    skippedFiles,
+  };
 }
