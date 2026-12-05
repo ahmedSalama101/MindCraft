@@ -1,0 +1,15 @@
+{
+  "name": "duplicate blocks and delete the first",
+  "old": "نص\n\nنص\n",
+  "new": "نص\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": 0
+    }
+  ],
+  "expectIds": [
+    "b1"
+  ],
+  "nextId": 3
+}

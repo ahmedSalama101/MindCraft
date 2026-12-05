@@ -1,0 +1,21 @@
+{
+  "name": "swap alpha and beta",
+  "old": "alpha\n\nbeta\n",
+  "new": "beta\n\nalpha\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": null
+    },
+    {
+      "after": 1,
+      "sameAsOld": 0
+    }
+  ],
+  "expectIds": [
+    "b3",
+    "b1"
+  ],
+  "nextId": 4,
+  "note": "ADR-0008 worked example: the largest match holds one pair, the smallest old index wins, so b1 matches the block now second, the block now first is minted b3, and b2 is retired."
+}

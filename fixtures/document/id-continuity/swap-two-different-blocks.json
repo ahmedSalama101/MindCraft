@@ -1,0 +1,21 @@
+{
+  "name": "swap two different blocks",
+  "old": "# أ\n\n# ب\n",
+  "new": "# ب\n\n# أ\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": null
+    },
+    {
+      "after": 1,
+      "sameAsOld": 0
+    }
+  ],
+  "note": "The ADR tie-break is the lexicographically smallest list of matched pairs, old index first then new: the block that is now second keeps b1 and the block that is now first is minted as b3. Pinned to those values, so a rule that minted b9 would fail.",
+  "expectIds": [
+    "b3",
+    "b1"
+  ],
+  "nextId": 4
+}

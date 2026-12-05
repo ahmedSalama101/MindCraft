@@ -1,0 +1,20 @@
+{
+  "name": "swap two identical blocks",
+  "old": "نص\n\nنص\n",
+  "new": "نص\n\nنص\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": 0
+    },
+    {
+      "after": 1,
+      "sameAsOld": 1
+    }
+  ],
+  "expectIds": [
+    "b1",
+    "b2"
+  ],
+  "nextId": 3
+}

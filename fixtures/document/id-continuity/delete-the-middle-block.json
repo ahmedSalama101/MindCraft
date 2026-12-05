@@ -1,0 +1,20 @@
+{
+  "name": "delete the middle block",
+  "old": "# أ\n\n- بند\n\nنص\n",
+  "new": "# أ\n\nنص\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": 0
+    },
+    {
+      "after": 1,
+      "sameAsOld": 2
+    }
+  ],
+  "expectIds": [
+    "b1",
+    "b3"
+  ],
+  "nextId": 4
+}

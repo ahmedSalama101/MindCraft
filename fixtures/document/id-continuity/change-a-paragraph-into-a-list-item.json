@@ -1,0 +1,15 @@
+{
+  "name": "change a paragraph into a list item",
+  "old": "نص\n",
+  "new": "- نص\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": null
+    }
+  ],
+  "expectIds": [
+    "b2"
+  ],
+  "nextId": 3
+}

@@ -1,0 +1,20 @@
+{
+  "name": "split a paragraph",
+  "old": "نص واحد\n",
+  "new": "نص\n\nواحد\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": 0
+    },
+    {
+      "after": 1,
+      "sameAsOld": null
+    }
+  ],
+  "expectIds": [
+    "b1",
+    "b2"
+  ],
+  "nextId": 3
+}

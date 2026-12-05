@@ -1,0 +1,15 @@
+{
+  "name": "edit a heading",
+  "old": "# عنوان\n",
+  "new": "# عنوان جديد\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": 0
+    }
+  ],
+  "expectIds": [
+    "b1"
+  ],
+  "nextId": 2
+}

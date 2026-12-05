@@ -1,0 +1,15 @@
+{
+  "name": "merge two paragraphs",
+  "old": "نص\n\nواحد\n",
+  "new": "نص واحد\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": 0
+    }
+  ],
+  "expectIds": [
+    "b1"
+  ],
+  "nextId": 3
+}
