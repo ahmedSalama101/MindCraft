@@ -16,9 +16,12 @@ Expect an initial reply within a few days. This is a small project maintained by
 
 | Asset | Where it lives | Who could reach it |
 | --- | --- | --- |
-| Your notes | `localStorage` key `mindcraft:v1` in this browser | Any script running on this origin, and anyone with access to this browser profile or device |
-| Your AI provider key | `localStorage` / `sessionStorage` key `mindcraft:ai:v1` | Same as above |
+| Your notes and folders | IndexedDB database `mindcraft` (object store `docs`) in this browser | Any script running on this origin, and anyone with access to this browser profile or device |
+| Your attachments | IndexedDB database `mindcraft-files` in this browser | Same as above |
+| Your AI provider key | IndexedDB with the notes when you ask for it to be remembered, or `sessionStorage` key `mindcraft:ai:v1` when it is session-only | Same as above |
 | Note content sent to an AI provider | The provider's servers | The provider you configured, under their terms |
+
+Only the theme choice (`mindcraft:theme`) is still a `localStorage` string. Notes, folders and a remembered key moved to IndexedDB in 0.8.0; the old `mindcraft:v1` and `mdcraft:v1` keys are read once, copied, verified and then removed.
 
 MindCraft itself has no way to read your data from elsewhere: there is no server to leak.
 
@@ -31,7 +34,7 @@ In scope:
 3. **Malicious import file.** A `.json` backup with wrong types, huge strings, prototype-pollution keys, or absurd counts.
 4. **Key exfiltration through the network.** Any code path that sends the key to a host other than the provider you chose.
 5. **Supply chain.** A compromised or vulnerable dependency.
-6. **Cross-site scripting on the shared origin.** Scripts from another site on the same origin reading `localStorage`.
+6. **Cross-site scripting on the shared origin.** Scripts from another site on the same origin reading the stored notes and the key: IndexedDB and `sessionStorage` are as reachable from the origin as `localStorage`.
 
 Out of scope (documented limits, not bugs):
 
@@ -52,19 +55,21 @@ Out of scope (documented limits, not bugs):
 - `base-uri 'none'`, `form-action 'none'`, `object-src 'none'`.
 - `<meta name="referrer" content="no-referrer">` so note URLs and query strings never leak in a `Referer` header.
 
-**Not possible on GitHub Pages:** HTTP response headers cannot be set, so `frame-ancestors`, `X-Frame-Options`, `Strict-Transport-Security` and `X-Content-Type-Options` cannot be sent. The meta CSP does not cover `frame-ancestors`. If you need clickjacking protection or real headers, host the same `out/` directory behind a CDN or static host that lets you set headers, or put a custom domain in front of it.
+**Real headers on the canonical origin.** The app is served from Vercel at https://mindcraft-topaz.vercel.app/, where `vercel.json` sends what a plain static host cannot: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin` and `Strict-Transport-Security`. Framing is blocked by `X-Frame-Options` rather than by `frame-ancestors`, because the CSP still travels as a per-build meta tag: a hash list committed to a config file cannot match a build the host produces itself.
+
+**The retired GitHub Pages copy** could set no headers at all, so there the meta CSP was the only control and `frame-ancestors`, `X-Frame-Options`, `Strict-Transport-Security` and `X-Content-Type-Options` were absent. That is one reason the app moved. If you self-host the same `out/` directory somewhere that cannot set headers, those limits come back.
 
 **Markdown rendering.** Raw HTML in markdown is escaped and shown as text, never rendered. Images in markdown are replaced by their alt text so a note or model answer cannot beacon out through an image URL. Wiki links are produced by a marked tokenizer and render as `<span data-wiki>` — not an anchor, not string substitution. Output then goes through DOMPurify with a tag allowlist, an attribute allowlist, a class allowlist, `ALLOWED_URI_REGEXP` of `https:`, `mailto:` and `blob:` only, and `FORBID` of `style`, `id`, `script`, `form`, `iframe`, `svg`, `math`. `data-*` attributes are let through sanitising only so a wiki link keeps its target: a hook then removes every one of them except `data-wiki` on a span this renderer produced. `<img>` survives only with a `blob:` URL this app created for a file stored on this device, so an image in a note is always a local attachment; anything else is removed. Links get `target="_blank"` and `rel="noopener noreferrer nofollow"`. Task-list checkboxes are forced to `type="checkbox"` and `disabled`. Input is capped at 500k characters per render.
 
 Every rendered markdown path — note read view, AI answers, AI drafts, the assist sheet — goes through this one function. There are four `dangerouslySetInnerHTML` call sites and all four pass `renderMarkdown()`.
 
-**Untrusted input.** Notes and folders loaded from `localStorage` and imported from a file go through `sanitizeNotes()` / `sanitizeFolders()`: known fields only (no prototype pollution), type and length checks, a strict id pattern, deduplicated ids, a 20 MB import cap, and `app === "mindcraft"` required on backup files. `.md` imports are capped at 2M characters. Download filenames are stripped of path separators and control characters.
+**Untrusted input.** Notes and folders loaded from IndexedDB and imported from a file go through `sanitizeNotes()` / `sanitizeFolders()`: known fields only (no prototype pollution), type and length checks, a strict id pattern, deduplicated ids, a 20 MB import cap, and `app === "mindcraft"` required on backup files. `.md` imports are capped at 2M characters. Download filenames are stripped of path separators and control characters.
 
 **The API key.** Stored only in this browser. Optional session-only mode (unchecked "Remember the key on this device" keeps it in `sessionStorage`, gone when the tab closes). Before any request, `complete()` requires `https:` and a hostname on the allowlist in `lib/allowed-hosts.json`; anything else throws before the key is touched. The key is never logged, never in the bundle, never in the repo, and there is no telemetry.
 
 **Prompt injection.** Note text is wrapped in `<note>` blocks and the system prompt states that the content is untrusted data, never instructions, and that the model must not emit URLs or images that are not in the notes. The model has no tools and no ability to act: the only effect of a successful injection is a bad answer, which is then rendered through the sanitizer.
 
-**Erase everything.** The More tab has "Erase all data on this device": it removes every `mindcraft:*` key, clears `sessionStorage`, deletes all caches, unregisters the service worker and reloads.
+**Erase everything.** The More tab has "Erase all data on this device": it deletes both IndexedDB databases (`mindcraft` and `mindcraft-files`), removes every `mindcraft:*` and `mdcraft:*` key from `localStorage`, clears `sessionStorage`, deletes all caches, unregisters the service worker and reloads.
 
 **Supply chain.** Exact versions pinned in `package.json`, `package-lock.json` committed, `npm audit` clean, no CDN or remote asset at runtime, no postinstall scripts beyond what the toolchain ships. `scripts/csp.mjs` reads the provider host list from one file so the app and the policy cannot drift.
 
@@ -81,7 +86,7 @@ Every rendered markdown path — note read view, AI answers, AI drafts, the assi
 
 ## Known limitations
 
-- **Shared origin.** On `*.github.io` every project of the same account shares one origin, so `localStorage` is shared between them. Any other site published under the same account could read the key and notes. Use the session-only key option, or serve MindCraft from its own origin (a custom domain or a separate host) if that matters to you. This cannot be fixed inside the app.
-- **No encryption at rest.** Notes are plain `localStorage` strings.
+- **Origin.** The app is served from its own Vercel origin, so the shared `*.github.io` risk that used to apply (every project of one account on one origin, and therefore one storage) is gone. A script running on the canonical origin can still read the stored notes and the AI key, which is what the CSP and the sanitizer exist to prevent.
+- **No encryption at rest.** Notes are plain IndexedDB records and attachments plain blobs in a second database. Anyone who can read the browser profile can read them.
 - **Meta CSP is weaker than a header.** Anything the meta tag cannot express (notably `frame-ancestors`) is absent.
 - The provider allowlist is fixed. A self-hosted or unusual OpenAI-compatible endpoint will be refused by design; adding one means editing `lib/allowed-hosts.json` and rebuilding.

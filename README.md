@@ -2,7 +2,11 @@
 
 A local-first markdown notes app in the spirit of Obsidian. It runs in the browser, installs on your phone as a PWA, works offline, and keeps every note on your own device.
 
-**Live app:** https://ahmedsalama101.github.io/MindCraft/
+**Live app:** https://mindcraft-topaz.vercel.app/ (the canonical origin)
+
+The GitHub Pages copy at `ahmedsalama101.github.io/MindCraft` is retired: it is no longer deployed to and it last
+served v0.7.2, so a link to it is out of date even if it still loads. Anywhere this repository, an older note or an
+issue names the Pages address, the Vercel one above is the real app.
 
 ## What works in v0.9
 
@@ -73,7 +77,9 @@ npm run test       # unit tests (vitest + jsdom + fake-indexeddb)
 npm run lint       # eslint
 ```
 
-For a sub-path deployment such as GitHub Pages: `NEXT_PUBLIC_BASE_PATH=/MindCraft npm run build`.
+The build needs no base path: the canonical origin serves `out/` at the domain root. `NEXT_PUBLIC_BASE_PATH` is
+still supported for hosting the export under a path (the retired GitHub Pages copy used `/MindCraft`); setting it
+on Vercel produces a blank page.
 
 ## Stack
 

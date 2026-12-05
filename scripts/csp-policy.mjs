@@ -1,4 +1,4 @@
-// One source for the security policy, so the meta tag (GitHub Pages) and the HTTP header (Vercel)
+// One source for the security policy, so the meta tag injected into every page and the HTTP header (Vercel)
 // cannot drift apart. Nothing here reads a secret: the provider host list is a public file.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";

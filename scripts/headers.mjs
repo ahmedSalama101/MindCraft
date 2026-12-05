@@ -1,5 +1,5 @@
-// Writes (or checks) vercel.json: the static build settings plus the headers a static host never got to set
-// on GitHub Pages.
+// Writes (or checks) vercel.json: the static build settings plus the headers the retired GitHub Pages copy
+// could not set.
 //
 // The Content-Security-Policy is deliberately NOT here. scripts/csp.mjs injects it into every exported page as
 // a meta tag, in the same build that produced those pages, so the SHA-256 hashes of the inline scripts always

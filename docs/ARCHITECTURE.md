@@ -6,7 +6,7 @@ Where each piece stands:
 
 | Piece | State |
 | --- | --- |
-| Static PWA on GitHub Pages, offline after first load | [EXISTS] |
+| Static PWA on Vercel (the canonical origin), offline after first load | [EXISTS] |
 | Notes, folders, links, tags, search, graph, backup, AI chat | [EXISTS] in the PWA |
 | Unit tests, XSS corpus, lint, dependency audit | [EXISTS] in CI |
 | FastAPI service, Postgres schema, migrations, auth, notes, tags, search, export/import, attachments | [BACKEND ONLY] - tested in CI, called by nothing in the app |
@@ -26,7 +26,7 @@ phone browser
         +-- sessionStorage mindcraft:ai:v1          a key kept for this session only
         +-- service worker public/sw.js    offline app shell
         +-- direct HTTPS to the model provider the user chose
-GitHub Pages serves out/ from the gh-pages branch. No backend.   [EXISTS]
+Vercel serves out/ at the domain root. No backend.   [EXISTS]
 ```
 
 Consequences, deliberate:
@@ -115,7 +115,7 @@ Server: token auth, per-workspace authorization on every query, input validation
 
 ## 8. Deployment
 
-- Now: static build to GitHub Pages. **[EXISTS]**
+- Now: static build to Vercel, the canonical origin. **[EXISTS]**
 - Phase 1: `docker compose up` brings up api plus postgres, runs migrations on start, exposes a health endpoint. Documented in DEPLOYMENT.md. **[PLANNED]**
 - The API image is the same for local and server use; configuration is environment only.
 
