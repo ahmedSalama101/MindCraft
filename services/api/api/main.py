@@ -3,6 +3,7 @@ from fastapi import FastAPI, Request
 
 from api.core.config import get_settings
 from api.core.errors import install_error_handlers
+from api.core.http_security import install_cors, install_security_headers
 from api.core.logging import configure_logging
 from api.routers import attachments, auth, backup, health, notes, search, tags, tokens, workspaces
 
@@ -21,6 +22,10 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
     )
     install_error_handlers(app)
+    # CORS first so a preflight is answered before routing, then the headers every
+    # response carries, including the error responses.
+    install_cors(app, settings)
+    install_security_headers(app, settings)
     app.include_router(health.router, prefix=API_PREFIX, tags=["health"])
     app.include_router(health.root_router, tags=["health"])
     app.include_router(auth.router, prefix=API_PREFIX, tags=["auth"])

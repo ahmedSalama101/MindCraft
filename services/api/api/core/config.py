@@ -16,12 +16,21 @@ class Settings(BaseSettings):
     access_token_ttl_minutes: int = 30
     refresh_token_ttl_days: int = 30
 
+    # The PWA runs on Vercel and calls this API from another origin, so the allowed
+    # origins are configuration, not source. Comma-separated; a trailing slash is ignored.
+    cors_allowed_origins: str = (
+        "https://mindcraft-topaz.vercel.app,http://localhost:3000,http://127.0.0.1:3000"
+    )
+
     storage_backend: str = "local"
     storage_dir: str = "./data/files"
     max_upload_mb: int = 25
 
     ai_provider: str = ""
     ai_api_key: str = ""
+
+    def allowed_origins(self) -> list[str]:
+        return [origin.strip().rstrip("/") for origin in self.cors_allowed_origins.split(",") if origin.strip()]
 
     def is_production(self) -> bool:
         return self.environment.lower() in {"production", "prod"}

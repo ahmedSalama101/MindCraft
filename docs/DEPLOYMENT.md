@@ -32,7 +32,7 @@ curl localhost:8000/health
 Compose services: `api` (FastAPI, uvicorn) and `db` (postgres:16 with pgvector). Migrations run on api start through an entrypoint that waits for the database and applies Alembic.
 
 Environment variables (names fixed by the contract, values never committed):
-`DATABASE_URL`, `JWT_SECRET`, `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL`, `STORAGE_BACKEND` (`local` or `s3`), `STORAGE_DIR`, `MAX_UPLOAD_MB`, `AI_PROVIDER`, `AI_API_KEY`, `LOG_LEVEL`.
+`DATABASE_URL`, `JWT_SECRET`, `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL`, `STORAGE_BACKEND` (`local` or `s3`), `STORAGE_DIR`, `MAX_UPLOAD_MB`, `AI_PROVIDER`, `AI_API_KEY`, `LOG_LEVEL`, and `CORS_ALLOWED_ORIGINS` (comma-separated browser origins allowed to call the API; it defaults to the production site plus localhost).
 
 Health endpoint returns `{status, database, migration}`; a container is only healthy when the database answers and the migration version matches the code.
 
