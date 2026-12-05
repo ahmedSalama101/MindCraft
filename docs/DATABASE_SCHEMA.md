@@ -18,10 +18,14 @@ Rules applied throughout:
 | --- | --- | --- |
 | IndexedDB | `mindcraft` / `docs`, key `workspace` | `{ notes: Note[], folders: string[] }`, `Note = { id, title, folder, content, created, updated }` |
 | IndexedDB | `mindcraft` / `docs`, key `ai` | `{ provider, model, apiKey, baseUrl }`, device only |
+| IndexedDB | `mindcraft` / `settings`, key `prefs` | the device's preferences, one record: `{ schemaVersion: 1, rev, theme, accentHue, uiFontSize, editorFontSize, lineWidth, mono, hotkeys, editor: { mode, spellcheck, toolbar, findMatchCase, findWholeWord, backlinks, outline }, features: { graphLabels, suggestions } }`. Validated on every read; a record that fails validation opens the app on the defaults and says so rather than blocking the open |
 | sessionStorage | `mindcraft:ai:v1` | the same config when "remember" is off, this session only |
-| localStorage | `mindcraft:theme` | `light` or `dark`, read before the first paint |
+| localStorage | `mindcraft:prefs` | the paint-critical preferences mirrored for the first frame: `{ theme, resolvedTheme, accentHue, uiFontSize, editorFontSize, lineWidth }`. Rewritten from the `prefs` record on every load, so it is never the only home of a value |
+| localStorage | `mindcraft:theme` | the theme key older builds wrote; read only when there is no mirror yet |
 | localStorage | `mindcraft:v1`, `mdcraft:v1` | the pre-0.8.0 notebook. Read once, copied into IndexedDB, verified, then removed |
 | IndexedDB | `mindcraft-files` / `files` | `{ id, name, type, size, blob }` |
+
+The database is at version 2. The upgrade to 2 only creates the `settings` store: nothing already stored is touched, so a device that upgrades keeps its notes and gains an empty preferences store. Preferences are written through one transaction with `rev` bumped, so two tabs changing different preferences both land; a whole-record write compares `rev` first and refuses with a conflict instead of overwriting (`lib/settings.ts`). ADR-0012 amendment 1 is the decision behind the separate store.
 
 The server schema below is a superset. Migration from browser to server is an import, not a conversion in place: the JSON backup is read by the API importer, which maps notes and folders onto the tables here.
 
