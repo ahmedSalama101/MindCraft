@@ -206,3 +206,67 @@ export function uniqueTitle(prefix: string): string {
   sequence += 1;
   return `${prefix} ${Date.now().toString(36)}-${sequence}`;
 }
+
+/** An attachment as the device holds it. `bytes` is base64 so two devices can be compared exactly. */
+export type StoredFile = { id: string; name: string; type: string; size: number; bytes: string };
+
+/**
+ * The attachment bytes as they are on the device, from their own IndexedDB database
+ * (`mindcraft-files`). A note only ever stores `attach:<id>`; the bytes are a separate store, and a
+ * backup that loses them leaves a note full of broken references.
+ */
+export async function readStoredFiles(page: Page): Promise<StoredFile[]> {
+  return page.evaluate(async (): Promise<StoredFile[]> => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("mindcraft-files", 1);
+      request.onupgradeneeded = () => {
+        const opened = request.result;
+        if (!opened.objectStoreNames.contains("files")) opened.createObjectStore("files", { keyPath: "id" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const rows = await new Promise<{ id: string; name: string; type: string; size: number; blob: Blob }[]>((resolve, reject) => {
+        const tx = db.transaction("files", "readonly");
+        const get = tx.objectStore("files").getAll();
+        get.onsuccess = () => resolve(get.result as { id: string; name: string; type: string; size: number; blob: Blob }[]);
+        get.onerror = () => reject(get.error);
+      });
+      return await Promise.all(
+        rows.map(async (row) => {
+          const bytes = new Uint8Array(await row.blob.arrayBuffer());
+          let binary = "";
+          for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+          return { id: row.id, name: row.name, type: row.type, size: row.size, bytes: btoa(binary) };
+        }),
+      );
+    } finally {
+      db.close();
+    }
+  });
+}
+
+/** Attaches a file through the editor's paperclip and returns the id the note now references. */
+export async function attachFile(
+  page: Page,
+  file: { name: string; mimeType: string; buffer: Buffer },
+): Promise<string> {
+  const chooserPromise = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach file" }).first().click();
+  const chooser = await chooserPromise;
+  await chooser.setFiles(file);
+  const body = page.getByPlaceholder(/Start writing/);
+  let id = "";
+  await expect
+    .poll(
+      async () => {
+        const match = /attach:([a-z0-9]+)/i.exec(await body.inputValue());
+        id = match?.[1] ?? "";
+        return id;
+      },
+      { message: "the note must reference the file it was given", timeout: 10_000 },
+    )
+    .not.toBe("");
+  return id;
+}
