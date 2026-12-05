@@ -2,13 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   DENSITY_FROM,
   GRAPH_DEFAULTS,
-  REPULSION_MAX,
   RING_RADIUS_MAX,
   type GraphModel,
   type GraphNode,
   buildGraph,
   cacheLayout,
-  densityFor,
+  ringRadiusFor,
   fitView,
   forgetLayout,
   labelledNodes,
@@ -163,61 +162,50 @@ describe("one frame of the simulation", () => {
 
 describe("density, which has to follow the size of the notebook", () => {
   it("leaves a small notebook exactly as it was", () => {
-    // Everything below DENSITY_FROM keeps the ring and the repulsion the picture was tuned against: this
-    // changes what a big graph looks like, not what a small one does.
-    expect(densityFor(10)).toEqual({ ringRadius: 80, repulsion: GRAPH_DEFAULTS.repulsion });
-    expect(densityFor(DENSITY_FROM).repulsion).toBe(GRAPH_DEFAULTS.repulsion);
-    expect(densityFor(1)).toEqual({ ringRadius: 80, repulsion: GRAPH_DEFAULTS.repulsion });
+    // The invariant QA pinned: below DENSITY_FROM nothing about the picture changes, at any size, so a
+    // notebook that looked right before this change still looks right after it.
+    for (const count of [1, 17, 50, 100, 149, DENSITY_FROM]) {
+      expect(ringRadiusFor(count), `${count} notes`).toBe(80);
+    }
   });
 
-  it("grows both with the count, and stops at the caps", () => {
-    const small = densityFor(150);
-    const medium = densityFor(400);
-    const large = densityFor(2000);
-    expect(medium.ringRadius).toBeGreaterThan(small.ringRadius);
-    expect(large.ringRadius).toBeGreaterThan(medium.ringRadius);
-    expect(medium.repulsion).toBeGreaterThan(small.repulsion);
-    // The repulsion reaches its cap before the ring does: doubling it past that is what left a 2,000-note
-    // layout still drifting when its frame budget ran out.
-    expect(large.repulsion).toBe(REPULSION_MAX);
-    expect(densityFor(100_000).ringRadius).toBe(RING_RADIUS_MAX);
-    expect(densityFor(100_000).repulsion).toBe(REPULSION_MAX);
+  it("widens the ring above that size, and stops at the radius known to settle", () => {
+    expect(ringRadiusFor(600)).toBeGreaterThan(80);
+    expect(ringRadiusFor(2000)).toBeGreaterThan(ringRadiusFor(600));
+    expect(ringRadiusFor(5000)).toBe(RING_RADIUS_MAX);
+    expect(ringRadiusFor(100_000)).toBe(RING_RADIUS_MAX);
   });
 
   it("starts a big notebook on the wider ring, not the small one", () => {
     const model = buildGraph(Array.from({ length: 600 }, (_, i) => note(`n${i}`, `N${i}`)));
     const radii = new Set(model.nodes.map((n) => Math.round(Math.hypot(n.x, n.y))));
-    expect(radii).toEqual(new Set([Math.round(densityFor(600).ringRadius)]));
+    expect(radii).toEqual(new Set([Math.round(ringRadiusFor(600))]));
   });
 
-  it("draws a big graph wider than the old fixed repulsion did, and still stops", () => {
-    // The behaviour, not a pixel count: the same 600 notes settle wider with density than without it, and
-    // both runs stop inside the frame budget. The numbers are printed so a change in them is visible.
-    const run = (repulsion: number, count = 600) => {
-      const model = ring(count, densityFor(count).ringRadius);
+  it("draws a big graph wider than the old fixed ring did, and still settles", () => {
+    // The behaviour, not a pixel count: at every size the layout has to stop inside its frame budget - a
+    // mean speed at or below the settle speed, not merely "it ran out of frames" - and it has to end wider
+    // than the 80px seed produced. The numbers are printed so a change in them is visible.
+    const run = (count: number, radius: number) => {
+      const model = ring(count, radius);
       let frames = 0;
-      let stats = stepSimulation(model, { ...GRAPH_DEFAULTS, repulsion });
+      let stats = stepSimulation(model);
       while (frames < GRAPH_DEFAULTS.maxFrames && stats.meanSpeed > GRAPH_DEFAULTS.settleSpeed) {
-        stats = stepSimulation(model, { ...GRAPH_DEFAULTS, repulsion });
+        stats = stepSimulation(model);
         frames++;
       }
       const spread = model.nodes.reduce((sum, n) => sum + Math.hypot(n.x, n.y), 0) / model.nodes.length;
-      return { frames, spread, meanSpeed: stats.meanSpeed };
+      return { count, radius, frames, spread: Math.round(spread), meanSpeed: Number(stats.meanSpeed.toFixed(3)) };
     };
-    const fixed = run(GRAPH_DEFAULTS.repulsion);
-    const scaled = run(densityFor(600).repulsion);
-    console.log("600 notes, fixed:", fixed, "scaled:", scaled);
-    expect(scaled.spread).toBeGreaterThan(fixed.spread);
-    expect(fixed.frames).toBeLessThanOrEqual(GRAPH_DEFAULTS.maxFrames);
-    expect(scaled.frames).toBeLessThanOrEqual(GRAPH_DEFAULTS.maxFrames);
-
-    // The same at the size the graph is built for: the frame budget still stops it, and the picture is
-    // wider than the fixed repulsion made it.
-    const bigFixed = run(GRAPH_DEFAULTS.repulsion, 2000);
-    const bigScaled = run(densityFor(2000).repulsion, 2000);
-    console.log("2000 notes, fixed:", bigFixed, "scaled:", bigScaled);
-    expect(bigScaled.spread).toBeGreaterThan(bigFixed.spread);
-    expect(bigScaled.frames).toBeLessThanOrEqual(GRAPH_DEFAULTS.maxFrames);
+    const rows = [600, 2000, 5000].flatMap((count) => [run(count, 80), run(count, ringRadiusFor(count))]);
+    console.log("ring seed, old then new:", rows);
+    for (const count of [600, 2000, 5000]) {
+      const old = rows.find((r) => r.count === count && r.radius === 80)!;
+      const next = rows.find((r) => r.count === count && r.radius === ringRadiusFor(count))!;
+      expect(next.spread, `${count} notes end wider than the 80px seed`).toBeGreaterThan(old.spread);
+      expect(next.meanSpeed, `${count} notes settle, not merely stop`).toBeLessThanOrEqual(GRAPH_DEFAULTS.settleSpeed);
+      expect(next.frames).toBeLessThan(GRAPH_DEFAULTS.maxFrames);
+    }
   });
 });
 
