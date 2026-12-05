@@ -15,7 +15,7 @@ import {
   SettingsConflict,
   patchSettings,
   readMirror,
-  readSettings,
+  readAndMigrateSettings,
   resetSettings,
   resolveTheme,
   settingsFromMirror,
@@ -29,7 +29,9 @@ import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
 import { linkTargets, renameLinks } from "@/lib/links";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
-import { type Theme, applyTheme, legacyTheme } from "@/lib/theme";
+import { type Theme, applyAccent, applyTheme, legacyTheme } from "@/lib/theme";
+import { accentTokens } from "@/lib/accent";
+import AccentPicker from "./AccentPicker";
 import Palette, { PaletteAction } from "./Palette";
 import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
@@ -95,9 +97,9 @@ async function loadPreferences(): Promise<{ settings: Settings; problems: Settin
   } catch (err) {
     note = `The older preferences on this device could not be moved. ${describeStorageError(err)}`;
   }
-  let read: { settings: Settings; problems: SettingsProblem[]; found: boolean };
+  let read: { settings: Settings; problems: SettingsProblem[]; found: boolean; persistError?: unknown };
   try {
-    read = await readSettings();
+    read = await readAndMigrateSettings();
   } catch (err) {
     const mirror = readMirror();
     return {
@@ -107,7 +109,10 @@ async function loadPreferences(): Promise<{ settings: Settings; problems: Settin
     };
   }
   problems = [...problems, ...read.problems];
-  if (read.found) return { settings: read.settings, problems, note };
+  if (read.found) {
+    if (read.persistError) note = `The preferences were upgraded in memory but the upgrade could not be saved yet, so it will be repeated on the next load. ${describeStorageError(read.persistError)}`;
+    return { settings: read.settings, problems, note };
+  }
   // No record yet: a device that has never changed a preference starts on the defaults, keeping the theme
   // the older build stored and anything the mirror already knows.
   const mirror = readMirror();
@@ -229,6 +234,7 @@ export default function App() {
       setPrefsProblems(loaded.problems);
       setPrefsNote(loaded.note);
       applyTheme(resolveTheme(loaded.settings.theme, devicePrefersDark()));
+      applyAccent(accentTokens(loaded.settings.accentHue, resolveTheme(loaded.settings.theme, devicePrefersDark())));
       writeMirror(toMirror(loaded.settings, devicePrefersDark()));
       loadAllUrls();
       setReady(true);
@@ -524,6 +530,7 @@ export default function App() {
     const next = { ...prefs, theme: mode };
     setPrefs(next);
     applyTheme(resolveTheme(mode, devicePrefersDark()));
+    applyAccent(accentTokens(next.accentHue, resolveTheme(mode, devicePrefersDark())));
     writeMirror(toMirror(next, devicePrefersDark()));
     try {
       const written = await patchSettings(() => ({ theme: mode }));
@@ -548,12 +555,41 @@ export default function App() {
       return;
     }
     const follow = () => {
-      applyTheme(resolveTheme("system", devicePrefersDark()));
+      const resolved = resolveTheme("system", devicePrefersDark());
+      applyTheme(resolved);
+      applyAccent(accentTokens(prefs.accentHue, resolved));
       writeMirror(toMirror(prefs, devicePrefersDark()));
     };
     query.addEventListener("change", follow);
     return () => query.removeEventListener("change", follow);
   }, [prefs]);
+
+  /** The slider paints and mirrors on every step, which costs nothing, and the record is written once, when
+   *  the person lets go (pointer up, key up, or leaving the control). Dragging across the range is up to 360
+   *  steps; it is one write. `pendingHue` is the value not yet written, so a release with nothing new to
+   *  save writes nothing, and a second drag during a slow write is not overwritten by the first one's answer. */
+  const pendingHue = useRef<number | null>(null);
+  const setAccentHue = (hue: number) => {
+    pendingHue.current = hue;
+    const next = { ...prefs, accentHue: hue };
+    setPrefs(next);
+    applyAccent(accentTokens(hue, theme));
+    writeMirror(toMirror(next, devicePrefersDark()));
+  };
+  const commitAccentHue = async () => {
+    const hue = pendingHue.current;
+    if (hue === null) return;
+    pendingHue.current = null;
+    try {
+      const written = await patchSettings(() => ({ accentHue: hue }));
+      // Keep the hue on screen if the person has already moved on; take everything else from the record.
+      setPrefs((cur) => ({ ...written, accentHue: pendingHue.current ?? cur.accentHue }));
+      writeMirror(toMirror({ ...written, accentHue: pendingHue.current ?? written.accentHue }, devicePrefersDark()));
+      setPrefsProblems((p) => p.filter((x) => x.field !== "accentHue"));
+    } catch (err) {
+      setToast(err instanceof SettingsConflict ? err.message : `The accent could not be saved. ${describeStorageError(err)}`);
+    }
+  };
 
   const resetPreferences = async () => {
     if (!confirm("Reset every preference on this device back to the defaults? Your notes are not touched.")) return;
@@ -563,7 +599,9 @@ export default function App() {
       setPrefs(DEFAULT_SETTINGS);
       setPrefsProblems([]);
       setPrefsNote(null);
+      pendingHue.current = null;
       applyTheme(resolveTheme(DEFAULT_SETTINGS.theme, devicePrefersDark()));
+      applyAccent(accentTokens(DEFAULT_SETTINGS.accentHue, resolveTheme(DEFAULT_SETTINGS.theme, devicePrefersDark())));
       writeMirror(toMirror(DEFAULT_SETTINGS, devicePrefersDark()));
       setToast("Preferences reset to the defaults.");
     } catch (err) {
@@ -807,7 +845,9 @@ export default function App() {
       setNotes(nextNotes); setFolders(nextFolders);
       setPrefs(importedPrefs);
       setPrefsProblems(parsed.settingsProblems);
+      pendingHue.current = null;
       applyTheme(resolveTheme(importedPrefs.theme, devicePrefersDark()));
+      applyAccent(accentTokens(importedPrefs.accentHue, resolveTheme(importedPrefs.theme, devicePrefersDark())));
       writeMirror(toMirror(importedPrefs, devicePrefersDark()));
       const skipped = parsed.skippedFiles + (parsed.files.length - restored - keptSeparately);
       const kept = keptSeparately
@@ -1015,6 +1055,9 @@ export default function App() {
         ))}
       </div>
       <p className="mb-3 text-xs text-dim">System follows this device&apos;s light or dark setting, including when it changes.</p>
+
+      <h3 className="mb-2 mt-2 text-xs font-semibold uppercase tracking-wide text-dim">Accent</h3>
+      <AccentPicker hue={prefs.accentHue} theme={theme} onHueChange={setAccentHue} onHueCommit={() => void commitAccentHue()} />
 
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Preferences</h3>
       <div className="mb-3 space-y-2">

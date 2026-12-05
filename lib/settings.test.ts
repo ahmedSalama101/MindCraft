@@ -7,6 +7,7 @@ import {
   parseMirror,
   patchSettings,
   readMirror,
+  readAndMigrateSettings,
   readSettings,
   resolveTheme,
   toMirror,
@@ -14,7 +15,7 @@ import {
   writeMirror,
   writeSettings,
 } from "./settings";
-import { clearDocs } from "./store";
+import { clearDocs, readRecord, updateRecord } from "./store";
 import { resetSettings } from "./settings";
 
 beforeEach(async () => {
@@ -140,7 +141,28 @@ describe("the record in IndexedDB", () => {
 describe("the pre-paint mirror", () => {
   it("holds only the paint-critical values", () => {
     const mirror = toMirror({ ...DEFAULT_SETTINGS, hotkeys: { "note.new": "Mod+N" } });
-    expect(Object.keys(mirror).sort()).toEqual(["accentHue", "editorFontSize", "lineWidth", "resolvedTheme", "theme", "uiFontSize"]);
+    expect(Object.keys(mirror).sort()).toEqual(["accent", "accentHue", "accentInk", "editorFontSize", "lineWidth", "onAccent", "resolvedTheme", "theme", "uiFontSize"]);
+  });
+
+  it("carries the resolved accent tokens, so the first frame has the chosen colour", () => {
+    const mirror = toMirror({ ...DEFAULT_SETTINGS, accentHue: 200 }, true);
+    for (const v of [mirror.accent, mirror.onAccent, mirror.accentInk]) expect(v).toMatch(/^#[0-9a-f]{6}$/);
+    const round = parseMirror(JSON.stringify(mirror));
+    expect(round?.accent).toBe(mirror.accent);
+  });
+
+  it("drops an accent token that is not a hex colour instead of painting with it", () => {
+    const mirror = toMirror(DEFAULT_SETTINGS, true);
+    const parsed = parseMirror(JSON.stringify({ ...mirror, accent: "red; background:url(x)" }));
+    expect(parsed).not.toBeNull();
+    expect(parsed?.accent).toBeUndefined();
+  });
+
+  it("keeps the shipped colour when a version 1 record still holds the 265 placeholder", () => {
+    const { settings } = validateSettings({ schemaVersion: 1, accentHue: 265 });
+    expect(settings.accentHue).toBe(DEFAULT_SETTINGS.accentHue);
+    const chosen = validateSettings({ schemaVersion: 2, accentHue: 265 });
+    expect(chosen.settings.accentHue).toBe(265);
   });
 
   it("resolves `system` against the device, and keeps a chosen theme as it is", () => {
@@ -168,5 +190,37 @@ describe("the pre-paint mirror", () => {
     expect(mirror?.accentHue).toBe(300);
     expect(mirror?.resolvedTheme).toBe("dark");
     expect(localStorage.getItem(MIRROR_KEY)).toBeTruthy();
+  });
+});
+
+describe("an older record is migrated on disk, not only in memory", () => {
+  const putRaw = (value: unknown) => updateRecord<unknown>("settings", "prefs", () => value);
+
+  it("writes a version 1 record back as version 2 with the migrated hue, once", async () => {
+    await putRaw({ schemaVersion: 1, rev: 4, accentHue: 265, theme: "light" });
+    expect((await readSettings()).stale, "readSettings alone does not write").toBe(true);
+    expect(((await readRecord<{ schemaVersion: number }>("settings", "prefs")) as { schemaVersion: number }).schemaVersion).toBe(1);
+
+    const first = await readAndMigrateSettings();
+    expect(first.settings.accentHue).toBe(70);
+    expect(first.settings.theme).toBe("light");
+    const stored = (await readRecord<{ schemaVersion: number; accentHue: number; rev: number }>("settings", "prefs"))!;
+    expect(stored).toMatchObject({ schemaVersion: 2, accentHue: 70, rev: 5 });
+
+    const second = await readAndMigrateSettings();
+    const again = (await readRecord<{ rev: number }>("settings", "prefs"))!;
+    expect(again.rev, "a migrated record is not written again").toBe(5);
+    expect(second.settings.accentHue).toBe(70);
+  });
+
+  it("leaves a version 1 record that holds a real hue at that hue", async () => {
+    await putRaw({ schemaVersion: 1, rev: 1, accentHue: 200 });
+    expect((await readAndMigrateSettings()).settings.accentHue).toBe(200);
+    expect(((await readRecord<{ schemaVersion: number }>("settings", "prefs"))!).schemaVersion).toBe(2);
+  });
+
+  it("does not write when there is no record, or the record is current", async () => {
+    expect((await readAndMigrateSettings()).found).toBe(false);
+    expect(await readRecord("settings", "prefs")).toBeNull();
   });
 });

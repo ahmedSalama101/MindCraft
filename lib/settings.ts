@@ -10,11 +10,12 @@
  *    script reads the mirror. The record in IndexedDB is the source of truth; the mirror is rewritten
  *    from it on every load, so the mirror can never be the only home of a value.
  */
+import { accentTokens } from "./accent";
 import { deleteRecord, readRecord, updateRecord, SETTINGS_STORE } from "./store";
 
 export const SETTINGS_KEY = "prefs";
 /** The record's own version, so a future field can be added without guessing what an older record meant. */
-export const SETTINGS_SCHEMA_VERSION = 1;
+export const SETTINGS_SCHEMA_VERSION = 2;
 /** The synchronous mirror the boot script reads. Only the paint-critical values go in it. */
 export const MIRROR_KEY = "mindcraft:prefs";
 
@@ -56,7 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
   schemaVersion: SETTINGS_SCHEMA_VERSION,
   rev: 0,
   theme: "dark",
-  accentHue: 265,
+  accentHue: 70,
   uiFontSize: 15,
   editorFontSize: 16,
   lineWidth: 720,
@@ -163,17 +164,21 @@ export function validateSettings(raw: unknown): ValidatedSettings {
     }
   }
 
-  const schemaVersion = number(raw.schemaVersion, "schemaVersion", SETTINGS_SCHEMA_VERSION, 0, SETTINGS_SCHEMA_VERSION, problems);
-  if (schemaVersion !== SETTINGS_SCHEMA_VERSION && raw.schemaVersion !== undefined) {
+  const schemaVersion = number(raw.schemaVersion, "schemaVersion", SETTINGS_SCHEMA_VERSION, 0, Number.MAX_SAFE_INTEGER, problems);
+  if (schemaVersion > SETTINGS_SCHEMA_VERSION) {
     problems.push({ field: "schemaVersion", message: `was written by a version this build does not know (${schemaVersion}), so the defaults are being used` });
   }
+  /** Version 1 carried `accentHue: 265` as a placeholder that nothing ever painted with - the app has always
+   *  shown the lime at hue 70.5 (#c5d86d). The picker in version 2 makes the field real, so a record still holding the
+   *  placeholder keeps the colour it has always shown rather than turning purple on upgrade. */
+  const legacyAccent = schemaVersion === 1 && raw.accentHue === 265;
 
   return {
     settings: {
       schemaVersion: SETTINGS_SCHEMA_VERSION,
       rev: number(raw.rev, "rev", 0, 0, Number.MAX_SAFE_INTEGER, problems),
       theme: oneOf(raw.theme, "theme", defaults.theme, ["dark", "light", "system"] as const, problems),
-      accentHue: number(raw.accentHue, "accentHue", defaults.accentHue, 0, 360, problems),
+      accentHue: legacyAccent ? defaults.accentHue : number(raw.accentHue, "accentHue", defaults.accentHue, 0, 360, problems),
       uiFontSize: number(raw.uiFontSize, "uiFontSize", defaults.uiFontSize, 12, 20, problems),
       editorFontSize: number(raw.editorFontSize, "editorFontSize", defaults.editorFontSize, 12, 24, problems),
       lineWidth: number(raw.lineWidth, "lineWidth", defaults.lineWidth, 480, 1200, problems),
@@ -207,11 +212,30 @@ export class SettingsConflict extends Error {
 
 /** The record as stored, validated. `found` is false when there is no record yet, which is not a problem:
  *  a device that has never changed a preference starts on the defaults. */
-export async function readSettings(): Promise<{ settings: Settings; problems: SettingsProblem[]; found: boolean }> {
+export async function readSettings(): Promise<{ settings: Settings; problems: SettingsProblem[]; found: boolean; stale: boolean }> {
   const raw = await readRecord<unknown>(SETTINGS_STORE, SETTINGS_KEY);
   const found = raw !== null && raw !== undefined;
   const { settings, problems } = validateSettings(raw ?? undefined);
-  return { settings, problems, found };
+  // `stale` is a record written by an older schema: validateSettings has migrated it in memory, and the
+  // stored copy still says the old version until something writes it back.
+  const stale = found && isObject(raw) && typeof raw.schemaVersion === "number" && raw.schemaVersion < SETTINGS_SCHEMA_VERSION;
+  return { settings, problems, found, stale };
+}
+
+/** Reads the record and, when it was written by an older schema, writes the migrated copy back, so the
+ *  migration happens once on disk and not on every load. If the write fails the migrated values are still
+ *  returned, and `persistError` carries the failure so the caller can say the upgrade is not saved yet. A
+ *  record that another tab has already moved on is left alone: that write was the newer one. */
+export async function readAndMigrateSettings(): Promise<{ settings: Settings; problems: SettingsProblem[]; found: boolean; persistError?: unknown }> {
+  const read = await readSettings();
+  if (!read.stale) return read;
+  try {
+    const settings = await writeSettings(read.settings, read.settings.rev);
+    return { settings, problems: read.problems, found: true };
+  } catch (err) {
+    if (err instanceof SettingsConflict) return { ...(await readSettings()), persistError: undefined };
+    return { settings: read.settings, problems: read.problems, found: true, persistError: err };
+  }
 }
 
 /** Changes preferences through one transaction: read, change, write, with the revision bumped. Two tabs
@@ -245,6 +269,12 @@ export type PrefsMirror = {
   theme: ThemeMode;
   resolvedTheme: "dark" | "light";
   accentHue: number;
+  /** The three accent tokens, resolved, so the first paint has the chosen colour and not a frame of the
+   *  default. Optional in the type because a mirror written by an older build does not have them, and a
+   *  missing token is one frame of the shipped lime, which is the default anyway. */
+  accent?: string;
+  onAccent?: string;
+  accentInk?: string;
   uiFontSize: number;
   editorFontSize: number;
   lineWidth: number;
@@ -257,10 +287,15 @@ export function resolveTheme(mode: ThemeMode, prefersDark: boolean): "dark" | "l
 }
 
 export function toMirror(settings: Settings, prefersDark = true): PrefsMirror {
+  const resolvedTheme = resolveTheme(settings.theme, prefersDark);
+  const tokens = accentTokens(settings.accentHue, resolvedTheme);
   return {
     theme: settings.theme,
-    resolvedTheme: resolveTheme(settings.theme, prefersDark),
+    resolvedTheme,
     accentHue: settings.accentHue,
+    accent: tokens.accent,
+    onAccent: tokens.onAccent,
+    accentInk: tokens.accentInk,
     uiFontSize: settings.uiFontSize,
     editorFontSize: settings.editorFontSize,
     lineWidth: settings.lineWidth,
@@ -280,10 +315,14 @@ export function parseMirror(raw: string | null): PrefsMirror | null {
     if (resolvedTheme !== "dark" && resolvedTheme !== "light") return null;
     const nums = ["accentHue", "uiFontSize", "editorFontSize", "lineWidth"] as const;
     for (const key of nums) if (typeof parsed[key] !== "number" || !Number.isFinite(parsed[key] as number)) return null;
+    const hex = (value: unknown) => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : undefined;
     return {
       theme,
       resolvedTheme,
       accentHue: parsed.accentHue as number,
+      accent: hex(parsed.accent),
+      onAccent: hex(parsed.onAccent),
+      accentInk: hex(parsed.accentInk),
       uiFontSize: parsed.uiFontSize as number,
       editorFontSize: parsed.editorFontSize as number,
       lineWidth: parsed.lineWidth as number,
