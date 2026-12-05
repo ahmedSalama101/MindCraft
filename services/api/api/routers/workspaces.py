@@ -1,6 +1,7 @@
 """Workspaces. Every route goes through require_workspace() for the ownership check."""
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Response, status
@@ -8,10 +9,18 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.core.deps import Principal, WorkspaceAccess, get_principal, require_workspace
-from api.core.errors import Forbidden
+from api.core.errors import Conflict, Forbidden, NotFound
 from api.db.base import get_session
-from api.db.models import Attachment, Membership, Note, Tag, Workspace
-from api.schemas.auth import WorkspaceCreate, WorkspaceDetail, WorkspaceOut, WorkspacePatch
+from api.db.models import Attachment, Membership, Note, Tag, User, Workspace
+from api.schemas.auth import (
+    MemberAdd,
+    MemberOut,
+    MemberPatch,
+    WorkspaceCreate,
+    WorkspaceDetail,
+    WorkspaceOut,
+    WorkspacePatch,
+)
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -59,6 +68,92 @@ def create_workspace(
         settings=workspace.settings or {},
         created_at=workspace.created_at,
     )
+
+
+def _member_out(user: User, role: str, created_at: datetime) -> MemberOut:
+    return MemberOut(user_id=user.id, email=user.email, display_name=user.display_name, role=role, created_at=created_at)
+
+
+def _owner_count(session: Session, workspace_id: uuid.UUID) -> int:
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(Membership)
+            .where(Membership.workspace_id == workspace_id, Membership.role == "owner")
+        )
+        or 0
+    )
+
+
+@router.get("/{workspace_id}/members", response_model=list[MemberOut])
+def list_members(
+    access: WorkspaceAccess = Depends(require_workspace("viewer")),
+    session: Session = Depends(get_session),
+) -> list[MemberOut]:
+    rows = session.execute(
+        select(User, Membership.role, Membership.created_at)
+        .join(Membership, Membership.user_id == User.id)
+        .where(Membership.workspace_id == access.workspace.id)
+        .order_by(Membership.created_at, User.email)
+    ).all()
+    return [_member_out(user, role, created_at) for user, role, created_at in rows]
+
+
+@router.post("/{workspace_id}/members", response_model=MemberOut, status_code=status.HTTP_201_CREATED)
+def add_member(
+    body: MemberAdd,
+    access: WorkspaceAccess = Depends(require_workspace("owner")),
+    session: Session = Depends(get_session),
+) -> MemberOut:
+    """Membership is by existing account: there is no invitation mail path yet, so the email must belong to a user."""
+    workspace = access.workspace
+    user = session.scalar(select(User).where(User.email == body.email))
+    if user is None:
+        raise NotFound("No account with that email address")
+    existing = session.get(Membership, (workspace.id, user.id))
+    if existing is not None:
+        raise Conflict("That person is already a member of this workspace")
+    membership = Membership(workspace_id=workspace.id, user_id=user.id, role=body.role)
+    session.add(membership)
+    session.commit()
+    session.refresh(membership)
+    return _member_out(user, membership.role, membership.created_at)
+
+
+@router.patch("/{workspace_id}/members/{user_id}", response_model=MemberOut)
+def change_member_role(
+    user_id: uuid.UUID,
+    body: MemberPatch,
+    access: WorkspaceAccess = Depends(require_workspace("owner")),
+    session: Session = Depends(get_session),
+) -> MemberOut:
+    workspace = access.workspace
+    membership = session.get(Membership, (workspace.id, user_id))
+    if membership is None:
+        raise NotFound("That person is not a member of this workspace")
+    if membership.role == "owner" and body.role != "owner" and _owner_count(session, workspace.id) <= 1:
+        raise Conflict("A workspace must keep at least one owner", code="last_owner")
+    membership.role = body.role
+    user = session.get(User, user_id)
+    session.commit()
+    return _member_out(user, membership.role, membership.created_at)
+
+
+@router.delete("/{workspace_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_member(
+    user_id: uuid.UUID,
+    access: WorkspaceAccess = Depends(require_workspace("owner")),
+    session: Session = Depends(get_session),
+) -> Response:
+    workspace = access.workspace
+    membership = session.get(Membership, (workspace.id, user_id))
+    if membership is None:
+        raise NotFound("That person is not a member of this workspace")
+    if membership.role == "owner" and _owner_count(session, workspace.id) <= 1:
+        raise Conflict("A workspace must keep at least one owner", code="last_owner")
+    session.delete(membership)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{workspace_id}", response_model=WorkspaceDetail)

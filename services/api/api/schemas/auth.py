@@ -109,6 +109,28 @@ class WorkspacePatch(BaseModel):
     settings: dict | None = None
 
 
+class MemberAdd(BaseModel):
+    email: str
+    role: str = Field(default="editor", pattern="^(owner|editor|viewer)$")
+
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, value: str) -> str:
+        return normalise_email(value)
+
+
+class MemberPatch(BaseModel):
+    role: str = Field(pattern="^(owner|editor|viewer)$")
+
+
+class MemberOut(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    display_name: str | None
+    role: str
+    created_at: datetime
+
+
 class WorkspaceOut(BaseModel):
     id: uuid.UUID
     name: str
