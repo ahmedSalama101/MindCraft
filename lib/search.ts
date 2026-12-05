@@ -18,7 +18,12 @@ export function parseQuery(q: string): Query {
     const kv = /^([a-z]+):(.*)$/i.exec(tok);
     if (kv && /^(tag|path)$/i.test(kv[1]) && kv[2]) {
       const v = kv[2].replace(/^#/, "").replace(/^["']|["']$/g, "").trim().toLowerCase();
-      if (v) (kv[1].toLowerCase() === "tag" ? tags : paths).push(v);
+      // One entry per tag or path, however many times it is written. `tag:work tag:work` is the same
+      // filter twice, and a list that says "work" twice makes the search box look like it is doing more
+      // than it is (query corpus: tag-operator-deduped).
+      if (v && !(kv[1].toLowerCase() === "tag" ? tags : paths).includes(v)) {
+        (kv[1].toLowerCase() === "tag" ? tags : paths).push(v);
+      }
     } else if (tok.trim()) words.push(tok.toLowerCase());
   }
   return { words, exact, tags, paths };
