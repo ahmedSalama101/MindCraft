@@ -11,6 +11,7 @@ import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
 import { assistRefusal, seenOf, withAssistText, type AssistSeen } from "@/lib/assist";
 import { recordRevision } from "@/lib/revisions";
+import { downloadNote } from "@/lib/export-note";
 import FindBar from "./FindBar";
 import { resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
@@ -42,6 +43,8 @@ type Props = {
   /** Takes back the last command. Optional, and passed only while there is something to take back: a button
    *  that is always there and sometimes does nothing is worse than one that appears when it can act. */
   onUndo?: () => void;
+  /** Opens the version history panel on mount, for the note menu's "Version history" action. */
+  openHistory?: boolean;
 };
 
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
@@ -52,11 +55,11 @@ function Btn({ children, onClick, label }: { children: React.ReactNode; onClick:
   );
 }
 
-export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo }: Props) {
+export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
-  const [hist, setHist] = useState(false);
+  const [hist, setHist] = useState(openHistory ?? false);
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
   /** Which row of the `/` menu is under the arrow keys, and the query Escape closed it for. Keyed by where
@@ -187,10 +190,8 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
     return onApplyEdit(note.id, seen, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
   };
 
-  const download = () => {
-    const blob = new Blob([note.content], { type: "text/markdown" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${safeFileName(note.title)}.md`; a.click(); URL.revokeObjectURL(a.href);
-  };
+  // One export implementation, shared with the note menu in the sidebar.
+  const download = () => downloadNote(note);
 
   // Through the same non-prose mask the link scanner uses: a `#` line inside a fenced code block is code,
   // not a heading, and listing it here was a bug the outline could be jumped to but the note had no such
