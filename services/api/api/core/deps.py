@@ -167,7 +167,7 @@ def require_workspace(min_role: str = "viewer"):
         if ROLE_RANK.get(membership.role, 0) < ROLE_RANK[min_role]:
             raise Forbidden(f"This action needs the {min_role} role")
         needed_scope = ROLE_SCOPE[min_role]
-        if principal.kind == "token" and needed_scope not in principal.scopes:
+        if not has_scope(principal, needed_scope):
             raise Forbidden(f"This token does not have the {needed_scope} scope")
         return WorkspaceAccess(workspace=workspace, role=membership.role, principal=principal)
 
@@ -196,7 +196,7 @@ def require_note(min_role: str = "viewer", *, allow_deleted: bool = False):
         if ROLE_RANK.get(membership.role, 0) < ROLE_RANK[min_role]:
             raise Forbidden(f"This action needs the {min_role} role")
         needed_scope = ROLE_SCOPE[min_role]
-        if principal.kind == "token" and needed_scope not in principal.scopes:
+        if not has_scope(principal, needed_scope):
             raise Forbidden(f"This token does not have the {needed_scope} scope")
         if note.deleted_at is not None and not allow_deleted:
             raise NotFound("Note not found")

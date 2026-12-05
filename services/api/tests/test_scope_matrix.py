@@ -5,7 +5,7 @@ Every cell of every table is one parametrised case. The tables are:
   T1  the scope ladder: actor is the workspace owner, only the token's scope varies (69 cases)
   T2  the role gate: actor is a member, the token holds admin, only the role varies (36 cases)
   T3  minting: what a caller may hand on, and the lifetime cap (15 cases)
-  T4  what a route-level matrix cannot express: two unit tests and three has_scope cases (5 cases)
+  T4  what a route-level matrix cannot express: four route cases and five has_scope cases (9 cases)
 
 The model under test: scopes are one ordered ladder (read < write < admin), a token holding a
 scope holds every scope below it, expansion happens once in the principal, and role and scope
@@ -463,3 +463,17 @@ def test_t4_8_an_unclaimed_session_holds_everything_and_an_unrecognized_claim_ho
     assert unclaimed.scopes == ALL_SCOPES
     bogus = _session_principal(session, create_access_token(owner_id, scopes=["bogus"]))
     assert bogus.scopes == frozenset()
+
+
+def test_t4_9_a_session_token_claiming_read_is_held_to_read_on_the_routes(db_client):
+    """The security repro end to end: a session JWT claiming read can read, but the routes no
+    longer let it past the write and admin scope checks just because it is a session."""
+    from api.core.security import create_access_token
+
+    world = World(db_client)
+    owner_id = db_client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"])).json()["id"]
+    read_session = create_access_token(uuid.UUID(owner_id), scopes=["read"])
+    assert world.call("GET /notes/{N}", read_session).status_code == 200
+    assert world.call("PATCH /notes/{N}", read_session).status_code == 403
+    audit = db_client.get(f"/api/v1/workspaces/{world.workspace}/audit", headers=auth(read_session))
+    assert audit.status_code == 403, audit.text
