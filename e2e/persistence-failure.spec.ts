@@ -129,4 +129,75 @@ test.describe("the last write", () => {
     const reopened = await openNote(page, title);
     await expect(reopened).toHaveValue(edited);
   });
+
+  /**
+   * A start whose read failed has nothing to write back.
+   *
+   * The app could not see what the store holds, so every note on this device is still there and unread.
+   * Writing the empty workspace the failed start left in memory over that store is how a storage
+   * hiccup becomes "his notes are gone", and Retry is the button a person taps right after seeing the
+   * banner. The notes below are the ones that were there before the failed load: they must all still be
+   * on the device afterwards, whatever the person does on the broken screen.
+   */
+  test("a start whose read failed writes nothing over the notes still on the device", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
+    const title = uniqueTitle("Read failed");
+    const content = `# ${title}\n\nwritten while storage worked\n`;
+    await newNote(page, title, content);
+    const before = await readWorkspace(page);
+    expect(before.notes.some((note) => note.title === title), "the note has to be on the device before the failed load").toBe(true);
+
+    // Every read of the workspace throws while this marker is set, which is what a browser refusing
+    // storage looks like from inside the app. The marker lives in sessionStorage so it survives the
+    // reload and can be cleared from the test the moment the failed start is on screen: from then on
+    // the store is readable again, and every read below is the real one.
+    await page.addInitScript(() => {
+      const original = IDBObjectStore.prototype.get as (...args: unknown[]) => IDBRequest;
+      IDBObjectStore.prototype.get = function (this: IDBObjectStore, ...args: unknown[]) {
+        if (this.transaction?.db?.name === "mindcraft" && sessionStorage.getItem("e2e:fail-reads") === "1") {
+          throw new DOMException("The database is being read while it is unavailable.", "InvalidStateError");
+        }
+        return original.apply(this, args);
+      } as typeof IDBObjectStore.prototype.get;
+    });
+    await page.evaluate(() => sessionStorage.setItem("e2e:fail-reads", "1"));
+    await page.reload();
+    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+
+    const problem = page.getByRole("alert").filter({ hasText: "Storage problem" });
+    await expect(problem, "a failed start has to be on screen, not swallowed").toBeVisible();
+    await page.evaluate(() => sessionStorage.removeItem("e2e:fail-reads"));
+
+    // Retry is the obvious thing to tap, and there is nothing to retry: the change it would write is
+    // the empty workspace the failed start left in memory, over a store it never managed to read.
+    await problem.getByRole("button", { name: "Retry" }).click();
+    await page.waitForTimeout(1500);
+    const after = await readWorkspace(page);
+    expect(
+      after.notes.map((note) => note.id).sort(),
+      "a store the app could not read must come out of a failed start exactly as it went in",
+    ).toEqual(before.notes.map((note) => note.id).sort());
+    expect(
+      after.notes.find((note) => note.title === title)?.content,
+      "the note that was on the device must still be there",
+    ).toBe(content);
+
+    // And the person is told, rather than being left with a banner that cleared itself.
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Not saved" }),
+      "a refused write on a failed start has to say so",
+    ).toBeVisible();
+
+    // A note started on this screen is not opened at all: it could not be saved, and a note that
+    // vanishes on the next reload is worse than one that was never started.
+    await page.getByRole("button", { name: "New note", exact: true }).click();
+    await expect(page.getByLabel("Note title"), "a note that cannot reach the device must not be opened").toHaveCount(0);
+
+    // The store is readable again, so a reload proves the notes were never replaced by the seed.
+    await page.reload();
+    const reopened = await openNote(page, title);
+    await expect(reopened).toHaveValue(content);
+  });
 });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { AI_KEY, WORKSPACE_KEY, clearDocs, deleteDoc, describeStorageError, docKeys, readDoc, updateDoc, writeDoc } from "./store";
+import { AI_KEY, StoreNotReadable, WORKSPACE_KEY, clearDocs, deleteDoc, describeStorageError, docKeys, readDoc, setStoreUnreadable, updateDoc, writeDoc } from "./store";
 import type { Workspace } from "./store";
 
 const workspace = (title: string): Workspace => ({
@@ -8,6 +8,7 @@ const workspace = (title: string): Workspace => ({
 });
 
 beforeEach(async () => {
+  setStoreUnreadable(false);
   await clearDocs();
 });
 
@@ -85,5 +86,42 @@ describe("changing a document in place", () => {
   it("starts from nothing when the document does not exist yet", async () => {
     const made = await updateDoc<{ n: number }>("fresh", (cur) => ({ n: (cur?.n ?? 0) + 5 }));
     expect(made.n).toBe(5);
+  });
+});
+
+describe("a store that could not be read", () => {
+  /** A start whose first read failed leaves the notebook in memory empty, and every writer in the app
+   *  is holding that empty notebook. Writing it is how a storage hiccup becomes "his notes are gone",
+   *  so the writers refuse here, at the only place every one of them passes through. */
+  it("refuses every write and leaves what is stored exactly as it was", async () => {
+    const stored = workspace("Stored before the failed start");
+    await writeDoc(WORKSPACE_KEY, stored);
+    setStoreUnreadable(true);
+    try {
+      await expect(writeDoc(WORKSPACE_KEY, workspace("Written by a failed start"))).rejects.toBeInstanceOf(StoreNotReadable);
+      await expect(
+        updateDoc<Workspace>(WORKSPACE_KEY, () => workspace("Written by a failed start")),
+      ).rejects.toBeInstanceOf(StoreNotReadable);
+    } finally {
+      setStoreUnreadable(false);
+    }
+    expect(await readDoc<Workspace>(WORKSPACE_KEY), "the stored notebook must be untouched").toEqual(stored);
+  });
+
+  it("still allows the device to be erased, which does not depend on reading it", async () => {
+    await writeDoc(WORKSPACE_KEY, workspace("About to be erased"));
+    setStoreUnreadable(true);
+    try {
+      await clearDocs();
+    } finally {
+      setStoreUnreadable(false);
+    }
+    expect(await docKeys()).toEqual([]);
+  });
+
+  it("says what happened in words a person can act on", () => {
+    const message = describeStorageError(new StoreNotReadable());
+    expect(message).toContain("could not read your notes when it started");
+    expect(message).toContain("Reload");
   });
 });
