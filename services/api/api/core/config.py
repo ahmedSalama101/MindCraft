@@ -35,6 +35,13 @@ class Settings(BaseSettings):
 
     storage_backend: str = "local"
     storage_dir: str = "./data/files"
+    # Used when STORAGE_BACKEND=s3. Any S3-compatible store: AWS S3, R2, B2, MinIO, a Neon bucket.
+    s3_bucket: str = ""
+    s3_endpoint_url: str = ""
+    s3_region: str = ""
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_prefix: str = "mindcraft"
     max_upload_mb: int = 25
 
     ai_provider: str = ""

@@ -7,3 +7,4 @@ psycopg[binary]==3.3.9
 argon2-cffi==25.1.0
 pyjwt==2.15.0
 python-multipart==0.0.31
+boto3==1.44.19
