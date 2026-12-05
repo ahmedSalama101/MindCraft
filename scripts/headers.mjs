@@ -1,37 +1,16 @@
-// Writes (or checks) vercel.json from the same policy the meta tag uses, so the deploy carries a real
-// HTTP Content-Security-Policy - including frame-ancestors, which a meta tag cannot express - plus the
-// other headers a static host never got to set on GitHub Pages.
+// Writes (or checks) vercel.json: the static build settings plus the headers a static host never got to set
+// on GitHub Pages.
 //
-// Vercel reads vercel.json before it builds, so the file is committed. `--check` recomputes it from a
-// fresh `out/` and fails when the two disagree: that is the signal to run `npm run headers:write`.
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { csp, inlineHashes } from "./csp-policy.mjs";
-
-const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
-
-if (process.env.NEXT_PUBLIC_BASE_PATH) {
-  console.error(
-    `NEXT_PUBLIC_BASE_PATH is set to "${process.env.NEXT_PUBLIC_BASE_PATH}". vercel.json is generated from a` +
-      " root build: the base path changes the inline scripts Next.js emits, so their hashes would be wrong for" +
-      " Vercel and the app would load with a broken Content-Security-Policy.\n" +
-      "Unset it and build again: `npm run build && npm run headers:write`.",
-  );
-  process.exit(2);
-}
-
-const pages = walk("out").filter((f) => f.endsWith(".html"));
-if (!pages.length) {
-  console.error("No exported HTML in out/. Run `npm run build` first.");
-  process.exit(2);
-}
-
-// One header serves every page, so it allows the union of the inline scripts across all of them.
-const hashes = pages.flatMap((f) => inlineHashes(readFileSync(f, "utf8")));
-const policy = csp(hashes, { header: true });
+// The Content-Security-Policy is deliberately NOT here. scripts/csp.mjs injects it into every exported page as
+// a meta tag, in the same build that produced those pages, so the SHA-256 hashes of the inline scripts always
+// match the HTML they are served with. A hash list committed to vercel.json cannot work: Vercel builds the site
+// itself, and its output differs from any build made here. Measured on the PR #6 preview (commit c4cee36): of
+// the seven inline scripts in the served HTML, six matched the committed hashes and one did not, so the app
+// failed to hydrate and the page ended on Chrome's error screen. The one thing a meta tag cannot express,
+// frame-ancestors, is covered here by X-Frame-Options: DENY.
+import { readFileSync, writeFileSync } from "node:fs";
 
 const security = [
-  { key: "Content-Security-Policy", value: policy },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "no-referrer" },
@@ -67,13 +46,11 @@ if (process.argv.includes("--check")) {
     process.exit(1);
   }
   if (current !== text) {
-    console.error("vercel.json does not match the policy in scripts/csp-policy.mjs.");
-    console.error("Run `npm run headers:write` and commit the result. The usual cause is a change to the");
-    console.error("provider host list or to the inline scripts Next.js emits.");
+    console.error("vercel.json does not match scripts/headers.mjs. Run `npm run headers:write` and commit the result.");
     process.exit(1);
   }
-  console.log(`vercel.json matches the policy (${new Set(hashes).size} inline script hashes across ${pages.length} pages).`);
+  console.log("vercel.json matches scripts/headers.mjs.");
 } else {
   writeFileSync("vercel.json", text);
-  console.log(`vercel.json written (${new Set(hashes).size} inline script hashes across ${pages.length} pages).`);
+  console.log("vercel.json written.");
 }

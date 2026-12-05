@@ -36,21 +36,33 @@ account is created.
 | `scripts/csp-policy.mjs` | The one policy shared by the meta tag (GitHub Pages) and the HTTP header (Vercel), so they cannot drift. |
 | `scripts/headers.mjs` | Writes `vercel.json` from a root build; `--check` fails when the committed file no longer matches. |
 | `package.json` | `headers:write` and `headers:check`, and `engines.node: 22.x` so Vercel and CI build on the same Node. |
-| `next.config.mjs` | Pins the Next build id to the package version, so a build is reproducible and the committed hashes match the build Vercel runs. |
 | `.github/workflows/ci.yml` | The `vercel` job builds with no base path and runs `headers:check` on every push. |
 
-Headers sent on every path:
+Headers sent on every path, from `vercel.json`:
 
-- `Content-Security-Policy`: `default-src 'none'`; scripts only from the site plus the SHA-256 hashes of the inline
-  bootstrap scripts; styles from the site; images from the site, `data:` and `blob:`; connections only to the site
-  and the AI providers in `lib/allowed-hosts.json`; `frame-ancestors 'none'`; no forms, no objects.
 - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
   `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()`,
   `Cross-Origin-Opener-Policy: same-origin`, `Strict-Transport-Security: max-age=63072000; includeSubDomains`.
 - `Cache-Control: no-cache, must-revalidate` on `/sw.js` so an update can never be pinned to a stale service
   worker, and `public, max-age=31536000, immutable` on `/_next/static/(.*)`.
 
-The header is stricter than the meta tag on GitHub Pages, which cannot express `frame-ancestors` at all.
+The Content-Security-Policy is **not** in `vercel.json`. `scripts/csp.mjs` injects it into every exported page as
+a meta tag, in the same build that produced those pages, so the SHA-256 hashes of the inline scripts always
+match the HTML they ship with: `default-src 'none'`, scripts only from the site plus those hashes, styles from
+the site, images from the site plus `data:` and `blob:`, connections only to the site and the AI providers in
+`lib/allowed-hosts.json`, no forms, no objects.
+
+A hash list committed to `vercel.json` was tried first and does not work: Vercel builds the site itself, so its
+output differs from any build made locally. Measured on the preview of this change (commit c4cee36): of the seven
+inline scripts in the served HTML, six matched the committed hashes and one did not, the app failed to hydrate
+with React error #412, and the page ended on Chrome's error screen. The meta tag has no such problem because it
+is produced by the build it describes.
+
+The trade: a meta tag cannot express `frame-ancestors`, so framing is blocked by `X-Frame-Options: DENY` instead.
+
+One thing that does not come back on the app response: `Strict-Transport-Security`. Vercel's edge sends its own
+HSTS header on its protection responses, and the app response is served over HTTPS either way. Do not treat a
+missing HSTS header there as a failure of this configuration.
 
 ## Build settings
 
@@ -75,12 +87,9 @@ The header is stricter than the meta tag on GitHub Pages, which cannot express `
 There is nothing to paste into the repository and no secret involved in this deploy. The AI key is typed into
 the app on the device and goes only to the provider the user picks.
 
-`vercel.json` is generated from a build with no base path. `scripts/headers.mjs` refuses to run while
-`NEXT_PUBLIC_BASE_PATH` is set, because the base path changes the inline scripts and therefore their hashes.
-
-Any change to app code changes the inline payload and therefore the hashes: run `npm run headers:write` and
-commit `vercel.json` in the same change. The `vercel` CI job fails when that was forgotten, so a deploy with a
-stale policy cannot reach production.
+`vercel.json` no longer depends on the build: the CSP travels in each page's meta tag, and the rest of the
+headers are static. `npm run headers:check` in the `vercel` CI job only guards against `vercel.json` drifting
+from `scripts/headers.mjs`.
 
 ## Part 1: Vercel (four screens, about two minutes)
 
@@ -123,7 +132,7 @@ On the phone, at the production URL:
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | The build fails with `next: not found` | The install command skipped dev dependencies. | Install Command must be `npm ci`. |
-| The page loads unstyled and the console shows CSP errors | `vercel.json` hashes are stale for the build. | Unset `NEXT_PUBLIC_BASE_PATH`, run `npm run build && npm run headers:write`, commit, redeploy. |
+| The page loads unstyled or ends on Chrome's error screen and the console shows a CSP violation | The meta CSP is missing from the served page, usually because `outputDirectory` is not `out` or the build skipped `scripts/csp.mjs`. | Check the served HTML has a `Content-Security-Policy` meta tag, and that Output Directory is `out`. |
 | A note URL returns 404 on reload | Trailing slash mismatch. | `vercel.json` sets `trailingSlash: true`; keep it. |
 | The app opens at `/MindCraft/` and stays blank | `NEXT_PUBLIC_BASE_PATH` was added to the project. | Remove the variable and redeploy. |
 | The AI actions fail with a network error | The provider refuses browser requests. | Use Gemini, or an endpoint that allows CORS; the app names the refused host. |
@@ -135,10 +144,13 @@ https://ahmedsalama101.github.io/MindCraft/ throughout; this is a second host, n
 
 ## What was verified locally, and what was not
 
-Verified on 2026-12-05 by serving `out/` with the exact headers from `vercel.json` and loading it at 390x844 in
+On 2026-12-05 the exported site was served locally with the headers from `vercel.json` and loaded at 390x844 in
 Chrome: the app renders, the stylesheet loads, `+ Note` opens the editor, a note survives a reload, the service
-worker registers at the root scope, and there is no CSP violation, page error or failed request. The headers
-were read back with `curl` on the same server.
+worker registers at the root scope, and there is no CSP violation, page error or failed request. The headers were
+read back with `curl` on the same server.
 
-Not verified: a real Vercel build, a real deployment, and anything on Neon, because that needs the accounts. The
-first deploy is the test.
+A real Vercel preview was then measured, and it is what moved the CSP from the header to the meta tag: with the
+hash list in `vercel.json` the app did not hydrate on Vercel's own build (see above). The deployment that proves
+this configuration is the preview of the same branch after that change.
+
+Not verified here: anything on Neon. The database is created, no schema is touched, and no code reads it yet.
