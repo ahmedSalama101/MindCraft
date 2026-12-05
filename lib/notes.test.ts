@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  backlinks, editableTitle, extractLinks, findByTitle, migrateBrand, NOTE_LIMIT, safeFileName, sanitizeFolders, sanitizeNotes,
-  sanitizeNotesWithReport, snippet, uid, uniqueTitle,
+  backlinks, editableTitle, extractLinks, findByTitle, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
+  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, uid, uniqueTitle,
   type Note,
 } from "./notes";
 
@@ -101,10 +101,11 @@ describe("sanitizeNotes", () => {
     expect(n.title.length).toBeLessThanOrEqual(200);
   });
 
-  it("normalises folders and caps content", () => {
+  it("normalises folders and keeps an oversized note whole", () => {
     const [n] = sanitizeNotes([{ id: "abcd1234", title: "t", folder: "Work\\\\Deep// Notes ", content: "x".repeat(2_000_010) }]);
     expect(n.folder).toBe("Work/Deep/Notes");
-    expect(n.content.length).toBe(2_000_000);
+    // a load never shortens a note: an oversized record comes back whole
+    expect(n.content.length).toBe(2_000_010);
   });
 
   it("replaces a non-numeric date with the current time", () => {
@@ -217,5 +218,22 @@ describe("what a note list refuses, and why", () => {
     expect(notes).toHaveLength(NOTE_LIMIT);
     expect(skips).toHaveLength(2);
     expect(skips.every((s) => s.reason === "over the limit")).toBe(true);
+  });
+});
+
+describe("a note the app cannot hold", () => {
+  it("is refused by name on import instead of being shortened", () => {
+    const big = { id: "abcd1234", title: "huge", content: "x".repeat(NOTE_CONTENT_LIMIT + 5) };
+    const small = { id: "bbbb2222", title: "fine", content: "ok" };
+    const { notes, skips } = sanitizeNotesWithReport([big, small], { refuseOversized: true });
+    expect(notes.map((n) => n.title)).toEqual(["fine"]);
+    expect(skips).toEqual([{ index: 0, reason: "content too large", title: "huge", size: NOTE_CONTENT_LIMIT + 5 }]);
+  });
+
+  it("is kept whole on load, so reading cannot shorten what is stored", () => {
+    const big = { id: "abcd1234", title: "huge", content: "x".repeat(NOTE_CONTENT_LIMIT + 5) };
+    const { notes, skips } = sanitizeNotesWithReport([big]);
+    expect(skips).toEqual([]);
+    expect(notes[0].content.length).toBe(NOTE_CONTENT_LIMIT + 5);
   });
 });

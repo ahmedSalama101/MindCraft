@@ -7,7 +7,7 @@ import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
 import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, writeDoc } from "@/lib/store";
 import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
-import { Note, WELCOME, LINK_RE, activeNotes, extractLinks, findByTitle, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
+import { NOTE_CONTENT_LIMIT, Note, WELCOME, LINK_RE, activeNotes, extractLinks, findByTitle, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
@@ -384,7 +384,13 @@ export default function App() {
       const kept = keptSeparately ? ` (${keptSeparately} files were already here, so the incoming copy was kept under a new id)` : "";
       const skipReasons = new Map<string, number>();
       for (const s of parsed.noteSkips) skipReasons.set(s.reason, (skipReasons.get(s.reason) ?? 0) + 1);
-      const skipText = Array.from(skipReasons, ([reason, n]) => `${n} ${reason}`).join(", ");
+      const tooBig = parsed.noteSkips
+        .filter((s) => s.reason === "content too large")
+        .map((s) => `"${s.title ?? "untitled"}" (${(s.size ?? 0).toLocaleString()} characters, limit ${NOTE_CONTENT_LIMIT.toLocaleString()})`);
+      const skipText = [
+        ...Array.from(skipReasons, ([reason, n]) => `${n} ${reason}`),
+        ...(tooBig.length ? [`too large to hold: ${tooBig.join(", ")}`] : []),
+      ].join(", ");
       const skippedNotes = parsed.noteSkips.length ? ` (${parsed.noteSkips.length} of ${parsed.noteCount} notes not imported: ${skipText})` : "";
       alert(`Imported ${add.length} notes${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}${skippedNotes}${kept}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }

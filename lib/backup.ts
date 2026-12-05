@@ -113,7 +113,8 @@ export function parseBackup(text: string): ParsedBackup {
   // a backup can carry more files than one import reads; the rest are counted, never silently dropped
   if (Array.isArray(d.files)) skippedFiles += Math.max(0, d.files.length - MAX_BACKUP_FILES);
   const revisions = version === 3 ? sanitizeRevisions(d.revisions) : {};
-  const notesReport = sanitizeNotesWithReport(d.notes);
+  // an import refuses a note it cannot hold instead of keeping a shortened copy of it
+  const notesReport = sanitizeNotesWithReport(d.notes, { refuseOversized: true });
   return {
     version,
     notes: notesReport.notes,

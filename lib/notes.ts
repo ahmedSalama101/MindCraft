@@ -86,14 +86,34 @@ const cleanFolder = (v: unknown) => str(v, 200).replace(/\\/g, "/").split("/").m
 
 /** Why a note in an untrusted list was not kept. Every skip is named, so an import can say what it did
  *  not take instead of reporting a smaller number and leaving the person to wonder. */
-export type NoteSkipReason = "not an object" | "bad id" | "empty title" | "duplicate id" | "over the limit";
-export type NoteSkip = { index: number; reason: NoteSkipReason };
+export type NoteSkipReason =
+  | "not an object"
+  | "bad id"
+  | "empty title"
+  | "duplicate id"
+  | "over the limit"
+  | "content too large";
+export type NoteSkip = {
+  index: number;
+  reason: NoteSkipReason;
+  /** for "content too large": which note, and how many characters it holds, so the message can name it */
+  title?: string;
+  size?: number;
+};
 
 export const NOTE_LIMIT = 5000;
 
+/** The largest note the editor will hold. A record past this is never shortened: on load it is kept
+ *  exactly as stored, and on import it is refused by name so the person is told which note did not come
+ *  in. Truncating it would shorten the stored data a little more on every load. */
+export const NOTE_CONTENT_LIMIT = 2_000_000;
+
 /** Validates untrusted data (storage, imported files) and reports what it refused.
  *  Copies only known fields, so nothing else can ride along. */
-export function sanitizeNotesWithReport(raw: unknown): { notes: Note[]; skips: NoteSkip[]; total: number } {
+export function sanitizeNotesWithReport(
+  raw: unknown,
+  opts: { refuseOversized?: boolean } = {},
+): { notes: Note[]; skips: NoteSkip[]; total: number } {
   if (!Array.isArray(raw)) return { notes: [], skips: [], total: 0 };
   const seen = new Set<string>();
   const notes: Note[] = [];
@@ -122,10 +142,17 @@ export function sanitizeNotesWithReport(raw: unknown): { notes: Note[]; skips: N
       skips.push({ index, reason: "duplicate id" });
       return;
     }
+    const content = typeof o.content === "string" ? o.content : "";
+    if (content.length > NOTE_CONTENT_LIMIT && opts.refuseOversized) {
+      // an import names the note it did not take instead of keeping a shortened copy of it
+      skips.push({ index, reason: "content too large", title, size: content.length });
+      return;
+    }
     seen.add(id);
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Date.now());
     const deletedAt = typeof o.deletedAt === "number" && Number.isFinite(o.deletedAt) && o.deletedAt > 0 ? o.deletedAt : undefined;
-    notes.push({ id, title, folder: cleanFolder(o.folder), content: str(o.content, 2_000_000), created: n(o.created), updated: n(o.updated), ...(deletedAt ? { deletedAt } : {}) });
+    // never slice: a note read from storage comes back whole, so a load cannot shorten what is stored
+    notes.push({ id, title, folder: cleanFolder(o.folder), content, created: n(o.created), updated: n(o.updated), ...(deletedAt ? { deletedAt } : {}) });
   });
   return { notes, skips, total: raw.length };
 }
