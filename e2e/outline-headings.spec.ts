@@ -37,11 +37,11 @@ test.describe("headings", () => {
     await body.type(`[[${target}#`);
 
     // The heading inside the fence is not offered; the real one is.
-    const rows = page.getByRole("group", { name: "Link to a note" });
-    await expect(rows.getByRole("button", { name: "Methods", exact: true })).toBeVisible();
-    await expect(rows.getByRole("button", { name: "code only", exact: true })).toHaveCount(0);
+    const rows = page.getByRole("listbox", { name: "Link to a note" });
+    await expect(rows.getByRole("option", { name: "Methods", exact: true })).toBeVisible();
+    await expect(rows.getByRole("option", { name: "code only", exact: true })).toHaveCount(0);
 
-    await rows.getByRole("button", { name: "Methods", exact: true }).click();
+    await rows.getByRole("option", { name: "Methods", exact: true }).click();
     await expect(body).toHaveValue(new RegExp(`\\[\\[${target}#Methods\\]\\]$`));
     await waitForWorkspace(
       page,
@@ -64,7 +64,7 @@ test.describe("headings", () => {
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target.slice(0, 10)}`);
-    await page.getByRole("group", { name: "Link to a note" }).getByRole("button", { name: target, exact: true }).click();
+    await page.getByRole("listbox", { name: "Link to a note" }).getByRole("option", { name: target, exact: true }).click();
     await expect(body).toHaveValue(new RegExp(`\\[\\[${target}\\]\\]$`));
     await body.type(" and more");
     await expect(body).toHaveValue(new RegExp(`\\[\\[${target}\\]\\] and more$`));
@@ -87,7 +87,7 @@ test.describe("headings", () => {
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target.slice(0, 8)}`);
-    await page.getByRole("group", { name: "Link to a note" }).getByRole("button", { name: /with different text/ }).click();
+    await page.getByRole("listbox", { name: "Link to a note" }).getByRole("option", { name: /with different text/ }).click();
     await expect(body).toHaveValue(new RegExp(`\\[\\[${target}\\|\\]\\]$`));
     // Typed text lands before the closing brackets, which is the point of the alias row.
     await body.type("shown");
