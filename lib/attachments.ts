@@ -42,7 +42,8 @@ export async function putFile(f: File): Promise<Attachment> {
 }
 
 export async function getFile(id: string) {
-  const rec = await tx<{ id: string; name: string; type: string; blob: Blob } | undefined>("readonly", (s) => s.get(id) as IDBRequest<{ id: string; name: string; type: string; blob: Blob } | undefined>);
+  type Rec = { id: string; name: string; type: string; size: number; blob: Blob };
+  const rec = await tx<Rec | undefined>("readonly", (s) => s.get(id) as IDBRequest<Rec | undefined>);
   return rec ?? null;
 }
 
@@ -92,11 +93,21 @@ export async function allFiles(): Promise<StoredFile[]> {
   return all.filter((r) => r && r.blob);
 }
 
-/** Puts a file back under its original id, so `attach:<id>` references in notes keep resolving. */
-export async function restoreFile(rec: { id: string; name: string; type: string; blob: Blob }) {
+export type RestoredFile = { id: string; keptSeparately: boolean };
+
+/** Puts a file back so `attach:<id>` references in notes keep resolving, and never overwrites a file
+ *  that is already stored under that id.
+ *
+ *  If the id is taken, the local bytes stay exactly as they are and the incoming bytes are stored under
+ *  a fresh id, with `keptSeparately` telling the caller to say so. ADR-0004 keeps both copies; it does
+ *  not pick a winner, and an import is never a reason to lose a file the person already had. */
+export async function restoreFile(rec: { id: string; name: string; type: string; blob: Blob }): Promise<RestoredFile> {
+  const existing = await getFile(rec.id);
+  const id = existing ? newId() : rec.id;
   const size = rec.blob.size;
-  await tx("readwrite", (s) => s.put({ id: rec.id, name: rec.name, type: rec.type, size, blob: rec.blob }));
-  if (!urls.has(rec.id)) urls.set(rec.id, URL.createObjectURL(rec.blob));
+  await tx("readwrite", (s) => s.put({ id, name: rec.name, type: rec.type, size, blob: rec.blob }));
+  if (!urls.has(id)) urls.set(id, URL.createObjectURL(rec.blob));
+  return { id, keptSeparately: Boolean(existing) };
 }
 
 export function blobToBase64(b: Blob): Promise<string> {

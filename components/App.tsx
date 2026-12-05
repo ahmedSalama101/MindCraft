@@ -367,10 +367,12 @@ export default function App() {
       if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }
       const parsed = parseBackup(await f.text());
       let restored = 0;
+      let keptSeparately = 0;
       for (const rec of parsed.files) {
         try {
-          await restoreFile({ id: rec.id, name: rec.name, type: rec.type, blob: base64ToBlob(rec.data, rec.type) });
-          restored++;
+          const done = await restoreFile({ id: rec.id, name: rec.name, type: rec.type, blob: base64ToBlob(rec.data, rec.type) });
+          if (done.keptSeparately) keptSeparately++;
+          else restored++;
         } catch { /* one bad file must not lose the rest of the backup */ }
       }
       if (restored) await loadAllUrls();
@@ -379,7 +381,8 @@ export default function App() {
       if (Object.keys(parsed.revisions).length) await importRevisions(parsed.revisions).catch(() => 0);
       setNotes((p) => [...add, ...p]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
       const skipped = parsed.skippedFiles + (parsed.files.length - restored);
-      alert(`Imported ${add.length} notes${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}`);
+      const kept = keptSeparately ? ` (${keptSeparately} files were already here, so the incoming copy was kept under a new id)` : "";
+      alert(`Imported ${add.length} notes${restored ? ` and ${restored} attached files` : ""}${skipped > 0 ? ` (${skipped} files could not be read)` : ""}${kept}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
 
