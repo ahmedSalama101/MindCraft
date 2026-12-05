@@ -11,3 +11,7 @@ __pycache__/
 services/api/.env
 services/api/data/
 .pytest_cache/
+
+# playwright (browser end-to-end)
+playwright-report/
+test-results/
