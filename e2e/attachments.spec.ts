@@ -107,6 +107,52 @@ test.describe("attachments", () => {
     expect((await readStoredFiles(page)).map((f) => f.name), "the bytes are unreferenced, not gone").toContain("undo.png");
   });
 
+  test("a successful attach says so, and puts Undo where it can be tapped", async ({ page }) => {
+    // The attach used to succeed in silence. Undo existed, but only in the command palette and on a keyboard
+    // binding, and a phone has neither in reach: nothing on the screen offered to take the reference back.
+    scriptDialogs(page);
+    await openApp(page);
+    // Nothing has been done on this device yet, so there is nothing to take back and the bar says so by
+    // not offering the button at all.
+    await expect(page.getByRole("button", { name: "Undo last change" })).toHaveCount(0);
+
+    const title = uniqueTitle("Undo on screen");
+    await newNote(page, title, `# ${title}\n\nbefore\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "onscreen.png", { type: "image/png" }));
+      const target = document.querySelector("textarea")!;
+      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+    });
+    await waitForWorkspace(
+      page,
+      (workspace) => workspace.notes.some((note) => note.title === title && /attach:[A-Za-z0-9_-]+/.test(note.content)),
+      "the reference in the note",
+    );
+
+    // Two ways to take it back, both on screen: the toast that says what happened, and the editor's bar.
+    await expect(page.getByText("Attachment added", { exact: true })).toBeVisible();
+    const toastUndo = page.getByRole("button", { name: "Undo", exact: true });
+    await expect(toastUndo, "the toast carries Undo").toBeVisible();
+    const barUndo = page.getByRole("button", { name: "Undo last change" });
+    await expect(barUndo, "the editor's bar offers it too").toBeVisible();
+
+    // The autosave's "Saved" lands a moment after the paste and re-renders the bar; clicking through that
+    // re-render loses the click, which is what made this look like a broken undo before.
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await page.waitForTimeout(300);
+    await barUndo.click();
+    await waitForWorkspace(
+      page,
+      (workspace) => workspace.notes.some((note) => note.title === title && !/attach:/.test(note.content)),
+      "the note without the reference, after the bar's Undo",
+    );
+    expect((await readStoredFiles(page)).map((f) => f.name), "the bytes are unreferenced, not gone").toContain("onscreen.png");
+  });
+
   test("a screenshot pasted into the editor is attached to the note", async ({ page }) => {
     // The gesture the plan names: on a phone the file picker is three taps away, and a screenshot is
     // already on the clipboard. Paste and drop both hand the editor a File, and neither was handled.
