@@ -246,6 +246,27 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
     },
 
     {
+      // Appending a block verbatim, which is what an attachment is: `capture.append` prefixes a list item
+      // and trims, and an attachment's markdown is neither. Through the command layer so the reference
+      // lands in the one Undo history with every other edit, instead of a `setNotes` the history never saw.
+      id: "note.append",
+      label: "Attach to note",
+      args: { noteId: "string", text: "string", at: "number" },
+      precheck(state, args) {
+        if (!state.notes.some((n) => n.id === str(args, "noteId"))) return "That note is not here any more.";
+        if (!str(args, "text").trim()) return "There is nothing to attach.";
+        return null;
+      },
+      apply(state, args) {
+        const noteId = str(args, "noteId");
+        const at = num(args, "at");
+        const text = str(args, "text");
+        return withNotes(state, state.notes.map((n) => (n.id === noteId ? { ...n, content: `${n.content.replace(/\s+$/, "")}${text}`, updated: at } : n)));
+      },
+      inverse: (state, args) => bodyInverse(state, str(args, "noteId"), num(args, "at")),
+    },
+
+    {
       id: "text.insert",
       label: "Insert text",
       args: { noteId: "string", index: "int", text: "text", at: "number" },
@@ -477,6 +498,8 @@ export const appendCapture = (a: { noteId: string; text: string; at?: number }):
   ({ id: "capture.append", args: { ...a } });
 export const insertText = (a: { noteId: string; index: number; text: string; at?: number }): CommandCall =>
   ({ id: "text.insert", args: { ...a } });
+export const appendToNote = (a: { noteId: string; text: string; at?: number }): CommandCall =>
+  ({ id: "note.append", args: { ...a } });
 export const wrapSelection = (a: { noteId: string; start: number; end: number; left: string; right?: string; placeholder?: string; at?: number }): CommandCall =>
   ({ id: "text.wrap", args: { ...a } });
 export const prefixLine = (a: { noteId: string; caret: number; prefix: string; at?: number }): CommandCall =>

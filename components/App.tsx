@@ -30,7 +30,7 @@ import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { type Theme, applyTheme, legacyTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
-import { allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
+import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
@@ -38,7 +38,7 @@ import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
 import { createSession } from "@/lib/commands/session";
-import { appendCapture, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
+import { appendCapture, appendToNote, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
 import { labelFor, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
 
@@ -618,11 +618,15 @@ export default function App() {
     // stored does not take the others with it, and it is named in the message that says so.
     const parts: string[] = [];
     const failed: string[] = [];
+    const tooLarge: string[] = [];
     for (const f of files) {
       let a: Awaited<ReturnType<typeof putFile>>;
       try {
         a = await putFile(f);
       } catch (err) {
+        // A file that is too large is a rule, not a broken device: it is named with its size and the
+        // limit, and the files beside it in the same paste still attach.
+        if (err instanceof AttachmentTooLarge) { tooLarge.push(err.message); continue; }
         setStorageProblem(describeStorageError(err));
         failed.push(f.name);
         continue;
@@ -631,12 +635,14 @@ export default function App() {
       const ref = "attach:" + a.id;
       parts.push(isImg ? "\n![](" + ref + ")\n" : "\n[" + a.name.replace(/[\[\]]/g, "") + "](" + ref + ")\n");
     }
-    if (failed.length) {
-      setToast(failed.length === 1 ? `"${failed[0]}" could not be attached.` : `${failed.length} files could not be attached: ${failed.join(", ")}.`);
-    }
+    const said = [...tooLarge, ...(failed.length ? [failed.length === 1 ? `"${failed[0]}" could not be attached.` : `${failed.length} files could not be attached: ${failed.join(", ")}.`] : [])];
+    if (said.length) setToast(said.join(" "));
     if (!parts.length) return;
-    const md = parts.join("");
-    setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, content: n.content.replace(/\s+$/, "") + md, updated: Date.now() } : n)));
+    // Through the command layer, so the reference is one more thing Undo can take back with everything
+    // else. The bytes stay in the file store when an undo removes the reference: they are unreferenced,
+    // not lost, and dropping them here is how an undo would become data loss.
+    const out = session.run(appendToNote({ noteId: id, text: parts.join(""), at: Date.now() }));
+    if (!out.ok) setToast(out.reason);
   };
 
   async function exportAll() {

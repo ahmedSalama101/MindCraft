@@ -253,7 +253,12 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
             onPaste={(e) => {
               const files = Array.from(e.clipboardData?.files ?? []);
               if (!files.length) return;
+              // A clipboard can carry both: copying from a document or a chat app gives text and an image.
+              // Taking the paste over whenever a file was present threw the text away, so the text is
+              // inserted here, at the caret, and the files are attached beside it.
+              const text = e.clipboardData?.getData("text/plain") ?? "";
               e.preventDefault();
+              if (text) insert(text);
               onAttach(files);
             }}
             onDrop={(e) => {

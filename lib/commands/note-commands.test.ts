@@ -4,7 +4,7 @@ import { createHistory, record } from "./history";
 import { createRegistry, redoLast, undoLast } from "./registry";
 import { isDeleted } from "@/lib/notes";
 import {
-  appendCapture, createFolder, createNote, deleteNote, fromTemplate, insertText, moveNote, noteCommands,
+  appendCapture, appendToNote, createFolder, createNote, deleteNote, fromTemplate, insertText, moveNote, noteCommands,
   prefixLine, renameNote, replaceAcrossNotes, replaceAllInNote, replaceInNote, restoreFromTrash, textEdit,
   wrapSelection,
 } from "./note-commands";
@@ -502,6 +502,7 @@ describe("every registered command", () => {
     // guarantee is asserted in their own describe.
     { name: "note.delete", call: deleteNote({ noteId: "a1", at: 100 }), exact: false },
     { name: "note.restore", call: restoreFromTrash({ noteId: "a1", at: 100 }), exact: false },
+    { name: "note.append", call: appendToNote({ noteId: "a1", text: "\n![](attach:file0001)\n", at: 100 }) },
   ];
 
   for (const { name, call, exact = true } of cases) {
@@ -524,7 +525,7 @@ describe("every registered command", () => {
     });
   }
 
-  it("registers exactly the fifteen commands that exist on main today", () => {
+  it("registers exactly the sixteen commands that exist today", () => {
     expect(registry.list().map((c) => c.id).sort()).toEqual(cases.map((c) => c.name).sort());
   });
 
@@ -589,5 +590,28 @@ describe("replacing in several notes at once", () => {
     const out = registry.dispatch(base(), bad as CommandCall);
     expect(out.ok).toBe(false);
     if (!out.ok) expect(out.reason).toMatch(/note id/);
+  });
+});
+
+describe("note.append", () => {
+  it("appends a block verbatim, with no list marker and no trimming of the block", () => {
+    const out = dispatch(base(), appendToNote({ noteId: "a1", text: "\n![](attach:file0001)\n", at: 100 }));
+    expect(out.state.notes[0].content).toBe(`${alpha.content}\n![](attach:file0001)\n`);
+  });
+
+  it("trims the note's trailing whitespace first, so a second attachment does not open a gap", () => {
+    const spaced: NotesState = { notes: [mk({ id: "a1", content: "line\n\n\n" })], folders: [] };
+    const out = dispatch(spaced, appendToNote({ noteId: "a1", text: "\n[x](attach:file0002)\n", at: 100 }));
+    expect(out.state.notes[0].content).toBe("line\n[x](attach:file0002)\n");
+  });
+
+  it("refuses a note that is not here, and refuses empty text", () => {
+    expect(registry.dispatch(base(), appendToNote({ noteId: "gone", text: "x", at: 100 })).ok).toBe(false);
+    expect(registry.dispatch(base(), appendToNote({ noteId: "a1", text: "   ", at: 100 })).ok).toBe(false);
+  });
+
+  it("undoes to the previous body, so an attachment reference is one undo away from gone", () => {
+    const { undone } = roundTrip(base(), appendToNote({ noteId: "a1", text: "\n![](attach:file0001)\n", at: 100 }));
+    expect(undone.notes[0].content).toBe(alpha.content);
   });
 });
