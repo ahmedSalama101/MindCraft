@@ -63,4 +63,24 @@ describe("what startup decides before anything is written", () => {
     expect(untitled).toBeDefined();
     expect(untitled!.title).toBe("A note with no title");
   });
+
+  it("keeps both notes when two stored records carry the same id", async () => {
+    // A repeated id is a broken record, not a note to throw away: keeping one and skipping the other is
+    // the same silent loss as dropping a note with a bad id, and the next autosave makes it permanent.
+    const result = await decideStartup({
+      migrate: nothingToMigrate,
+      read: async () => ({
+        notes: [
+          { id: "same0001", title: "First", content: "one" },
+          { id: "same0001", title: "Second", content: "two" },
+        ],
+        folders: [],
+      }),
+    });
+    if (result.status !== "loaded") throw new Error(`not loaded: ${result.status}`);
+    expect(result.notes).toHaveLength(2);
+    expect(new Set(result.notes.map((n) => n.id)).size).toBe(2);
+    expect(result.notes.map((n) => n.title).sort()).toEqual(["First", "Second"]);
+    expect(result.repairs.duplicates).toBe(1);
+  });
 });

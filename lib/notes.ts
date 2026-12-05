@@ -93,7 +93,7 @@ export type NoteSkipReason =
   | "over the limit"
   | "content too large";
 /** What a repairing load had to change to keep every stored record. */
-export type NoteRepairs = { beyondLimit: number; ids: number; titles: number };
+export type NoteRepairs = { beyondLimit: number; ids: number; titles: number; duplicates: number };
 export type NoteSkip = {
   index: number;
   reason: NoteSkipReason;
@@ -133,12 +133,14 @@ export type SanitizeOptions = {
 };
 
 /** Validates untrusted data (storage, imported files) and reports what it refused.
+ *  A record that is not an object at all is skipped and not reported: there is nothing in it to name,
+ *  and it cannot hold a note. Every other reason a record was not kept is reported.
  *  Copies only known fields, so nothing else can ride along. */
 export function sanitizeNotesWithReport(
   raw: unknown,
   opts: SanitizeOptions = {},
 ): { notes: Note[]; skips: NoteSkip[]; total: number; keptCopies: { title: string }[]; repairs: NoteRepairs } {
-  const repairs: NoteRepairs = { beyondLimit: 0, ids: 0, titles: 0 };
+  const repairs: NoteRepairs = { beyondLimit: 0, ids: 0, titles: 0, duplicates: 0 };
   if (!Array.isArray(raw)) return { notes: [], skips: [], total: 0, keptCopies: [], repairs };
   const seen = new Set<string>();
   const notes: Note[] = [];
@@ -179,7 +181,8 @@ export function sanitizeNotesWithReport(
       repairs.titles += 1;
     }
     // a fresh id has to be unique against the records already kept, not against the stored ones only
-    const id = storedId || (() => { let fresh = uid(); while (seen.has(fresh)) fresh = uid(); return fresh; })();
+    const freshId = () => { let fresh = uid(); while (seen.has(fresh)) fresh = uid(); return fresh; };
+    let id = storedId || freshId();
     if (content.length > NOTE_CONTENT_LIMIT && opts.refuseOversized) {
       // an import names the note it did not take instead of keeping a shortened copy of it
       skips.push({ index, reason: "content too large", title, size: content.length });
@@ -187,7 +190,13 @@ export function sanitizeNotesWithReport(
     }
     const repeated = seen.has(id);
     if (repeated) {
-      if (!opts.keepDuplicateIds) {
+      if (opts.repairBrokenRecords && !opts.keepDuplicateIds) {
+        // A repeated id is a broken record, not a note to throw away. One note under an id another note
+        // already holds is the same silent loss as a note with an unusable id, so it gets a fresh id and
+        // is counted, and the person is told. An import is the one caller that wants a copy instead.
+        id = freshId();
+        repairs.duplicates += 1;
+      } else if (!opts.keepDuplicateIds) {
         skips.push({ index, reason: "duplicate id" });
         return;
       }

@@ -124,6 +124,7 @@ export default function App() {
           r.beyondLimit ? `${r.beyondLimit} past the ${NOTE_LIMIT}-note limit` : "",
           r.ids ? `${r.ids} with an unusable id` : "",
           r.titles ? `${r.titles} with no title` : "",
+          r.duplicates ? `${r.duplicates} sharing an id with another note` : "",
         ].filter(Boolean);
         if (fixed.length) setToast(`Kept every stored note, and repaired ${fixed.join(", ")}`);
       } else if (outcome.status === "empty") {
