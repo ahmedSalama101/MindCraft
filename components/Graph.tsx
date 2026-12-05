@@ -331,10 +331,14 @@ export default function Graph({
         <button onClick={() => fit.current?.()} className="rounded px-2 py-1 active:bg-line">Fit</button>
       </div>
       {local && (
-        // The line is English whatever the page direction is, and `dir="auto"` is what keeps the two
-        // numbers where they belong: in a right-to-left page the badge used to read "notes within 1 link 2".
-        <div dir="auto" className="absolute bottom-3 start-3 rounded-md bg-panel/90 px-2 py-1 text-xs text-dim shadow-sm">
-          <bdi>{model.nodes.length}</bdi> {model.nodes.length === 1 ? "note" : "notes"} within <bdi>{depth}</bdi> {depth === 1 ? "link" : "links"}
+        // The badge is positioned with logical properties, so it has to inherit the page direction: a
+        // `dir` on this div would move `start-3` to the other side and drop the badge on top of the zoom
+        // controls in a right-to-left page. The direction fix belongs on the text inside it, where the
+        // numbers were being reordered ("notes within 1 link 2").
+        <div className="absolute bottom-3 start-3 rounded-md bg-panel/90 px-2 py-1 text-xs text-dim shadow-sm">
+          <span dir="auto">
+            <bdi>{model.nodes.length}</bdi> {model.nodes.length === 1 ? "note" : "notes"} within <bdi>{depth}</bdi> {depth === 1 ? "link" : "links"}
+          </span>
         </div>
       )}
     </div>

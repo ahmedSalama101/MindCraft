@@ -101,7 +101,7 @@ test("changing the depth does not restart the layout", async ({ page }) => {
 
 /** The badge and the count line are English whatever the page direction is. In a right-to-left page the
  *  bidi algorithm put the trailing numbers in front: "notes within 1 link 2". */
-test("the graph's numbers stay in place in a right-to-left page", async ({ page }) => {
+test("the graph's numbers stay in place in a right-to-left page", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page);
   await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
@@ -124,6 +124,22 @@ test("the graph's numbers stay in place in a right-to-left page", async ({ page 
   await expect(counts).toHaveText(/^\d+ of \d+ notes · tap to open · drag to move$/);
   expect(await counts.evaluate((el) => getComputedStyle(el).direction)).toBe("ltr");
 
-  // What a person sees, for the record: the numbers have to read where they were written.
-  await page.screenshot({ path: "/downloads/graph-rtl-390.png" });
+  // The badge sits at the start and the zoom cluster at the end, so in a right-to-left page they swap
+  // sides - but they must not land on top of each other. `dir="auto"` on the positioned badge did exactly
+  // that: it flipped the badge's own direction while the zoom cluster kept the page's, so `start-3` pinned
+  // the badge to the left, over the buttons.
+  const badgeBox = (await badge.boundingBox())!;
+  const zoomBox = (await page.getByRole("button", { name: "Zoom in" }).boundingBox())!;
+  const fitBox = (await page.getByRole("button", { name: "Fit" }).boundingBox())!;
+  const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  expect(overlaps(badgeBox, zoomBox), `the badge must not cover the zoom controls: ${JSON.stringify({ badgeBox, zoomBox })}`).toBe(false);
+  expect(overlaps(badgeBox, fitBox), `the badge must not cover Fit: ${JSON.stringify({ badgeBox, fitBox })}`).toBe(false);
+  // And the badge is on the right, which is the start of a right-to-left page.
+  const viewport = page.viewportSize()!;
+  expect(badgeBox.x + badgeBox.width, "start-3 in a right-to-left page is the right-hand side").toBeGreaterThan(viewport.width / 2);
+
+  // What a person sees, for the record. testInfo.outputPath keeps it inside the run's own directory: an
+  // absolute path from this machine does not exist on a CI runner.
+  await page.screenshot({ path: testInfo.outputPath("graph-rtl-390.png") });
 });
