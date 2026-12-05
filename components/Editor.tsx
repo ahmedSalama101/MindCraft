@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
 import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
+import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
@@ -67,6 +68,9 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   const ta = useRef<HTMLTextAreaElement>(null);
   const filePick = useRef<HTMLInputElement>(null);
   const back = useMemo(() => backlinks(notes, note), [notes, note]);
+  // The other half of the links panel: where this note points, and who names it without linking to it.
+  const out = useMemo(() => outboundLinks(notes, note), [notes, note]);
+  const mentions = useMemo(() => unlinkedMentions(notes, note), [notes, note]);
   // The note is rendered in chunks, one parse at a time, so a very long note (or a note full of brackets)
   // cannot freeze the tab. The first chunk is drawn at once and the rest arrive on idle by themselves, so
   // an ordinary long note is not something the reader has to unlock; the bar only reports progress and
@@ -233,10 +237,22 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           onLink={(t) => onChange({ content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${t}]]\n` })} />
       )}
       {links && (
-        <div className="max-h-40 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
-          <div className="mb-1 text-xs uppercase tracking-wide text-dim">Backlinks</div>
+        <div role="region" aria-label="Links" className="max-h-56 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
+          <div className="mb-1 text-xs uppercase tracking-wide text-dim">Links from this note</div>
+          {out.length === 0 && <div className="text-dim">No links yet. Type [[ to link another note.</div>}
+          {out.map((l) => (l.note
+            ? <button key={l.title} onClick={() => onOpen(l.note!.id)} className="block py-1 text-accent">{l.title}</button>
+            // A target with no note is a note not written yet, which is worth showing rather than hiding.
+            : <div key={l.title} className="flex items-center gap-2 py-1 text-dim"><span className="min-w-0 flex-1 truncate">{l.title}</span><span className="shrink-0 text-xs">not written yet</span></div>))}
+
+          <div className="mb-1 mt-3 text-xs uppercase tracking-wide text-dim">Linked from</div>
           {back.length === 0 && <div className="text-dim">No notes link here yet. Use [[{note.title}]] in another note.</div>}
           {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent">{b.title}</button>)}
+
+          <div className="mb-1 mt-3 text-xs uppercase tracking-wide text-dim">Mentions</div>
+          {mentions.length === 0
+            ? <div className="text-dim">No other note names this one without linking to it.</div>
+            : mentions.map((m) => <button key={m.id} onClick={() => onOpen(m.id)} className="block py-1 text-accent">{m.title}</button>)}
         </div>
       )}
 
