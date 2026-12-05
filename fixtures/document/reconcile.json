@@ -1,0 +1,44 @@
+[
+  {
+    "name": "an edit inside one block keeps every id",
+    "before": "# عنوان\n\nنص قديم\n",
+    "after": "# عنوان\n\nنص جديد\n",
+    "expect": [
+      { "after": 0, "sameAsBefore": 0 },
+      { "after": 1, "sameAsBefore": 1 }
+    ]
+  },
+  {
+    "name": "a split keeps the id on the first half and mints one for the second",
+    "before": "نص واحد طويل\n",
+    "after": "نص\n\nواحد طويل\n",
+    "expect": [
+      { "after": 0, "sameAsBefore": 0 },
+      { "after": 1, "sameAsBefore": null }
+    ]
+  },
+  {
+    "name": "a merge keeps the id at that position and retires the other",
+    "before": "نص\n\nواحد\n",
+    "after": "نص واحد\n",
+    "expect": [{ "after": 0, "sameAsBefore": 0 }]
+  },
+  {
+    "name": "a delete retires the id and leaves the rest alone",
+    "before": "# عنوان\n\nنص\n\n- بند\n",
+    "after": "# عنوان\n\nنص\n",
+    "expect": [
+      { "after": 0, "sameAsBefore": 0 },
+      { "after": 1, "sameAsBefore": 1 }
+    ]
+  },
+  {
+    "name": "a reorder keeps every id",
+    "before": "# أ\n\n# ب\n",
+    "after": "# ب\n\n# أ\n",
+    "expect": [
+      { "after": 0, "sameAsBefore": 1 },
+      { "after": 1, "sameAsBefore": 0 }
+    ]
+  }
+]

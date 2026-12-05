@@ -1,3 +1,4 @@
+import { contentId } from "./id";
 import { DOCUMENT_SCHEMA_VERSION, type Block, type Document, type ListItem, type QuoteLine } from "./types";
 
 /** Parses Markdown into a Document. It never throws and never discards text: anything it does not
@@ -137,17 +138,6 @@ function parseList(lines: string[], start: number, lead: string, id: string): { 
   }
   const raw = lead + lines.slice(start, i).join("");
   return { block: { id, type: "list", raw, lead, ordered, items }, next: i };
-}
-
-/** FNV-1a over the block's own source, base 36. Ids are derived from content, so the same text always
- *  produces the same ids and a different text cannot silently inherit them. */
-function contentId(raw: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < raw.length; i++) {
-    h ^= raw.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return `b${h.toString(36)}`;
 }
 
 export type ParseImpl = (text: string) => Document;

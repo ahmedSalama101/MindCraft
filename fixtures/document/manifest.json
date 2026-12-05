@@ -1,0 +1,122 @@
+[
+  {
+    "file": "01-headings-and-paragraphs.md",
+    "name": "headings and paragraphs",
+    "lossless": true
+  },
+  {
+    "file": "02-table-with-alignment.md",
+    "name": "table with alignment",
+    "lossless": true
+  },
+  {
+    "file": "03-lists-and-tasks.md",
+    "name": "lists and tasks",
+    "lossless": true
+  },
+  {
+    "file": "04-nested-lists-of-more-than-one-kind.md",
+    "name": "nested lists of more than one kind",
+    "lossless": true
+  },
+  {
+    "file": "05-fenced-code.md",
+    "name": "fenced code",
+    "lossless": true
+  },
+  {
+    "file": "06-tilde-fences.md",
+    "name": "tilde fences",
+    "lossless": true
+  },
+  {
+    "file": "07-code-containing-fence-like-text.md",
+    "name": "code containing fence-like text",
+    "lossless": true
+  },
+  {
+    "file": "08-indented-and-unclosed-fences.md",
+    "name": "indented and unclosed fences",
+    "lossless": true
+  },
+  {
+    "file": "09-wiki-links-and-aliases.md",
+    "name": "wiki links and aliases",
+    "lossless": true
+  },
+  {
+    "file": "10-images.md",
+    "name": "images",
+    "lossless": true
+  },
+  {
+    "file": "11-quote-and-rule.md",
+    "name": "quote and rule",
+    "lossless": true
+  },
+  {
+    "file": "12-quote-with-a-blank-quoted-line-and-varying-prefixes.md",
+    "name": "quote with a blank quoted line and varying prefixes",
+    "lossless": true
+  },
+  {
+    "file": "13-setext-headings.md",
+    "name": "setext headings",
+    "lossless": true
+  },
+  {
+    "file": "14-front-matter.md",
+    "name": "front matter",
+    "lossless": true
+  },
+  {
+    "file": "15-table-with-escaped-pipes.md",
+    "name": "table with escaped pipes",
+    "lossless": true
+  },
+  {
+    "file": "16-table-without-outer-pipes.md",
+    "name": "table without outer pipes",
+    "lossless": true
+  },
+  {
+    "file": "17-table-with-tight-spacing-keeps-its-source.md",
+    "name": "table with tight spacing keeps its source",
+    "lossless": false
+  },
+  {
+    "file": "18-crlf-line-endings.md",
+    "name": "CRLF line endings",
+    "lossless": true
+  },
+  {
+    "file": "19-bidi-controls-with-arabic-indic-digits-in-a-table-and-code.md",
+    "name": "bidi controls with Arabic-Indic digits in a table and code",
+    "lossless": true
+  },
+  {
+    "file": "20-mixed-rtl-paragraph.md",
+    "name": "mixed rtl paragraph",
+    "lossless": true
+  },
+  {
+    "file": "21-unsupported-html-block.md",
+    "name": "unsupported html block",
+    "lossless": true
+  },
+  {
+    "file": "22-trailing-blank-lines-and-no-final-newline.md",
+    "name": "trailing blank lines and no final newline",
+    "lossless": true
+  },
+  {
+    "file": "23-empty-note.md",
+    "name": "empty note",
+    "lossless": true
+  },
+  {
+    "file": "24-large-note.md",
+    "name": "large note",
+    "lossless": true
+  }
+]
