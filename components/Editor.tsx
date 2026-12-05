@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
 import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
 import { useProgressiveChunks } from "@/lib/progressive";
@@ -55,6 +56,11 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   const [hist, setHist] = useState(false);
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
+  /** Which row of the `/` menu is under the arrow keys, and the query Escape closed it for. Keyed by where
+   *  the slash is and what has been typed after it, so another line's `/`, or one more character, opens the
+   *  menu again: Escape dismisses this command, not the feature. */
+  const [slashIdx, setSlashIdx] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
   const [outline, setOutline] = useState(false);
   const [find, setFind] = useState(false);
   const [title, setTitle] = useState(editableTitle(note.title, note.content));
@@ -79,9 +85,37 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
     ? notes.filter((n) => n.id !== note.id && norm(n.title).includes(norm(m[1]))).slice(0, 6)
     : [];
 
-  const setContent = (content: string, caret?: number) => {
+  // The `/` menu: only while editing, only at the start of the caret's line, and never once Escape has
+  // closed it for the query that is there now. Typing another character opens it again, which is what a
+  // person who dismissed it by accident expects.
+  const typed = mode === "edit" ? slashAt(note.content, sel) : null;
+  const typedKey = typed ? `${typed.start}:${typed.query}` : null;
+  const slash = typed && typedKey !== slashDismissed ? typed : null;
+  const slashList = slash ? slashItems(slash.query) : [];
+
+  const runSlash = (item: (typeof SLASH_ITEMS)[number]) => {
+    if (!slash) return;
+    const next = applySlash(note.content, sel, slash, item);
+    setSlashDismissed(null);
+    setSlashIdx(0);
+    setContent(next.text, next.caret, next.caretEnd);
+  };
+
+  /** The selection a write asked for, applied after React has put the new value in the textarea. A frame
+   *  later is too late: a fast keystroke lands first, and the character goes to the end of the note. */
+  const pendingSelection = useRef<{ start: number; end: number } | null>(null);
+  useLayoutEffect(() => {
+    const pending = pendingSelection.current;
+    if (!pending || !ta.current) return;
+    pendingSelection.current = null;
+    ta.current.focus();
+    ta.current.setSelectionRange(pending.start, pending.end);
+    setSel(pending.start);
+  }, [note.content]);
+
+  const setContent = (content: string, caret?: number, caretEnd?: number) => {
     onChange({ content });
-    if (caret !== undefined) requestAnimationFrame(() => { ta.current?.focus(); ta.current?.setSelectionRange(caret, caret); setSel(caret); });
+    if (caret !== undefined) pendingSelection.current = { start: caret, end: caretEnd ?? caret };
   };
   const insert = (left: string, right = "", placeholder = "") => {
     const el = ta.current!; const s = el.selectionStart, e = el.selectionEnd;
@@ -253,6 +287,16 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
             ref={ta} value={note.content} dir="auto" spellCheck={false}
             onChange={(e) => { onChange({ content: e.target.value }); setSel(e.target.selectionStart); }}
             onSelect={(e) => setSel((e.target as HTMLTextAreaElement).selectionStart)}
+            onKeyDown={(e) => {
+              // The `/` menu owns the arrows, Enter and Escape only while it is open, and only while there
+              // is something to choose: otherwise a note whose line starts with a slash would stop taking
+              // new lines.
+              if (!slash || !slashList.length) return;
+              if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashList.length); return; }
+              if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return; }
+              if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runSlash(slashList[Math.min(slashIdx, slashList.length - 1)]); return; }
+              if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(typedKey); }
+            }}
             onPaste={(e) => {
               const files = Array.from(e.clipboardData?.files ?? []);
               if (!files.length) return;
@@ -279,6 +323,24 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
             placeholder="Start writing… link notes with [[double brackets]]"
             className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none"
           />
+          {slash && slashList.length > 0 && (
+            <div className="max-h-56 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
+              {slashList.map((item, i) => (
+                <button
+                  key={item.id}
+                  role="option"
+                  aria-selected={i === slashIdx}
+                  // onMouseDown, not onClick: a click that lands after the textarea has lost the caret
+                  // would insert at the wrong place.
+                  onMouseDown={(e) => { e.preventDefault(); runSlash(item); }}
+                  className={`flex w-full items-center gap-2 px-3 py-2 text-start text-sm ${i === slashIdx ? "bg-line text-ink" : "text-dim"}`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  <span className="shrink-0 font-mono text-xs text-dim">{item.hint}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {suggestions.length > 0 && (
             <div className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
               {suggestions.map((s) => <button key={s.id} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.title)} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent">{s.title}</button>)}
