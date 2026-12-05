@@ -147,12 +147,16 @@ Implemented today, on the endpoints an attacker can hammer:
 | `POST /auth/login` | per client address, 1 minute | 10 |
 | `POST /auth/login` | per account (email), 1 minute | 5 |
 | `POST /auth/refresh` | per client address, 1 minute | 30 |
+| any authenticated route | per principal (one API token, or one user's session), 1 minute | 120 |
+| `POST /notes/{id}/attachments` | per principal, 1 hour | 20 |
 
 A refused call answers `429` with `error.code = "rate_limited"`, `error.details.scope` (`register:ip`, `login:ip`, `login:account`, `refresh:ip`) and a `Retry-After` header in seconds. The limits are configuration (`RATE_LIMIT_*` in the API settings) and can be turned off with `RATE_LIMIT_ENABLED=false`.
 
+Authenticated traffic is counted per principal: an API token has its own budget, and a session JWT counts against its user, so one token hammering the API cannot spend another's. The scope that tripped is `api:request` for the general quota and `api:upload` for uploads.
+
 The limiter runs in the API process: it resets on restart and each instance counts on its own. A shared store is required before running more than one instance.
 
-[PLANNED] Per-token quotas (120 requests per minute, 10 AI requests per minute, 20 uploads per hour) are not implemented yet.
+[PLANNED] An AI quota (10 requests per minute) is not implemented, because the API serves no AI routes yet: the PWA calls its AI provider directly.
 
 ## Compatibility
 

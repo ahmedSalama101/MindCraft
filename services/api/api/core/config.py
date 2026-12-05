@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     rate_limit_login_window_seconds: int = 60
     rate_limit_refresh_per_ip: int = 30
     rate_limit_refresh_window_seconds: int = 60
+    # Authenticated traffic, counted per principal: an API token, or a user's session.
+    rate_limit_token_per_minute: int = 120
+    rate_limit_uploads_per_hour: int = 20
 
     storage_backend: str = "local"
     storage_dir: str = "./data/files"

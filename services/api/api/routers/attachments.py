@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.core.config import get_settings
-from api.core.deps import NoteAccess, Principal, get_principal, require_note
+from api.core.deps import NoteAccess, Principal, get_principal, require_note, require_upload_quota
 from api.core.errors import AppError, Forbidden, NotFound
 from api.db.base import get_session
 from api.db.models import Attachment, Membership, Workspace
@@ -67,6 +67,7 @@ def _attachment_for(
 @router.post("/notes/{note_id}/attachments", response_model=AttachmentMeta, status_code=status.HTTP_201_CREATED)
 async def upload_attachment(
     access: NoteAccess = Depends(require_note("editor")),
+    _quota: Principal = Depends(require_upload_quota),
     session: Session = Depends(get_session),
     file: UploadFile = File(...),
 ) -> AttachmentMeta:
