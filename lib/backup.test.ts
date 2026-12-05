@@ -168,6 +168,24 @@ describe("version history in a backup", () => {
 });
 
 describe("what an import reads", () => {
+  for (const version of [1, 2, 3] as const) {
+    it(`keeps the files of a version ${version} backup`, () => {
+      const text = JSON.stringify({
+        app: "mindcraft",
+        version,
+        exported: "2026-12-05T00:00:00.000Z",
+        notes: NOTES,
+        folders: [],
+        files: [{ id: "file0001", name: "notes.txt", type: "text/plain", data: "AQID" }],
+        ...(version === 3 ? { revisions: {} } : {}),
+      });
+      const parsed = parseBackup(text);
+      // version 1 never carried files, so a file listed there is not read: that is the documented shape
+      expect(parsed.files).toHaveLength(version === 1 ? 0 : 1);
+      if (version > 1) expect(parsed.files[0].id).toBe("file0001");
+    });
+  }
+
   it("reads the attachments of a version 3 backup, which is what the app writes today", () => {
     const text = JSON.stringify({
       app: "mindcraft",
