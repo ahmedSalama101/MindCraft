@@ -25,7 +25,10 @@ def test_purging_a_note_deletes_its_attachment_rows_and_bytes(db_client, db_engi
     second = upload(db_client, user["access_token"], note["id"], "b.png", PNG + b"\x01").json()
     assert len(_files(storage)) == 2
 
-    purged = db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers=auth(user["access_token"]))
+    purged = db_client.delete(
+        f"/api/v1/notes/{note['id']}?purge=true",
+        headers={**auth(user["access_token"]), "If-Match": str(note["revision"])},
+    )
     assert purged.status_code == 204
     assert _rows(db_engine, [first["id"], second["id"]]) == 0
     assert _files(storage) == []
@@ -40,7 +43,13 @@ def test_purge_keeps_bytes_another_notes_attachment_still_uses(db_client, db_eng
     kept = upload(db_client, user["access_token"], note_b["id"], "same.png", PNG).json()
     assert len(_files(storage)) == 1
 
-    assert db_client.delete(f"/api/v1/notes/{note_a['id']}?purge=true", headers=auth(user["access_token"])).status_code == 204
+    assert (
+        db_client.delete(
+            f"/api/v1/notes/{note_a['id']}?purge=true",
+            headers={**auth(user["access_token"]), "If-Match": str(note_a["revision"])},
+        ).status_code
+        == 204
+    )
     assert len(_files(storage)) == 1
     assert db_client.get(f"/api/v1/attachments/{kept['id']}", headers=auth(user["access_token"])).status_code == 200
 
@@ -50,6 +59,12 @@ def test_purge_also_removes_soft_deleted_attachments_of_the_note(db_client, db_e
     note = make_note(db_client, user["access_token"], user["workspace_id"])
     attachment = upload(db_client, user["access_token"], note["id"], "a.png", PNG).json()
     assert db_client.delete(f"/api/v1/attachments/{attachment['id']}", headers=auth(user["access_token"])).status_code == 204
-    assert db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers=auth(user["access_token"])).status_code == 204
+    assert (
+        db_client.delete(
+            f"/api/v1/notes/{note['id']}?purge=true",
+            headers={**auth(user["access_token"]), "If-Match": str(note["revision"])},
+        ).status_code
+        == 204
+    )
     assert _rows(db_engine, [attachment["id"]]) == 0
     assert _files(storage) == []

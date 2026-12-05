@@ -68,7 +68,7 @@ def test_purge_is_recorded_as_its_own_action(db_client):
     note = db_client.post(
         f"/api/v1/workspaces/{ws}/notes", json={"title": "gone", "body": "x"}, headers=auth(owner["access_token"])
     ).json()
-    purged = db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers=auth(owner["access_token"]))
+    purged = db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers={**auth(owner["access_token"]), "If-Match": str(note["revision"])})
     assert purged.status_code == 204
     assert _audit(db_client, owner["access_token"], ws, action="note.purge").json()["entries"]
 
@@ -151,7 +151,7 @@ def test_a_deleted_workspace_and_its_log_survive_for_the_owner(db_client):
     note = db_client.post(
         f"/api/v1/workspaces/{ws}/notes", json={"title": "gone", "body": "x"}, headers=auth(owner["access_token"])
     ).json()
-    db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers=auth(owner["access_token"]))
+    db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers={**auth(owner["access_token"]), "If-Match": str(note["revision"])})
     assert db_client.delete(f"/api/v1/workspaces/{ws}", headers=auth(owner["access_token"])).status_code == 204
     assert db_client.get(f"/api/v1/workspaces/{ws}", headers=auth(owner["access_token"])).status_code == 404
     mine = db_client.get("/api/v1/audit/me", headers=auth(owner["access_token"]))

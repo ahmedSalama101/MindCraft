@@ -311,9 +311,19 @@ def delete_note(
     access: NoteAccess = Depends(require_note("editor")),
     session: Session = Depends(get_session),
     purge: bool = Query(default=False),
+    if_match: str | None = Header(default=None, alias="If-Match"),
 ) -> Response:
     note = access.note
     keys: set[str] = set()
+    if purge:
+        # Irreversible, so it carries the same compare-and-set as an edit: a stale client must not
+        # destroy a note it never saw. A soft delete stays header-free because it is reversible.
+        expected = _revision_from_if_match(if_match)
+        if expected != note.revision:
+            raise Conflict(
+                "This note changed since you loaded it",
+                details={"current": _out(note).model_dump(mode="json")},
+            )
     if purge:
         # The note's files go with it. FK SET NULL would orphan the rows and their bytes.
         owned = session.scalars(select(Attachment).where(Attachment.note_id == note.id)).all()

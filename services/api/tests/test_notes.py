@@ -121,7 +121,7 @@ def test_soft_delete_hides_the_note_then_restore_brings_it_back(db_client):
 def test_purge_removes_the_row(db_client, db_engine):
     body = register(db_client, "purge@example.com")
     note = create_note(db_client, body, body["workspace_id"])
-    headers = auth(body["access_token"])
+    headers = {**auth(body["access_token"]), "If-Match": str(note["revision"])}
     assert db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers=headers).status_code == 204
     with db_engine.connect() as connection:
         remaining = connection.execute(text("select count(*) from notes")).scalar_one()

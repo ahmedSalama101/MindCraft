@@ -64,7 +64,7 @@ def test_a_failed_byte_delete_never_leaves_a_row_pointing_at_nothing(db_client, 
     for module, name in targets:
         setattr(module, name, failing)
     try:
-        response = db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers=auth(owner["access_token"]))
+        response = db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers={**auth(owner["access_token"]), "If-Match": str(note["revision"])})
     finally:
         for module, name, real in originals:
             setattr(module, name, real)
@@ -90,7 +90,7 @@ def test_a_successful_purge_removes_the_bytes_and_records_nothing(db_client, db_
     with Session(db_engine) as session:
         key = session.query(Attachment).one().storage_key
     assert (
-        db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers=auth(owner["access_token"])).status_code
+        db_client.delete(f"/api/v1/notes/{note['id']}?purge=true", headers={**auth(owner["access_token"]), "If-Match": str(note["revision"])}).status_code
         == 204
     )
     with pytest.raises(StorageError):
