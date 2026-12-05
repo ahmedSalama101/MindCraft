@@ -1,27 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
-  adoptIncoming, backlinks, contentHash, editableTitle, extractLinks, findByTitle, IMPORTED_COPY_MARK, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
+  adoptIncoming, backlinks, contentHash, editableTitle, findByTitle, IMPORTED_COPY_MARK, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
   sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, uid, uniqueTitle,
   type Note,
 } from "./notes";
+import { linkTargets } from "./links";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
 
 describe("links", () => {
   it("finds plain, aliased and heading links", () => {
-    expect(extractLinks("see [[Ideas]] and [[Reading list|books]] and [[Projects#Now]]")).toEqual(["Ideas", "Reading list", "Projects"]);
+    expect(linkTargets("see [[Ideas]] and [[Reading list|books]] and [[Projects#Now]]")).toEqual(["Ideas", "Reading list", "Projects"]);
   });
 
   it("finds Arabic link targets", () => {
-    expect(extractLinks("شوف [[مشروع جديد]] كمان")).toEqual(["مشروع جديد"]);
+    expect(linkTargets("شوف [[مشروع جديد]] كمان")).toEqual(["مشروع جديد"]);
   });
 
   it("ignores a link broken across lines", () => {
-    expect(extractLinks("[[not\na link]]")).toEqual([]);
+    expect(linkTargets("[[not\na link]]")).toEqual([]);
   });
 
   it("ignores single brackets and plain text", () => {
-    expect(extractLinks("[not a link](https://example.com) and [x]")).toEqual([]);
+    expect(linkTargets("[not a link](https://example.com) and [x]")).toEqual([]);
   });
 });
 

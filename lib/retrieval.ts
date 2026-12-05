@@ -1,4 +1,5 @@
-import { Note, extractLinks, norm } from "./notes";
+import { Note, norm } from "./notes";
+import { linkTargets } from "./links";
 
 /** Arabic letters have several spellings; both the words and the stopword list go through this, so a
  *  stopword written with a final ى or ة is still recognised after normalising. */
@@ -60,7 +61,7 @@ export function related(notes: Note[], note: Note, limit = 5) {
   const vec = (d: Doc) => { const v = new Map<string, number>(); d.tf.forEach((f, w) => v.set(w, (1 + Math.log(f)) * idf(df.get(w) || 0, N))); return v; };
   const me = docs.find((d) => d.note.id === note.id); if (!me) return [];
   const a = vec(me); const na = Math.sqrt([...a.values()].reduce((s, x) => s + x * x, 0)) || 1;
-  const linked = new Set(extractLinks(note.content).map(norm));
+  const linked = new Set(linkTargets(note.content).map(norm));
   const out: { note: Note; score: number; shared: string[] }[] = [];
   for (const d of docs) {
     if (d.note.id === note.id || linked.has(norm(d.note.title))) continue;

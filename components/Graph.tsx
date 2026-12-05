@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
-import { Note, extractLinks, findByTitle } from "@/lib/notes";
+import { Note, findByTitle } from "@/lib/notes";
+import { linkTargets } from "@/lib/links";
 
 type N = { id: string; title: string; x: number; y: number; vx: number; vy: number; deg: number };
 
@@ -19,7 +20,7 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
     const idx = new Map(nodes.map((n) => [n.id, n]));
     const edges: [N, N][] = [];
     for (const n of notes) {
-      for (const l of new Set(extractLinks(n.content))) {
+      for (const l of new Set(linkTargets(n.content))) {
         const t = findByTitle(notes, l);
         if (t && t.id !== n.id) {
           const a = idx.get(n.id)!, b = idx.get(t.id)!;

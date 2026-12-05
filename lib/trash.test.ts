@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { activeNotes, extractLinks, sanitizeNotes, trashedNotes, type Note } from "./notes";
+import { activeNotes, sanitizeNotes, trashedNotes, type Note } from "./notes";
+import { linkTargets } from "./links";
 import { confirmEmptyTrash, emptyTrash, emptyTrashWithHistory, isTrashed, restoreNote, softDelete } from "./trash";
 import { tagsIn } from "./tags";
 
@@ -42,7 +43,7 @@ describe("restoring a note", () => {
   it("brings back the tags and links that the text carries", () => {
     const [back] = restoreNote(deleted, "a1").notes;
     expect(tagsIn(back.content)).toEqual(["work"]);
-    expect(extractLinks(back.content)).toEqual(["Reading list"]);
+    expect(linkTargets(back.content)).toEqual(["Reading list"]);
   });
 
   it("is a no-op on a note that was not deleted", () => {

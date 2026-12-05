@@ -1,3 +1,5 @@
+import { linkTargets, norm } from "./links";
+
 export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
 
 /** A note in the trash keeps its row and its content; only this stamp marks it. Notes written before
@@ -6,16 +8,8 @@ export const isDeleted = (n: Note) => n.deletedAt !== undefined;
 export const activeNotes = (notes: Note[]) => notes.filter((n) => n.deletedAt === undefined);
 export const trashedNotes = (notes: Note[]) => notes.filter((n) => n.deletedAt !== undefined).sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0));
 
-export const LINK_RE = /\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/g;
-
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-export const norm = (s: string) => s.trim().toLowerCase();
-
-export function extractLinks(content: string): string[] {
-  const out: string[] = [];
-  for (const m of content.matchAll(LINK_RE)) out.push(m[1].trim());
-  return out;
-}
+export { norm };
 
 export function findByTitle(notes: Note[], title: string) {
   const t = norm(title);
@@ -24,7 +18,7 @@ export function findByTitle(notes: Note[], title: string) {
 
 export function backlinks(notes: Note[], note: Note) {
   const t = norm(note.title);
-  return notes.filter((n) => n.id !== note.id && extractLinks(n.content).some((l) => norm(l) === t));
+  return notes.filter((n) => n.id !== note.id && linkTargets(n.content).some((l) => norm(l) === t));
 }
 
 export function uniqueTitle(notes: Note[], base: string) {
