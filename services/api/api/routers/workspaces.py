@@ -257,8 +257,9 @@ def delete_workspace(
     access: WorkspaceAccess = Depends(require_workspace("owner")),
     session: Session = Depends(get_session),
 ) -> Response:
-    if access.workspace.owner_id != access.principal.user.id:
-        raise Forbidden("Only the owner can delete a workspace")
+    # Authority is the role, held on the principal, and nothing else. An owner_id check here
+    # was a second axis outside the scope model, and it left a workspace undeletable by anyone
+    # once the creator stopped being a member.
     access.workspace.deleted_at = datetime.now(UTC)
     record(
         session,

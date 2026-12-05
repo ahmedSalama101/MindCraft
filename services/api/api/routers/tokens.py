@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.core.audit import record
-from api.core.deps import Principal, get_principal
+from api.core.deps import Principal, get_principal, has_scope
 from api.core.errors import Forbidden, NotFound
 from api.core.security import new_api_token
 from api.db.base import get_session
@@ -89,6 +89,8 @@ def revoke_token(
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
 ) -> Response:
+    if not has_scope(principal, "write"):
+        raise Forbidden("This token does not have the write scope")
     row = session.get(ApiToken, token_id)
     if row is None or row.user_id != principal.user.id:
         raise NotFound("Token not found")

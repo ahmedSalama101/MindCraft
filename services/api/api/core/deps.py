@@ -24,6 +24,18 @@ from api.db.models import ApiToken, Membership, Note, User, Workspace
 _bearer = HTTPBearer(auto_error=False)
 
 ALL_SCOPES = frozenset({"read", "write", "admin"})
+# One ordered ladder: holding a scope holds every scope below it. Expansion happens here, once,
+# so no route has to know that a write token can read.
+SCOPE_LADDER = {
+    "read": frozenset({"read"}),
+    "write": frozenset({"read", "write"}),
+    "admin": frozenset({"read", "write", "admin"}),
+}
+
+
+def expand_scopes(scopes) -> frozenset[str]:
+    """The stored scopes, widened down the ladder. Unknown names are dropped, not trusted."""
+    return frozenset().union(*(SCOPE_LADDER.get(scope, frozenset()) for scope in scopes or ())) or frozenset()
 ROLE_SCOPE = {"viewer": "read", "editor": "write", "owner": "admin"}
 ROLE_RANK = {"viewer": 1, "editor": 2, "owner": 3}
 
@@ -66,11 +78,19 @@ def _api_token_principal(session: Session, token: str) -> Principal:
     session.commit()
     return Principal(
         user=user,
-        scopes=frozenset(row.scopes or []),
+        scopes=expand_scopes(row.scopes),
         kind="token",
         quota_key=f"token:{row.id}",
         token_expires_at=row.expires_at,
     )
+
+
+def has_scope(principal: Principal, scope: str) -> bool:
+    """The one question a route asks about scope. A session holds everything; a token holds
+    whatever the ladder gave it."""
+    if principal.kind == "session":
+        return True
+    return scope in principal.scopes
 
 
 def _enforce_quota(principal: Principal, scope: str, limit: int, window_seconds: int) -> None:
@@ -96,7 +116,7 @@ def _session_principal(session: Session, token: str) -> Principal:
     user = session.get(User, user_id)
     if user is None:
         raise TokenError("Token is not valid")
-    scopes = frozenset(payload.get("scopes") or []) or ALL_SCOPES
+    scopes = expand_scopes(payload.get("scopes")) or ALL_SCOPES
     return Principal(user=user, scopes=scopes, kind="session", quota_key=f"user:{user.id}")
 
 

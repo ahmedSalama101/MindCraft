@@ -80,6 +80,14 @@ class Note(Base):
     __table_args__ = (
         Index("notes_ws_updated", "workspace_id", "updated_at"),
         Index("notes_ws_folder", "workspace_id", "folder"),
+        Index("notes_fts", text("to_tsvector('simple', title || ' ' || body)"), postgresql_using="gin"),
+        Index(
+            "notes_ws_external",
+            "workspace_id",
+            "external_id",
+            unique=True,
+            postgresql_where=text("external_id is not null"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
@@ -140,7 +148,16 @@ class OrphanedFile(Base):
 
 class Collection(Base):
     __tablename__ = "collections"
-    __table_args__ = (Index("collections_ws_parent", "workspace_id", "parent_id"),)
+    __table_args__ = (
+        Index("collections_ws_parent", "workspace_id", "parent_id"),
+        Index(
+            "collections_ws_parent_name",
+            "workspace_id",
+            text("coalesce(parent_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            text("lower(name)"),
+            unique=True,
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -156,6 +173,7 @@ class Collection(Base):
 
 class NoteCollection(Base):
     __tablename__ = "note_collections"
+    __table_args__ = (Index("note_collections_collection", "collection_id"),)
 
     note_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("notes.id", ondelete="CASCADE"), primary_key=True)
     collection_id: Mapped[uuid.UUID] = mapped_column(
@@ -188,7 +206,16 @@ class Link(Base):
 
 class Attachment(Base):
     __tablename__ = "attachments"
-    __table_args__ = (Index("attachments_ws", "workspace_id", "created_at"),)
+    __table_args__ = (
+        Index("attachments_ws", "workspace_id", "created_at"),
+        Index(
+            "attachments_ws_external",
+            "workspace_id",
+            "external_id",
+            unique=True,
+            postgresql_where=text("external_id is not null"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
     workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
@@ -232,6 +259,9 @@ class RefreshToken(Base):
 
 class SavedSearch(Base):
     __tablename__ = "saved_searches"
+    __table_args__ = (
+        Index("saved_searches_name", "workspace_id", "user_id", text("lower(name)"), unique=True),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
     workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)

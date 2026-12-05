@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from api.core.audit import record
 from api.core.config import get_settings
-from api.core.deps import NoteAccess, Principal, get_principal, require_note, require_upload_quota
+from api.core.deps import NoteAccess, Principal, get_principal, has_scope, require_note, require_upload_quota
 from api.core.errors import AppError, Forbidden, NotFound
 from api.db.base import get_session
 from api.db.models import Attachment, Membership, Workspace
@@ -61,7 +61,11 @@ def _attachment_for(
         raise Forbidden("You do not have access to this attachment")
     if ROLE_RANK.get(membership.role, 0) < ROLE_RANK[min_role]:
         raise Forbidden(f"This action needs the {min_role} role")
-    if principal.kind == "token" and min_role != "viewer" and "write" not in principal.scopes:
+    # The download route needs read scope like every other read route. This check used to hang
+    # off min_role != "viewer", which meant a token with no scope at all could download bytes.
+    if not has_scope(principal, "read"):
+        raise Forbidden("This token does not have the read scope")
+    if principal.kind == "token" and min_role != "viewer" and not has_scope(principal, "write"):
         raise Forbidden("This token does not have the write scope")
     return row
 
