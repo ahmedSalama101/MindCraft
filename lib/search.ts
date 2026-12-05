@@ -61,10 +61,14 @@ export function runSearch(notes: Note[], q: string): Note[] {
       return folder === path || folder.startsWith(path + "/");
     })) return false;
     const bodyWords = wordTokens(body);
+    const titleWords = wordTokens(title);
+    const folderWords = wordTokens(folder);
     for (const w of p.words) {
-      // A query word matches a whole body word, or the same body word with the plural s on either side.
+      // A word matches the same word, or the same word with the plural s on either side. It does not match
+      // a longer word that happens to start with it: that is `stem-not-substring`, the case where a note
+      // titled "Notebook" came back for the query "note".
       const stem = pluralStem(w);
-      const hit = title.includes(w) || folder.includes(w) || bodyWords.some((t) => pluralStem(t) === stem);
+      const hit = [titleWords, folderWords, bodyWords].some((words) => words.some((t) => pluralStem(t) === stem));
       if (!hit) return false;
     }
     for (const e of p.exact) if (!title.includes(e) && !body.includes(e)) return false;

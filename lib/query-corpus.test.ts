@@ -65,4 +65,9 @@ describe("query corpus: match cases", () => {
     const c = matchCase("plural-query-matches-singular");
     expect(runSearch(notes, c.query).map((n) => n.id).sort()).toEqual([...c.expectIds].sort());
   });
+
+  it("stem-not-substring: a word does not match a longer word that starts with it", () => {
+    const c = matchCase("stem-not-substring");
+    expect(runSearch(notes, c.query).map((n) => n.id).sort()).toEqual([...c.expectIds].sort());
+  });
 });
