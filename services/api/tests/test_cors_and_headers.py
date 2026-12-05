@@ -93,6 +93,7 @@ def test_error_responses_carry_the_same_headers(cors_client):
 
 def test_hsts_is_sent_only_over_https_in_production(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("JWT_SECRET", "a-real-secret-for-this-production-test")
     get_settings.cache_clear()
     try:
         client = TestClient(create_app())

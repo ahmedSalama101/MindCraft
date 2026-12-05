@@ -1,7 +1,12 @@
 """Configuration, read from the environment only. No secrets in source."""
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Values that ship in source, in .env.example or in docs. None of them may sign a production token.
+PLACEHOLDER_JWT_SECRETS = frozenset({"", "change-me-in-production", "change-me-too", "change-me", "secret", "changeme"})
+MIN_PRODUCTION_JWT_SECRET_LENGTH = 16
 
 
 class Settings(BaseSettings):
@@ -49,6 +54,18 @@ class Settings(BaseSettings):
 
     ai_provider: str = ""
     ai_api_key: str = ""
+
+    @model_validator(mode="after")
+    def _require_a_real_secret_in_production(self) -> "Settings":
+        if not self.is_production():
+            return self
+        secret = self.jwt_secret.strip()
+        if secret.lower() in PLACEHOLDER_JWT_SECRETS or len(secret) < MIN_PRODUCTION_JWT_SECRET_LENGTH:
+            raise ValueError(
+                "JWT_SECRET must be set to a real secret of at least "
+                f"{MIN_PRODUCTION_JWT_SECRET_LENGTH} characters when ENVIRONMENT is production"
+            )
+        return self
 
     def allowed_origins(self) -> list[str]:
         return [origin.strip().rstrip("/") for origin in self.cors_allowed_origins.split(",") if origin.strip()]
