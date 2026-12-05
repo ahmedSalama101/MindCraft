@@ -1,7 +1,8 @@
 # Deploy the PWA on Vercel
 
-Status: prepared 2026-12-05. Nothing here has been run against a live Vercel or Neon account yet; what was
-verified locally is listed at the end.
+Status: prepared and deployed 2026-12-05. The Vercel host is live at https://mindcraft-topaz.vercel.app and is
+the production host; the GitHub Pages address stays as the preview and test host. The Neon part has not been run.
+What was verified locally is listed at the end.
 
 This is the first step of the hosting plan. It serves the same static export that runs on GitHub Pages from
 Vercel instead, with real HTTP security headers. The app still needs no server, no account and no database,
@@ -140,7 +141,9 @@ On the phone, at the production URL:
 ## Rolling back
 
 Vercel keeps every deployment: **Deployments**, pick the previous one, **Promote**. GitHub Pages keeps serving
-https://ahmedsalama101.github.io/MindCraft/ throughout; this is a second host, not a replacement.
+https://ahmedsalama101.github.io/MindCraft/ as the preview and test host. The two share the code and nothing else:
+each origin has its own IndexedDB, so notes do not cross between them, and a backup export and import is the only
+way to move them.
 
 ## What was verified locally, and what was not
 
