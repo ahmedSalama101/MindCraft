@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from api.core.deps import NoteAccess, WorkspaceAccess, require_note, require_workspace
@@ -235,28 +235,44 @@ def patch_note(
             "This note changed since you loaded it",
             details={"current": _out(note).model_dump(mode="json")},
         )
-    changed = False
     previous_title = note.title
+    updates: dict[str, object] = {}
     if body.title is not None and body.title != note.title:
-        note.title = body.title
-        changed = True
+        updates["title"] = body.title
     if body.body is not None and body.body != note.body:
-        note.body = body.body
-        changed = True
+        updates["body"] = body.body
     if body.folder is not None and body.folder != note.folder:
-        note.folder = body.folder
-        changed = True
-    if body.properties is not None:
-        note.properties = body.properties
-        changed = True
+        updates["folder"] = body.folder
+    if body.properties is not None and body.properties != (note.properties or {}):
+        updates["properties"] = body.properties
     if body.pinned is not None and body.pinned != note.pinned:
-        note.pinned = body.pinned
-        changed = True
+        updates["pinned"] = body.pinned
+    cleaned_tags: list[str] | None = None
     if body.tags is not None:
-        cleaned = clean_explicit_tags(body.tags)
-        if cleaned != list(note.tags or []):
-            note.tags = cleaned
-            changed = True
+        cleaned_tags = clean_explicit_tags(body.tags)
+        if cleaned_tags != list(note.tags or []):
+            updates["tags"] = cleaned_tags
+
+    if updates:
+        # One statement decides who wins: it matches only while the row still has the revision the
+        # caller loaded. A second writer with the same base blocks on this row until the first
+        # commits, then matches nothing and is told the note changed.
+        claimed = session.execute(
+            update(Note)
+            .where(Note.id == note.id, Note.revision == expected, Note.deleted_at.is_(None))
+            .values(revision=Note.revision + 1, updated_at=datetime.now(UTC))
+        )
+        if claimed.rowcount != 1:
+            session.rollback()
+            session.refresh(note)
+            raise Conflict(
+                "This note changed since you loaded it",
+                details={"current": _out(note).model_dump(mode="json")},
+            )
+        session.refresh(note)
+        for field, value in updates.items():
+            setattr(note, field, value)
+
     if body.body is not None or body.tags is not None:
         sync_tags(session, note)
     if body.body is not None:
@@ -264,9 +280,7 @@ def patch_note(
     if note.title != previous_title:
         retitle_links(session, note, previous_title)
         resolve_title(session, note.workspace_id, note.title, note.id)
-    if changed:
-        note.revision = note.revision + 1
-        note.updated_at = datetime.now(UTC)
+    if updates:
         session.commit()
     return _detail(session, note)
 
