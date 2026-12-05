@@ -86,10 +86,9 @@ def _api_token_principal(session: Session, token: str) -> Principal:
 
 
 def has_scope(principal: Principal, scope: str) -> bool:
-    """The one question a route asks about scope. A session holds everything; a token holds
+    """The one question a route asks about scope. Every principal answers from its scopes: a
+    session holds what its claim gave it (everything when nothing was claimed), a token holds
     whatever the ladder gave it."""
-    if principal.kind == "session":
-        return True
     return scope in principal.scopes
 
 
@@ -116,7 +115,9 @@ def _session_principal(session: Session, token: str) -> Principal:
     user = session.get(User, user_id)
     if user is None:
         raise TokenError("Token is not valid")
-    scopes = expand_scopes(payload.get("scopes")) or ALL_SCOPES
+    # No claim at all keeps the full ladder; a claim the ladder does not know holds nothing.
+    claimed = payload.get("scopes")
+    scopes = ALL_SCOPES if claimed is None else expand_scopes(claimed)
     return Principal(user=user, scopes=scopes, kind="session", quota_key=f"user:{user.id}")
 
 
@@ -166,8 +167,8 @@ def require_workspace(min_role: str = "viewer"):
         if ROLE_RANK.get(membership.role, 0) < ROLE_RANK[min_role]:
             raise Forbidden(f"This action needs the {min_role} role")
         needed_scope = ROLE_SCOPE[min_role]
-        if principal.kind == "token" and needed_scope not in principal.scopes:
-            raise Forbidden(f"This token does not have the {needed_scope} scope")
+        if not has_scope(principal, needed_scope):
+            raise Forbidden(f"The {needed_scope} scope is required")
         return WorkspaceAccess(workspace=workspace, role=membership.role, principal=principal)
 
     return dependency
@@ -195,8 +196,8 @@ def require_note(min_role: str = "viewer", *, allow_deleted: bool = False):
         if ROLE_RANK.get(membership.role, 0) < ROLE_RANK[min_role]:
             raise Forbidden(f"This action needs the {min_role} role")
         needed_scope = ROLE_SCOPE[min_role]
-        if principal.kind == "token" and needed_scope not in principal.scopes:
-            raise Forbidden(f"This token does not have the {needed_scope} scope")
+        if not has_scope(principal, needed_scope):
+            raise Forbidden(f"The {needed_scope} scope is required")
         if note.deleted_at is not None and not allow_deleted:
             raise NotFound("Note not found")
         return NoteAccess(note=note, workspace=workspace, role=membership.role, principal=principal)
