@@ -68,7 +68,7 @@ def _owner_of(session: Session, principal: Principal, workspace_id: uuid.UUID) -
     if ROLE_RANK.get(membership.role, 0) < ROLE_RANK["owner"]:
         raise Forbidden("This action needs the owner role")
     if not has_scope(principal, ROLE_SCOPE["owner"]):
-        raise Forbidden("This token does not have the admin scope")
+        raise Forbidden("The admin scope is required")
     return workspace
 
 

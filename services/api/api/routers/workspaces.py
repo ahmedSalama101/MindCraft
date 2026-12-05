@@ -56,7 +56,7 @@ def create_workspace(
     session: Session = Depends(get_session),
 ) -> WorkspaceOut:
     if not has_scope(principal, "write"):
-        raise Forbidden("This token does not have the write scope")
+        raise Forbidden("The write scope is required")
     workspace = Workspace(name=body.name, owner_id=principal.user.id)
     session.add(workspace)
     session.flush()

@@ -46,7 +46,7 @@ def _collection_for(session: Session, principal: Principal, collection_id: uuid.
     if ROLE_RANK.get(membership.role, 0) < ROLE_RANK[min_role]:
         raise Forbidden(f"This action needs the {min_role} role")
     if not has_scope(principal, ROLE_SCOPE[min_role]):
-        raise Forbidden(f"This token does not have the {ROLE_SCOPE[min_role]} scope")
+        raise Forbidden(f"The {ROLE_SCOPE[min_role]} scope is required")
     return collection
 
 

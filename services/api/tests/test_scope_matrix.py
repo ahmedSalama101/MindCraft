@@ -5,7 +5,9 @@ Every cell of every table is one parametrised case. The tables are:
   T1  the scope ladder: actor is the workspace owner, only the token's scope varies (69 cases)
   T2  the role gate: actor is a member, the token holds admin, only the role varies (36 cases)
   T3  minting: what a caller may hand on, and the lifetime cap (15 cases)
-  T4  what a route-level matrix cannot express: four route cases and five has_scope cases (9 cases)
+  T4  what a route-level matrix cannot express: nine scope cases and one workspace-ownership case (10 cases)
+
+The four tables hold 130 cases in all (69 + 36 + 15 + 10).
 
 The model under test: scopes are one ordered ladder (read < write < admin), a token holding a
 scope holds every scope below it, expansion happens once in the principal, and role and scope

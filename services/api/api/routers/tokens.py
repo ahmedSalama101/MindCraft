@@ -90,7 +90,7 @@ def revoke_token(
     session: Session = Depends(get_session),
 ) -> Response:
     if not has_scope(principal, "write"):
-        raise Forbidden("This token does not have the write scope")
+        raise Forbidden("The write scope is required")
     row = session.get(ApiToken, token_id)
     if row is None or row.user_id != principal.user.id:
         raise NotFound("Token not found")

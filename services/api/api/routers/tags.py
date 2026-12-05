@@ -150,7 +150,7 @@ def delete_tag(
     if ROLE_RANK.get(membership.role, 0) < ROLE_RANK["editor"]:
         raise Forbidden("This action needs the editor role")
     if not has_scope(principal, ROLE_SCOPE["editor"]):
-        raise Forbidden("This token does not have the write scope")
+        raise Forbidden("The write scope is required")
     record(
         session,
         "tag.delete",
