@@ -20,6 +20,7 @@ import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
+import { NoteRow } from "./NoteRow";
 import { createSession } from "@/lib/commands/session";
 import { appendCapture, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
 import { labelFor, resolve } from "@/lib/commands/keymap";
@@ -52,6 +53,9 @@ import type { CommandCall } from "@/lib/commands/types";
  *  list is in one place and every item is a known gap rather than a surprise.
  */
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
+
+/** Stable empty list for a derived value that is only built while its tab is on screen. */
+const NO_NOTES: Note[] = [];
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 export default function App() {
@@ -202,8 +206,11 @@ export default function App() {
   const undoable = session.undoLabel();
   const allFolders = useMemo(() => Array.from(new Set([...folders, ...live.map((n) => n.folder).filter(Boolean)])).sort(), [folders, live]);
 
-  const openNote = (id: string) => {
-    const n = notes.find((x) => x.id === id);
+  // Stable across renders on purpose: every row receives it, and a handler that changes identity would
+  // make every row's props change and defeat the row memo on every keystroke. It reads the workspace
+  // from the ref the session already keeps current, so it never needs `notes` in its dependencies.
+  const openNote = useCallback((id: string) => {
+    const n = workspace.current.notes.find((x) => x.id === id);
     // The note as it stands becomes a version, so whatever this editing session changes can be undone
     // back to it. Recording is per session, not per keystroke; identical snapshots are not repeated.
     if (n && n.deletedAt === undefined) {
@@ -213,7 +220,7 @@ export default function App() {
     setOpen(true);
     setTrashOpen(false);
     setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t));
-  };
+  }, []);
   const create = (title?: string, folder = "", content?: string) => {
     const id = uid();
     // The command makes the title unique, seeds the heading from it and reads the clock at the moment it
@@ -352,7 +359,13 @@ export default function App() {
   const [gTag, setGTag] = useState("");
   const [orphans, setOrphans] = useState(false);
 
+  /** Only the graph tab draws this, and building it scans every note's content, so it is computed only
+   *  while the graph is on screen: typing happens on the notes tab, where this now costs nothing. It
+   *  still recomputes on every input that can change the graph, because `tab` is a dependency: leaving
+   *  the tab and coming back is a recompute, never a stale list. The empty value is a module constant
+   *  so the gated result has a stable identity. */
   const graphNotes = useMemo(() => {
+    if (tab !== "graph") return NO_NOTES;
     const linked = new Set<string>();
     for (const n of live) for (const l of linkTargets(n.content)) { const t = findByTitle(live, l); if (t) { linked.add(n.id); linked.add(t.id); } }
     return live.filter((n) => {
@@ -362,7 +375,7 @@ export default function App() {
       if (orphans && linked.has(n.id)) return false;
       return true;
     });
-  }, [live, gq, gFolder, gTag, orphans]);
+  }, [tab, live, gq, gFolder, gTag, orphans]);
 
   const toggleTheme = () => { const t: Theme = theme === "dark" ? "light" : "dark"; setTheme(t); applyTheme(t); };
 
@@ -552,13 +565,9 @@ export default function App() {
     location.reload();
   };
 
-  const NoteRow = ({ n }: { n: Note }) => (
-    <button onClick={() => openNote(n.id)} className={`block w-full truncate rounded-md px-3 py-2.5 text-start text-[15px] active:bg-line ${n.id === activeId && open ? "bg-line text-accent" : ""}`} dir="auto">{n.title}</button>
-  );
-
   const tree = (
     <div className="flex-1 overflow-auto px-2 pb-4">
-      {live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title)).map((n) => <NoteRow key={n.id} n={n} />)}
+      {live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title)).map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} />)}
       {allFolders.map((f) => {
         const depth = f.split("/").length - 1;
         const hidden = [...collapsed].some((c) => f.startsWith(c + "/"));
@@ -571,7 +580,7 @@ export default function App() {
               <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex-1 truncate rounded-md px-3 py-2.5 text-start text-[15px] font-medium text-dim active:bg-line">{isC ? "▸" : "▾"} {f.split("/").pop()} <span className="text-xs">({items.length})</span></button>
               <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="rounded-md px-3 py-2 text-dim active:bg-line">+</button>
             </div>
-            {!isC && items.map((n) => <NoteRow key={n.id} n={n} />)}
+            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} />)}
           </div>
         );
       })}
@@ -599,7 +608,7 @@ export default function App() {
   const filteredTree = tagFilter ? (
     <div className="flex-1 overflow-auto px-2 pb-4">
       <p className="px-3 py-2 text-xs text-dim">{tagged.length} note{tagged.length === 1 ? "" : "s"} tagged #{tagFilter}</p>
-      {tagged.map((n) => <NoteRow key={n.id} n={n} />)}
+      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} />)}
       {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
     </div>
   ) : tree;
