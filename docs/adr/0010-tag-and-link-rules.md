@@ -28,6 +28,8 @@ The same note therefore yields different tags and links on each side. Sync (ADR-
 3. A new grammar for both. Rejected: it changes behaviour on both sides with no evidence the old grammar is wrong.
 4. Keep both and normalise at sync time. Rejected: it hides the divergence and defeats the gate.
 
+Addendum found while reading the client for ADR-0015: the client has two link parsers, not one. `lib/markdown.ts` tokenizes links inline when rendering, so links inside code are not links. `lib/notes.ts` exports `LINK_RE` and `extractLinks`, the same pattern applied to the raw string, and it is used by backlinks, the graph, retrieval and the rename rewrite in `components/App.tsx`. So a `[[x]]` inside a code span renders as plain text but still counts as a link in backlinks and the graph. The standard in this ADR (code ignored) must be implemented once, in one client module that the renderer, `extractLinks`, backlinks, the graph, retrieval and the rename rewrite all use. That module then reads the shared fixtures.
+
 ## Decision
 
 Option 1, chosen by the owner's delegate on 2026-12-05.
