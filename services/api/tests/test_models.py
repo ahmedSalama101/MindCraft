@@ -14,6 +14,8 @@ EXPECTED_TABLES = {
     "links",
     "attachments",
     "audit_logs",
+    "collections",
+    "note_collections",
 }
 
 
@@ -27,7 +29,7 @@ def test_every_table_has_a_primary_key():
 
 
 def test_workspace_owned_tables_carry_workspace_id():
-    owned = {"notes", "tags", "links", "attachments", "memberships", "audit_logs"}
+    owned = {"notes", "tags", "links", "attachments", "memberships", "audit_logs", "collections"}
     for name in owned:
         assert "workspace_id" in Base.metadata.tables[name].columns, f"{name} is missing workspace_id"
 
