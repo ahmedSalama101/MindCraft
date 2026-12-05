@@ -1,0 +1,172 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  DEFAULT_SETTINGS,
+  MIRROR_KEY,
+  type Settings,
+  SettingsConflict,
+  parseMirror,
+  patchSettings,
+  readMirror,
+  readSettings,
+  resolveTheme,
+  toMirror,
+  validateSettings,
+  writeMirror,
+  writeSettings,
+} from "./settings";
+import { clearDocs } from "./store";
+import { resetSettings } from "./settings";
+
+beforeEach(async () => {
+  await clearDocs();
+  // resetSettings clears the record and the mirror, so each case starts from a device that has never
+  // changed a preference.
+  await resetSettings();
+  try {
+    localStorage.clear();
+  } catch {
+    /* no localStorage in this environment */
+  }
+});
+
+const problemFields = (problems: { field: string }[]) => problems.map((p) => p.field);
+
+describe("a settings record of every bad shape", () => {
+  it("runs on the defaults when there is no record at all, and says nothing, because that is not a fault", () => {
+    const { settings, problems } = validateSettings(undefined);
+    expect(settings).toEqual(DEFAULT_SETTINGS);
+    expect(problems).toEqual([]);
+  });
+
+  it("fills a missing field with its default", () => {
+    const { settings } = validateSettings({ theme: "light" });
+    expect(settings.theme).toBe("light");
+    expect(settings.editorFontSize).toBe(DEFAULT_SETTINGS.editorFontSize);
+    expect(settings.editor).toEqual(DEFAULT_SETTINGS.editor);
+  });
+
+  it("falls back on a wrong type and reports it in words a person can read", () => {
+    const { settings, problems } = validateSettings({ uiFontSize: "big", theme: 42, editor: { spellcheck: "yes" } });
+    expect(settings.uiFontSize).toBe(DEFAULT_SETTINGS.uiFontSize);
+    expect(settings.theme).toBe(DEFAULT_SETTINGS.theme);
+    expect(settings.editor.spellcheck).toBe(DEFAULT_SETTINGS.editor.spellcheck);
+    expect(problemFields(problems)).toEqual(expect.arrayContaining(["uiFontSize", "theme", "editor.spellcheck"]));
+    for (const p of problems) expect(p.message).toMatch(/is being used|was dropped/);
+  });
+
+  it("clamps an out-of-range value instead of refusing the record", () => {
+    const { settings, problems } = validateSettings({ accentHue: 900, editorFontSize: 2, lineWidth: 5000 });
+    expect(settings.accentHue).toBe(360);
+    expect(settings.editorFontSize).toBe(12);
+    expect(settings.lineWidth).toBe(1200);
+    expect(problemFields(problems)).toEqual(["accentHue", "editorFontSize", "lineWidth"]);
+  });
+
+  it("drops a key it does not know, and says which", () => {
+    const { settings, problems } = validateSettings({ theme: "light", partyMode: true });
+    expect(settings).not.toHaveProperty("partyMode");
+    expect(problems).toEqual([{ field: "partyMode", message: expect.stringContaining("dropped") }]);
+  });
+
+  it("refuses a record written by a version this build does not know", () => {
+    const { settings, problems } = validateSettings({ schemaVersion: 99, theme: "light" });
+    expect(settings.schemaVersion).toBe(DEFAULT_SETTINGS.schemaVersion);
+    expect(problemFields(problems)).toContain("schemaVersion");
+  });
+
+  it("drops a hotkey binding that is not a binding, and keeps the ones that are", () => {
+    const { settings, problems } = validateSettings({ hotkeys: { "palette.toggle": "Mod+K", "note.new": 7, "note.delete": "  " } });
+    expect(settings.hotkeys).toEqual({ "palette.toggle": "Mod+K" });
+    expect(problemFields(problems)).toEqual(["hotkeys.note.new", "hotkeys.note.delete"]);
+  });
+
+  it("treats a record that is not an object as a record that needs the defaults", () => {
+    for (const raw of ["nonsense", 42, [], null]) {
+      const { settings, problems } = validateSettings(raw);
+      expect(settings).toEqual(DEFAULT_SETTINGS);
+      if (raw !== null) expect(problems.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("the record in IndexedDB", () => {
+  it("reads as the defaults, not as an error, on a device that has never had preferences", async () => {
+    const { settings, problems, found } = await readSettings();
+    expect(found).toBe(false);
+    expect(settings).toEqual(DEFAULT_SETTINGS);
+    expect(problems).toEqual([]);
+  });
+
+  it("round-trips every field and bumps the revision", async () => {
+    const next: Settings = { ...DEFAULT_SETTINGS, theme: "light", accentHue: 12, uiFontSize: 17, mono: "serif", hotkeys: { "palette.toggle": "Mod+J" } };
+    const written = await writeSettings(next, 0);
+    expect(written.rev).toBe(1);
+    const { settings } = await readSettings();
+    expect(settings.theme).toBe("light");
+    expect(settings.accentHue).toBe(12);
+    expect(settings.uiFontSize).toBe(17);
+    expect(settings.mono).toBe("serif");
+    expect(settings.hotkeys).toEqual({ "palette.toggle": "Mod+J" });
+    expect(settings.rev).toBe(1);
+  });
+
+  it("lets two tabs change different preferences and keeps both", async () => {
+    await writeSettings(DEFAULT_SETTINGS, 0);
+    // Two changes, each of which reads the record inside its own transaction.
+    await patchSettings(() => ({ accentHue: 200 }));
+    await patchSettings(() => ({ editorFontSize: 20 }));
+    const { settings } = await readSettings();
+    expect(settings.accentHue, "the first tab's change survives the second tab's write").toBe(200);
+    expect(settings.editorFontSize).toBe(20);
+    expect(settings.rev, "one revision per write: the initial one and the two changes").toBe(3);
+  });
+
+  it("refuses a whole-record write built on a revision that has moved on", async () => {
+    await writeSettings(DEFAULT_SETTINGS, 0);
+    const stale: Settings = { ...DEFAULT_SETTINGS, theme: "light", rev: 0 };
+    await expect(writeSettings(stale, 0)).rejects.toBeInstanceOf(SettingsConflict);
+    // and the record it would have overwritten is untouched
+    expect((await readSettings()).settings.theme).toBe(DEFAULT_SETTINGS.theme);
+  });
+
+  it("validates what a caller writes, so nothing it would have to repair later can be stored", async () => {
+    const wild = { ...DEFAULT_SETTINGS, accentHue: 5000, uiFontSize: "huge" } as unknown as Settings;
+    const written = await writeSettings(wild, 0);
+    expect(written.accentHue).toBe(360);
+    expect(written.uiFontSize).toBe(DEFAULT_SETTINGS.uiFontSize);
+  });
+});
+
+describe("the pre-paint mirror", () => {
+  it("holds only the paint-critical values", () => {
+    const mirror = toMirror({ ...DEFAULT_SETTINGS, hotkeys: { "note.new": "Mod+N" } });
+    expect(Object.keys(mirror).sort()).toEqual(["accentHue", "editorFontSize", "lineWidth", "resolvedTheme", "theme", "uiFontSize"]);
+  });
+
+  it("resolves `system` against the device, and keeps a chosen theme as it is", () => {
+    expect(resolveTheme("system", true)).toBe("dark");
+    expect(resolveTheme("system", false)).toBe("light");
+    expect(resolveTheme("light", true)).toBe("light");
+    expect(resolveTheme("dark", false)).toBe("dark");
+  });
+
+  it("survives being corrupt or absent, because a mirror may never stop the app from painting", () => {
+    expect(parseMirror(null)).toBeNull();
+    expect(parseMirror("{not json")).toBeNull();
+    expect(parseMirror(JSON.stringify({ theme: "purple" }))).toBeNull();
+    expect(parseMirror(JSON.stringify({ theme: "dark", resolvedTheme: "dark", accentHue: "x" }))).toBeNull();
+  });
+
+  it("is rewritten from the record, so a stale mirror never wins", async () => {
+    // A mirror left over from an older session, with a different theme and a different accent.
+    writeMirror({ theme: "light", resolvedTheme: "light", accentHue: 10, uiFontSize: 12, editorFontSize: 12, lineWidth: 480 });
+    await writeSettings({ ...DEFAULT_SETTINGS, theme: "dark", accentHue: 300 }, 0);
+    const { settings } = await readSettings();
+    writeMirror(toMirror(settings, true));
+    const mirror = readMirror();
+    expect(mirror?.theme).toBe("dark");
+    expect(mirror?.accentHue).toBe(300);
+    expect(mirror?.resolvedTheme).toBe("dark");
+    expect(localStorage.getItem(MIRROR_KEY)).toBeTruthy();
+  });
+});

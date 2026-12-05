@@ -1,4 +1,5 @@
 import { type Note, type NoteSkip, sanitizeNotesWithReport, sanitizeFolders } from "./notes";
+import { DEFAULT_SETTINGS, type Settings, type SettingsProblem, validateSettings } from "./settings";
 import { allFiles, blobToBase64 } from "./attachments";
 import { type Revision, sanitizeRevisions } from "./revisions";
 
@@ -8,16 +9,19 @@ import { type Revision, sanitizeRevisions } from "./revisions";
 export type BackupFile = { id: string; name: string; type: string; size: number; data: string };
 export type Backup = {
   app: "mindcraft";
-  version: 3;
+  version: 4;
   exported: string;
   notes: Note[];
   folders: string[];
   files: BackupFile[];
   /** Local version history, so restoring a backup does not silently lose it. */
   revisions: Record<string, Revision[]>;
+  /** The device's preferences, so a restore on a new phone brings back the interface too. Version 4
+   *  added this field; a version 1, 2 or 3 file restores with the defaults (ADR-0012 amendment 1). */
+  settings: Settings;
 };
 
-export const BACKUP_VERSION = 3;
+export const BACKUP_VERSION = 4;
 
 /** How many attachments one import will read. A backup can carry more; the rest are counted as
  *  skipped, so the import never claims to have restored files it did not touch. */
@@ -26,7 +30,8 @@ const MAX_BACKUP_FILES = 2000;
 export async function buildBackup(
   notes: Note[],
   folders: string[],
-  revisions: Record<string, Revision[]> = {}
+  revisions: Record<string, Revision[]> = {},
+  settings: Settings = DEFAULT_SETTINGS
 ): Promise<{ blob: Blob; fileCount: number; bytes: number }> {
   const stored = await allFiles();
   const files: BackupFile[] = [];
@@ -44,6 +49,7 @@ export async function buildBackup(
     folders,
     files,
     revisions,
+    settings,
   };
   const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
   return { blob, fileCount: files.length, bytes };
@@ -53,7 +59,7 @@ export async function buildBackup(
 export type PackedFile = { id: string; name: string; type: string; data: string };
 
 export type ParsedBackup = {
-  version: 1 | 2 | 3;
+  version: 1 | 2 | 3 | 4;
   notes: Note[];
   folders: string[];
   files: PackedFile[];
@@ -67,6 +73,14 @@ export type ParsedBackup = {
   /** Notes the file listed twice, which are kept as copies under new ids. Their titles, so the import
    *  can name them instead of reporting a bare count. */
   keptDuplicates: { title: string }[];
+  /** The preferences the file carried, validated. A file that predates version 4 restores with the
+   *  defaults, and a file whose preferences cannot be read still restores its notes: a preference is not
+   *  a reason to refuse a notebook. */
+  settings: Settings;
+  /** What had to be repaired in the file's preferences, so the import can say so. */
+  settingsProblems: SettingsProblem[];
+  /** False for a version 1, 2 or 3 file, which has no preferences in it. */
+  settingsInFile: boolean;
 };
 
 /** Only the version logs of notes this import brought in. A file cannot rewrite the history of a note it
@@ -102,7 +116,16 @@ export function parseBackup(text: string): ParsedBackup {
   if (!Array.isArray(d.notes)) {
     throw new BackupError("That backup has no notes in it.");
   }
-  const version: 1 | 2 | 3 = d.version === 3 ? 3 : d.version === 2 ? 2 : 1;
+  // A file written by a newer build is refused rather than read as version 1: the version 1 path would
+  // import the notes and quietly drop everything the newer format added, which is the one thing a restore
+  // must not do. Anything that is not a number this build knows is a version 1 file, which is how the
+  // oldest backups have always been read.
+  if (typeof d.version === "number" && d.version > BACKUP_VERSION) {
+    throw new BackupError(
+      `That backup was written by a newer version of MindCraft (format ${d.version}, this build reads up to ${BACKUP_VERSION}). Update the app, then import it again.`,
+    );
+  }
+  const version: 1 | 2 | 3 | 4 = d.version === 4 ? 4 : d.version === 3 ? 3 : d.version === 2 ? 2 : 1;
   const files: PackedFile[] = [];
   let skippedFiles = 0;
   if (version >= 2 && Array.isArray(d.files)) {
@@ -122,10 +145,11 @@ export function parseBackup(text: string): ParsedBackup {
   }
   // a backup can carry more files than one import reads; the rest are counted, never silently dropped
   if (Array.isArray(d.files)) skippedFiles += Math.max(0, d.files.length - MAX_BACKUP_FILES);
-  const revisions = version === 3 ? sanitizeRevisions(d.revisions) : {};
+  const revisions = version >= 3 ? sanitizeRevisions(d.revisions) : {};
   // an import refuses a note it cannot hold instead of keeping a shortened copy of it, and keeps both
   // notes when the file lists the same id twice rather than dropping one without saying which
   const notesReport = sanitizeNotesWithReport(d.notes, { refuseOversized: true, keepDuplicateIds: true, stripProvenance: true });
+  const prefs = version === 4 ? validateSettings(d.settings) : { settings: DEFAULT_SETTINGS, problems: [] as SettingsProblem[] };
   return {
     version,
     notes: notesReport.notes,
@@ -136,5 +160,8 @@ export function parseBackup(text: string): ParsedBackup {
     files,
     revisions,
     skippedFiles,
+    settings: prefs.settings,
+    settingsProblems: prefs.problems,
+    settingsInFile: version === 4,
   };
 }

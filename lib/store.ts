@@ -12,8 +12,12 @@
 import type { Note } from "./notes";
 
 const DB_NAME = "mindcraft";
-const DB_VERSION = 1;
-const DOCS = "docs";
+/** Version 2 adds the `settings` store (ADR-0012 amendment 1). The upgrade only creates it: nothing that
+ *  is already stored is touched, so a device that upgrades walks away with its notes exactly as they were
+ *  and one empty preferences store. */
+const DB_VERSION = 2;
+export const DOCS = "docs";
+export const SETTINGS_STORE = "settings";
 
 export const WORKSPACE_KEY = "workspace";
 export const AI_KEY = "ai";
@@ -76,6 +80,7 @@ export function openDb(): Promise<IDBDatabase> {
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains(DOCS)) db.createObjectStore(DOCS, { keyPath: "key" });
+        if (!db.objectStoreNames.contains(SETTINGS_STORE)) db.createObjectStore(SETTINGS_STORE, { keyPath: "key" });
       };
       request.onsuccess = () => {
         const db = request.result;
@@ -198,4 +203,128 @@ export function describeStorageError(err: unknown): string {
   if (name === "NotFoundError" || name === "VersionError") return "The local database could not be opened. Reload the app, then tap Retry.";
   const message = err instanceof Error ? err.message : "";
   return message ? message : "The device refused to store the change.";
+}
+
+/** Reads one record out of any store, by key. The notes live in `docs`; preferences live in `settings`;
+ *  the read has to await the transaction for the same reason a write does. */
+export async function readRecord<T>(storeName: string, key: string): Promise<T | null> {
+  return openDb().then(
+    (db) =>
+      new Promise<T | null>((resolve, reject) => {
+        let tx: IDBTransaction;
+        try {
+          tx = db.transaction(storeName, "readonly");
+        } catch (err) {
+          reject(err);
+          return;
+        }
+        const get = tx.objectStore(storeName).get(key);
+        let row: { value?: T } | undefined;
+        get.onsuccess = () => {
+          row = get.result as { value?: T } | undefined;
+        };
+        get.onerror = () => reject(get.error);
+        tx.oncomplete = () => resolve(row && "value" in row ? ((row.value ?? null) as T | null) : null);
+        tx.onerror = () => reject(tx.error ?? new Error("The read failed."));
+        tx.onabort = () => reject(tx.error ?? new Error("The read was aborted."));
+      }),
+  );
+}
+
+/** Writes several records into different stores as one transaction, so a caller that has to change two
+ *  documents together cannot leave one of them behind. An import is the case this exists for: the notes
+ *  and the preferences a file carried land together or not at all. */
+export async function putRecords(entries: { store: string; key: string; value: unknown }[]): Promise<void> {
+  await openDb().then(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const stores = Array.from(new Set(entries.map((e) => e.store)));
+        let tx: IDBTransaction;
+        try {
+          tx = db.transaction(stores, "readwrite");
+        } catch (err) {
+          reject(err);
+          return;
+        }
+        let failure: unknown = null;
+        for (const e of entries) {
+          const put = tx.objectStore(e.store).put({ key: e.key, value: e.value });
+          put.onerror = () => { failure = put.error; };
+        }
+        tx.oncomplete = () => (failure ? reject(failure) : resolve());
+        tx.onerror = () => reject(failure ?? tx.error ?? new Error("The write failed."));
+        tx.onabort = () => reject(failure ?? tx.error ?? new Error("The write was aborted."));
+      }),
+  );
+}
+
+/** Deletes one record out of any store, by key. Erase-all uses it to take the preferences back to the
+ *  defaults the way it takes the notes: the record goes, and the next read finds nothing and starts over. */
+export async function deleteRecord(storeName: string, key: string): Promise<void> {
+  await openDb().then(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        let tx: IDBTransaction;
+        try {
+          tx = db.transaction(storeName, "readwrite");
+        } catch (err) {
+          reject(err);
+          return;
+        }
+        const del = tx.objectStore(storeName).delete(key);
+        del.onerror = () => reject(del.error);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("The delete failed."));
+        tx.onabort = () => reject(tx.error ?? new Error("The delete was aborted."));
+      }),
+  );
+}
+
+/** Reads, changes and writes one record inside a single transaction, so two tabs cannot both read the old
+ *  value and write over each other's change. `fn` may throw to refuse the write: the transaction aborts
+ *  and the promise rejects with that error. */
+export function updateRecord<T>(storeName: string, key: string, fn: (current: T | null) => T): Promise<T> {
+  return openDb().then(
+    (db) =>
+      new Promise<T>((resolve, reject) => {
+        let tx: IDBTransaction;
+        try {
+          tx = db.transaction(storeName, "readwrite");
+        } catch (err) {
+          reject(err);
+          return;
+        }
+        const store = tx.objectStore(storeName);
+        let next: T;
+        let failure: unknown = null;
+        tx.oncomplete = () => (failure ? reject(failure) : resolve(next));
+        tx.onerror = () => reject(failure ?? tx.error ?? new Error("The write failed."));
+        tx.onabort = () => reject(failure ?? tx.error ?? new Error("The write was aborted."));
+        const get = store.get(key);
+        get.onerror = () => { failure = get.error; };
+        get.onsuccess = () => {
+          const row = get.result as { value?: T } | undefined;
+          try {
+            next = fn(row && "value" in row ? ((row.value ?? null) as T | null) : null);
+          } catch (err) {
+            failure = err;
+            try { tx.abort(); } catch { /* already aborting */ }
+            return;
+          }
+          // store.put can throw synchronously (a quota error, a store that is gone) and that throw would
+          // escape the request callback as an uncaught exception: the caller would never see its own
+          // failure message, and the transaction would be left to abort on its own. Inside the try it
+          // aborts the transaction and rejects with the error the caller can explain.
+          let put: IDBRequest;
+          try {
+            put = store.put({ key, value: next });
+          } catch (err) {
+            failure = err;
+            try { tx.abort(); } catch { /* already aborting */ }
+            return;
+          }
+          put.onerror = () => { failure = put.error; };
+        };
+      }),
+  );
 }

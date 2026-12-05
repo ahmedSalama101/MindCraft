@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryStorage } from "./test-setup";
-import { AI_KEY, WORKSPACE_KEY, clearDocs, readDoc } from "./store";
+import { AI_KEY, DOCS, WORKSPACE_KEY, clearDocs, readDoc, readRecord, writeDoc } from "./store";
 import type { Workspace } from "./store";
-import { NOTES_KEYS, migrateLocalStorage, parseLegacyWorkspace, sameWorkspace } from "./migrate";
+import { LEGACY_SETTINGS_KEY, NOTES_KEYS, migrateLegacyPreferences, migrateLocalStorage, parseLegacyWorkspace, sameWorkspace } from "./migrate";
+import { DEFAULT_SETTINGS, readSettings, resetSettings } from "./settings";
 
 const legacyBlob = JSON.stringify({
   notes: [
@@ -16,6 +17,7 @@ let storage: MemoryStorage;
 
 beforeEach(async () => {
   await clearDocs();
+  await resetSettings();
   storage = new MemoryStorage();
 });
 
@@ -135,5 +137,46 @@ describe("the one-time migration", () => {
     const second = await migrateLocalStorage(storage);
     expect(second.status).toBe("already-migrated");
     expect((await readDoc<Workspace>(WORKSPACE_KEY))?.notes).toHaveLength(2);
+  });
+});
+
+describe("preferences from before the settings store (ADR-0012 amendment 1, rule 3b)", () => {
+  it("finds nothing on a device that never had them, and writes nothing", async () => {
+    expect(await migrateLegacyPreferences()).toEqual({ status: "none" });
+    expect((await readSettings()).found).toBe(false);
+  });
+
+  it("moves a record out of the old store, validates it, and deletes the old copy", async () => {
+    await writeDoc(LEGACY_SETTINGS_KEY, { theme: "light", accentHue: 120, uiFontSize: 18 });
+    const outcome = await migrateLegacyPreferences();
+    expect(outcome.status).toBe("migrated");
+    const { settings, found } = await readSettings();
+    expect(found).toBe(true);
+    expect(settings.theme).toBe("light");
+    expect(settings.accentHue).toBe(120);
+    expect(settings.uiFontSize).toBe(18);
+    expect(settings.editorFontSize, "a field the old record did not have takes its default").toBe(DEFAULT_SETTINGS.editorFontSize);
+    expect(await readRecord(DOCS, LEGACY_SETTINGS_KEY), "the old copy goes once the new one is proven").toBeNull();
+  });
+
+  it("repairs what it can and says what it repaired", async () => {
+    await writeDoc(LEGACY_SETTINGS_KEY, { theme: "chartreuse", accentHue: 9000 });
+    const outcome = await migrateLegacyPreferences();
+    expect(outcome.status).toBe("migrated");
+    if (outcome.status !== "migrated") return;
+    expect(outcome.problems.map((p) => p.field)).toEqual(expect.arrayContaining(["theme", "accentHue"]));
+    const { settings } = await readSettings();
+    expect(settings.theme).toBe(DEFAULT_SETTINGS.theme);
+    expect(settings.accentHue).toBe(360);
+  });
+
+  it("leaves a record that is not a record exactly where it is, and says so", async () => {
+    // Never silently dropped: it stays in the old store, the app runs on the defaults, and Settings shows
+    // the sentence so the person can reset and clear it.
+    await writeDoc(LEGACY_SETTINGS_KEY, "not a preferences record");
+    const outcome = await migrateLegacyPreferences();
+    expect(outcome.status).toBe("unreadable");
+    expect(await readRecord(DOCS, LEGACY_SETTINGS_KEY)).toBe("not a preferences record");
+    expect((await readSettings()).found).toBe(false);
   });
 });

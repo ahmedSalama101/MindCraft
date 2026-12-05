@@ -21,6 +21,8 @@ export type BackupJson = {
   notes: StoredNote[];
   folders: string[];
   files: { id: string; name: string; type: string; data: string }[];
+  /** Version 4 and later. A version 1-3 file has no preferences in it. */
+  settings?: { theme?: string; [field: string]: unknown };
 };
 
 const DB_NAME = "mindcraft";
