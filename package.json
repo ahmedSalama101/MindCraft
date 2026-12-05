@@ -1,6 +1,9 @@
 {
   "name": "mindcraft",
   "version": "0.9.0",
+  "engines": {
+    "node": "22.x"
+  },
   "private": false,
   "description": "MindCraft: a local-first, Obsidian-style markdown notes app that installs on your phone.",
   "license": "Apache-2.0",
@@ -9,8 +12,10 @@
     "build": "next build && node scripts/csp.mjs",
     "start": "npx serve out",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
     "test": "vitest run",
-    "lint": "eslint ."
+    "headers:write": "node scripts/headers.mjs",
+    "headers:check": "node scripts/headers.mjs --check"
   },
   "dependencies": {
     "dompurify": "3.5.1",

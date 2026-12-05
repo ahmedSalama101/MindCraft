@@ -41,6 +41,20 @@ jobs:
       - name: Dependency audit (production dependencies only)
         run: npm audit --omit=dev --audit-level=high
 
+  vercel:
+    name: Vercel build (root path, headers match)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      # Exactly what Vercel runs: no base path, and the policy the pages carry is the one this build produced.
+      - run: npm run build
+      - run: npm run headers:check
+
   api:
     name: API (tests and migration SQL)
     runs-on: ubuntu-latest
