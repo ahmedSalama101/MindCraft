@@ -8,8 +8,15 @@ import type { CommandCall } from "./types";
  *  real queue on later replaces the implementation and changes nothing else.
  */
 
+/** Which way the note moved. A writer that only hears about commits never hears an undo, and an undo
+ *  that never reaches the other tab is the same lost write as a commit that never reaches it. */
+export type OperationKind = "commit" | "undo" | "redo";
+
 export type QueuedOperation = {
+  /** The call this write is about: the command that was run, or - for an undo or a redo - the call
+   *  being reversed or replayed. */
   call: CommandCall;
+  kind: OperationKind;
   /** The notes this call changed. A whole-workspace replace says nothing about which note a write is
    *  about, and a per-note writer with a revision counter needs exactly that, so the command layer
    *  hands it over: it already knows, from `affected` or from a diff of the two states. */
@@ -48,8 +55,9 @@ export function queueHook(
   queue: OperationQueue,
   revisionOf: (call: CommandCall) => number,
   now: () => number,
+  kind: OperationKind = "commit",
 ): (call: CommandCall, next: unknown, affectedIds: string[]) => void {
   return (call, _next, affectedIds) => {
-    queue.enqueue({ call, revision: revisionOf(call), at: now(), affectedIds });
+    queue.enqueue({ call, kind, revision: revisionOf(call), at: now(), affectedIds });
   };
 }

@@ -3,6 +3,7 @@ import { canRedo, canUndo, createHistory, record, redoLabel, undoLabel, type His
 import { createRegistry, redoLast, undoLast, type Registry } from "./registry";
 import { noteCommands, type NoteCommandDeps } from "./note-commands";
 import { noopQueue, queueHook, type OperationQueue } from "./queue";
+import { changedIds } from "./diff";
 
 /** The object a screen holds: a registry, a history and the wiring between them and the app's state.
  *
@@ -77,7 +78,11 @@ export function createSession<S extends NotesState>(options: SessionOptions<S>):
   const registry = createRegistry<S>(defs);
 
   let history = createHistory(options.cap);
-  const afterCommit = queueHook(queue, revisionOf, now);
+  const afterCommit = queueHook(queue, revisionOf, now, "commit");
+  // Undo and redo are writes like any other: a tab that only hears about commits would miss an undo
+  // entirely, which is the same lost note as a missed commit, one keystroke later.
+  const afterUndo = queueHook(queue, revisionOf, now, "undo");
+  const afterRedo = queueHook(queue, revisionOf, now, "redo");
 
   const announce = (reason: SessionChange) => options.onChange?.(reason);
 
@@ -99,19 +104,23 @@ export function createSession<S extends NotesState>(options: SessionOptions<S>):
     },
 
     undo() {
-      const outcome = undoLast(registry, history, options.getState());
+      const before = options.getState();
+      const outcome = undoLast(registry, history, before);
       if (!outcome.ok) return { ok: false, reason: outcome.reason };
       options.commit(outcome.state);
       history = outcome.history;
+      afterUndo(outcome.entry.forward, outcome.state, changedIds(before, outcome.state));
       announce("undo");
       return { ok: true, label: outcome.entry.label };
     },
 
     redo() {
-      const outcome = redoLast(registry, history, options.getState());
+      const before = options.getState();
+      const outcome = redoLast(registry, history, before);
       if (!outcome.ok) return { ok: false, reason: outcome.reason };
       options.commit(outcome.state);
       history = outcome.history;
+      afterRedo(outcome.entry.forward, outcome.state, changedIds(before, outcome.state));
       announce("redo");
       return { ok: true, label: outcome.entry.label };
     },

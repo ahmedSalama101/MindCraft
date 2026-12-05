@@ -169,7 +169,9 @@ describe("the rename seam", () => {
 });
 
 describe("the queue seam", () => {
-  it("enqueues one operation per commit and none for undo or redo", () => {
+  it("enqueues a commit, an undo and a redo, each with its kind and the notes it changed", () => {
+    // A writer that only heard about commits would miss the undo entirely, and a missed undo is the
+    // same lost write as a missed commit - so undo and redo are operations like any other.
     const queue = new MemoryQueue();
     let state: NotesState = { notes: [mk()], folders: [] };
     const session = createSession<NotesState>({
@@ -182,8 +184,18 @@ describe("the queue seam", () => {
     session.run(textEdit({ noteId: "a1", content: "one", at: 1 }));
     session.undo();
     session.redo();
-    expect(queue.length).toBe(1);
-    expect(queue.operations[0]).toMatchObject({ revision: "text.edit".length, at: 7, affectedIds: ["a1"] });
+    expect(queue.operations.map((o) => o.kind)).toEqual(["commit", "undo", "redo"]);
+    expect(queue.operations.every((o) => o.affectedIds.join() === "a1")).toBe(true);
+    expect(queue.operations[1].call.id).toBe("text.edit");
+    expect(queue.operations[0]).toMatchObject({ revision: "text.edit".length, at: 7 });
+  });
+
+  it("enqueues nothing when there is nothing to undo", () => {
+    const queue = new MemoryQueue();
+    let state: NotesState = { notes: [mk()], folders: [] };
+    const session = createSession<NotesState>({ getState: () => state, commit: (next) => { state = next; }, queue });
+    expect(session.undo().ok).toBe(false);
+    expect(queue.length).toBe(0);
   });
 
   it("works with no queue at all", () => {
