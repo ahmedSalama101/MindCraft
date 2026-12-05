@@ -7,8 +7,9 @@ import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
 import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, updateDoc, writeDoc } from "@/lib/store";
 import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
-import { NOTE_CONTENT_LIMIT, Note, WELCOME, LINK_RE, activeNotes, adoptIncoming, extractLinks, findByTitle, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
+import { NOTE_CONTENT_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
+import { linkTargets, renameLinks } from "@/lib/links";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
@@ -168,7 +169,7 @@ export default function App() {
         const content = n.content.replace(/^#\s+(.+)$/m, (m, h: string) => (norm(h.trim()) === oldN ? "# " + t : m));
         return { ...n, title: t, content, updated: Date.now() };
       }
-      const c = n.content.replace(LINK_RE, (m, target: string, alias?: string) => (norm(target) === oldN ? `[[${t}${alias ? "|" + alias : ""}]]` : m));
+      const c = renameLinks(n.content, cur.title, t);
       return c === n.content ? n : { ...n, content: c, updated: Date.now() };
     }));
   };
@@ -270,7 +271,7 @@ export default function App() {
 
   const graphNotes = useMemo(() => {
     const linked = new Set<string>();
-    for (const n of live) for (const l of extractLinks(n.content)) { const t = findByTitle(live, l); if (t) { linked.add(n.id); linked.add(t.id); } }
+    for (const n of live) for (const l of linkTargets(n.content)) { const t = findByTitle(live, l); if (t) { linked.add(n.id); linked.add(t.id); } }
     return live.filter((n) => {
       if (gq && !norm(n.title).includes(norm(gq))) return false;
       if (gFolder && !(n.folder === gFolder || n.folder.startsWith(gFolder + "/"))) return false;

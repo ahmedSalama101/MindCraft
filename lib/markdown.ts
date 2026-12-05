@@ -2,6 +2,7 @@ import { Marked, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 import { Note, findByTitle } from "./notes";
 import { urlFor } from "./attachments";
+import { linkAtStart } from "./links";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
@@ -19,8 +20,10 @@ md.use({
     name: "wikilink", level: "inline",
     start(src: string) { return src.indexOf("[["); },
     tokenizer(src: string) {
-      const m = /^\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/.exec(src);
-      if (m) return { type: "wikilink", raw: m[0], target: m[1].trim(), label: (m[2] || m[1]).trim() };
+      // the grammar is lib/links.ts and only lib/links.ts; a second expression here is how the reader
+      // and the backlinks drifted apart before
+      const l = linkAtStart(src);
+      if (l) return { type: "wikilink", raw: l.raw, target: l.target, label: l.label };
     },
     renderer(t) {
       const tok = t as unknown as { target: string; label: string };
