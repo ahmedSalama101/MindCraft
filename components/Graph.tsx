@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Note } from "@/lib/notes";
 import {
   GRAPH_DEFAULTS,
+  densityFor,
   type GraphNode,
   type GraphView,
   VIEW_DEFAULTS,
@@ -178,7 +179,9 @@ export default function Graph({
 
     const frame = () => {
       if (!alive) return;
-      const { meanSpeed } = stepSimulation(model, GRAPH_DEFAULTS, drag);
+      // The ring a graph starts on and the repulsion it feels both grow with its size: a fixed pair is a
+      // different picture at every count. The speed ceiling and the cooling are the defaults, untouched.
+      const { meanSpeed } = stepSimulation(model, { ...GRAPH_DEFAULTS, repulsion: densityFor(model.nodes.length).repulsion }, drag);
       draw();
       drawn++;
       // The average node's speed, not the fastest one: one hot node in a corner is not a picture that is

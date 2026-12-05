@@ -88,13 +88,41 @@ export const GRAPH_DEFAULTS: GraphOptions = {
   maxFrames: 240,
 };
 
+/** The widest the starting ring may get. A graph that is larger than the view is normal; a starting ring
+ *  that is wider than the canvas is a first frame where everything is off-screen and the fit has nothing to
+ *  fit to. */
+export const RING_RADIUS_MAX = 1200;
+/** The most the repulsion may grow to. Past this the layout spends its whole frame budget flying apart and
+ *  the cooling has to undo it. */
+export const REPULSION_MAX = 3600;
+/** The size at which the defaults above are known to look right: the graph is labelled in full up to 150
+ *  notes, so that is the size the current repulsion was tuned against. Below it nothing is scaled, and a
+ *  small notebook keeps the picture it had. */
+export const DENSITY_FROM = 150;
+
+/** How far apart a graph of this size is drawn.
+ *
+ *  A fixed ring and a fixed repulsion are a different picture at every size: ten notes on an 80px ring fill
+ *  the view, and two thousand start in a pile whose middle is a solid block of lines, then spend the whole
+ *  frame budget pushing out of it. Both numbers grow with the square root of the count, which is what keeps
+ *  the area around each node roughly constant as the notebook fills up. The speed ceiling and the cooling
+ *  are not touched by this: those are what make a large layout stop, and they are already right.
+ */
+export function densityFor(count: number): { ringRadius: number; repulsion: number } {
+  const n = Math.max(1, count);
+  const ringRadius = Math.min(RING_RADIUS_MAX, Math.max(80, 20 * Math.sqrt(n)));
+  const repulsion = Math.min(REPULSION_MAX, GRAPH_DEFAULTS.repulsion * Math.max(1, Math.sqrt(n / DENSITY_FROM)));
+  return { ringRadius, repulsion };
+}
+
 /** Every live note is a node, placed on a circle so the first frame is a ring rather than a pile, and
  *  every `[[link]]` that resolves to another live note is an edge. A note that links to itself is not an
  *  edge: it would pull on nothing and inflate the degree the node's size is drawn from. */
 export function buildGraph(notes: Note[]): GraphModel {
+  const { ringRadius } = densityFor(notes.length);
   const nodes: GraphNode[] = notes.map((n, i) => {
     const a = (i / Math.max(1, notes.length)) * Math.PI * 2;
-    return { id: n.id, title: n.title, x: Math.cos(a) * 80, y: Math.sin(a) * 80, vx: 0, vy: 0, deg: 0 };
+    return { id: n.id, title: n.title, x: Math.cos(a) * ringRadius, y: Math.sin(a) * ringRadius, vx: 0, vy: 0, deg: 0 };
   });
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const edges: GraphEdge[] = [];
