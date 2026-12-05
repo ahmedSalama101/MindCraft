@@ -26,7 +26,9 @@ type Props = {
   onBack: () => void;
   cfg: AIConfig;
   onSetup: () => void;
-  onAttach: (f: File) => void;
+  /** Files to attach to this note: the paperclip's picker, a paste from the clipboard, or a drop onto the
+   *  editor. A list because a paste or a drop can carry more than one file at once. */
+  onAttach: (files: File[]) => void;
   /** Writes new bodies for notes other than this one, for a replace across notes. Optional: without it the
    *  find bar does not offer that button, rather than offering it and doing nothing. */
   onReplaceAcross?: (changes: { noteId: string; content: string }[]) => void;
@@ -168,7 +170,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
         <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:px-3 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
         <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:inline-block md:px-3 ${outline ? "bg-line" : "bg-panel"}`}>≡</button>
         <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:inline-block md:px-3">📎</button>
-        <input ref={filePick} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) onAttach(f); e.target.value = ""; }} />
+        <input ref={filePick} type="file" hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); if (files.length) onAttach(files); e.target.value = ""; }} />
         <div className="relative">
           <button onClick={() => setMenu(!menu)} aria-label="More" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:px-3">⋯</button>
           {menu && (
@@ -248,6 +250,24 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
             ref={ta} value={note.content} dir="auto" spellCheck={false}
             onChange={(e) => { onChange({ content: e.target.value }); setSel(e.target.selectionStart); }}
             onSelect={(e) => setSel((e.target as HTMLTextAreaElement).selectionStart)}
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData?.files ?? []);
+              if (!files.length) return;
+              e.preventDefault();
+              onAttach(files);
+            }}
+            onDrop={(e) => {
+              const files = Array.from(e.dataTransfer?.files ?? []);
+              if (!files.length) return;
+              // Without this the browser opens the dropped file and the note is left behind.
+              e.preventDefault();
+              onAttach(files);
+            }}
+            onDragOver={(e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); }}
+            // A screenshot is on the clipboard, or a file is dragged in: both are the ordinary way to get
+            // one into a note, and neither existed. Only files are handled here, so pasting text keeps the
+            // browser's own behaviour (including the undo stack that comes with it).
+
             placeholder="Start writing… link notes with [[double brackets]]"
             className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none"
           />

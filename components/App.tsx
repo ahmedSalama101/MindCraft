@@ -608,23 +608,34 @@ export default function App() {
     { id: "trash", label: `Trash (${trashed.length})`, hint: "deleted notes", run: () => { setTrashOpen(true); setOpen(false); setTab("notes"); } },
   ];
 
-  const attachTo = async (id: string, f: File) => {
+  const attachTo = async (id: string, files: File[]) => {
     const refused = refuseWrite();
     if (refused) { setToast(refused); return; }
     // Storing the bytes can fail (a full phone, a browser that refuses storage). Nothing may be written
     // into the note until it has not: a reference to bytes that are not here is a broken note, and the
     // rejection used to escape unhandled, so the person was told nothing at all.
-    let a: Awaited<ReturnType<typeof putFile>>;
-    try {
-      a = await putFile(f);
-    } catch (err) {
-      setStorageProblem(describeStorageError(err));
-      setToast(`"${f.name}" could not be attached, so the note was left as it was.`);
-      return;
+    // A paste or a drop can carry several files, so each is stored on its own: one file that cannot be
+    // stored does not take the others with it, and it is named in the message that says so.
+    const parts: string[] = [];
+    const failed: string[] = [];
+    for (const f of files) {
+      let a: Awaited<ReturnType<typeof putFile>>;
+      try {
+        a = await putFile(f);
+      } catch (err) {
+        setStorageProblem(describeStorageError(err));
+        failed.push(f.name);
+        continue;
+      }
+      const isImg = (f.type || "").startsWith("image/");
+      const ref = "attach:" + a.id;
+      parts.push(isImg ? "\n![](" + ref + ")\n" : "\n[" + a.name.replace(/[\[\]]/g, "") + "](" + ref + ")\n");
     }
-    const isImg = (f.type || "").startsWith("image/");
-    const ref = "attach:" + a.id;
-    const md = isImg ? "\n![](" + ref + ")\n" : "\n[" + a.name.replace(/[\[\]]/g, "") + "](" + ref + ")\n";
+    if (failed.length) {
+      setToast(failed.length === 1 ? `"${failed[0]}" could not be attached.` : `${failed.length} files could not be attached: ${failed.join(", ")}.`);
+    }
+    if (!parts.length) return;
+    const md = parts.join("");
     setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, content: n.content.replace(/\s+$/, "") + md, updated: Date.now() } : n)));
   };
 
@@ -1045,7 +1056,7 @@ export default function App() {
           <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross}
-            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(f) => attachTo(active.id, f)} />
+            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}
