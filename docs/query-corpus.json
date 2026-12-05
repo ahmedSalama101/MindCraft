@@ -1,20 +1,29 @@
 {
   "name": "mindcraft-query-corpus",
-  "version": 1,
+  "version": 2,
   "frozen": true,
   "draftOf": null,
+  "supersedes": "version 1 (whole-word matching)",
   "owner": "QA",
   "changeRule": "Frozen once published. Any change needs the reviewer's (Main's) approval.",
-  "purpose": "The single specification of what a search query means. The API's semantics win (Main's ruling), and the client keeps a local implementation that passes the same cases.",
-  "engine": "Full-text matching is the API's: postgres websearch_to_tsquery('english') against to_tsvector('english', title || ' ' || body). Every matchCase expectation below was measured on that engine, not derived from a rule.",
+  "purpose": "The single specification of what a search query means. The owner's ruling of 2026-12-05 replaces whole-word matching: search matches by letters, live, as he types. Any note whose title, body or folder contains the characters of a query word appears, and whole words are not required.",
+  "matching": {
+    "rule": "Every query word must be present in the note, compared as a case-insensitive substring of the title, the body or the folder. A word does not have to be a whole word and does not have to start a word: 'work' finds 'Workflow' and 'Homework', 'meet' finds 'meeting', 'note' finds 'Notebook'.",
+    "phrase": "A quoted phrase is one case-insensitive substring, compared against the title and the body (not the folder).",
+    "fold": "A query word that ends in a plural s also matches the singular: 'meetings' finds a note that says 'meeting'. The fold is deliberate (Main, 2026-12-05): the owner wants more matches, not fewer, so the client keeps the fold it has today. Version 1 asserted the same thing.",
+    "tags": "tag: narrows to notes carrying that tag, compared without case.",
+    "paths": "path: matches the folder exactly or as a prefix on a segment boundary: path:Work returns Work and Work/Ideas but not Workshop.",
+    "live": "The app runs this on every keystroke with no submit step, so a half-typed word is a query: 'Homew' returns the Homework note."
+  },
+  "engine": "No engine owns these expectations any more. Version 1 measured every case on the API's postgres websearch_to_tsquery('english'), which is a whole-word stemmed engine and cannot satisfy 'note' finding 'Notebook' or 'work' finding 'Homework'. The API's search endpoint still runs that engine, so the two surfaces disagree on exactly these cases until the API follows the ruling.",
   "consumers": {
-    "python": "A test in services/api/tests/ loads documents and matchCases, inserts the documents, runs the search endpoint with each query, and asserts the returned note ids as a set. parseCases are asserted against search.parse_query.",
-    "client": "A test in lib/ loads the same file and asserts parseQuery against parseCases and runSearch(documentNotes, query) ids against matchCases. Substring matching cannot satisfy stem-not-substring, by design."
+    "client": "lib/query-corpus.test.ts loads this file and asserts parseQuery against parseCases and runSearch(documentNotes, query) ids against matchCases. Every case here is satisfiable by substring matching; none needs a stemmer.",
+    "api": "No test in services/api loads this file today, whatever version 1 said. An API consumer would fail the substring cases until the API's search stops using whole-word stemming."
   },
   "scope": {
-    "in": "Which notes a query returns, and how a query string splits into full text, tags and paths.",
+    "in": "Which notes a query returns, and how a query string splits into text, tags and paths.",
     "out": "Ranking and order (no case asserts order), snippet text, limit and offset, permission scoping, and performance. A case that depends on rank is a defect in this file.",
-    "folders": "path: matches the folder exactly or as a prefix on a segment boundary: path:Work returns Work and Work/Ideas but not Workshop."
+    "folders": "A bare word is compared against the folder name as well as the title and body, so a note filed in Work matches 'work'. path: is still the way to match a folder exactly."
   },
   "documents": [
     {
@@ -40,6 +49,24 @@
       "title": "Meetings archive",
       "content": "older meeting records",
       "folder": "Work/Archive"
+    },
+    {
+      "id": "E",
+      "title": "Workflow",
+      "content": "kanban board and swimlanes",
+      "folder": "Home"
+    },
+    {
+      "id": "F",
+      "title": "Homework",
+      "content": "algebra problems for tuesday",
+      "folder": "Home"
+    },
+    {
+      "id": "G",
+      "title": "Follow-up",
+      "content": "call back on 2026-12-05 about v1.2",
+      "folder": "Home"
     }
   ],
   "parseCases": [
@@ -154,20 +181,22 @@
       ]
     },
     {
-      "id": "plural-query-matches-singular",
-      "query": "meetings",
-      "expectIds": [
-        "A",
-        "D"
-      ]
-    },
-    {
-      "id": "stem-query-matches",
+      "id": "substring-finds-a-longer-word",
       "query": "meet",
       "expectIds": [
         "A",
         "D"
-      ]
+      ],
+      "was": "stem-query-matches"
+    },
+    {
+      "id": "substring-inside-a-word",
+      "query": "note",
+      "expectIds": [
+        "A",
+        "B"
+      ],
+      "was": "stem-not-substring"
     },
     {
       "id": "plural-note-form",
@@ -177,10 +206,43 @@
       ]
     },
     {
-      "id": "stem-not-substring",
-      "query": "note",
+      "id": "plural-query-matches-singular",
+      "query": "meetings",
       "expectIds": [
-        "A"
+        "A",
+        "D"
+      ]
+    },
+    {
+      "id": "owner-example-work",
+      "query": "work",
+      "expectIds": [
+        "A",
+        "B",
+        "D",
+        "E",
+        "F"
+      ]
+    },
+    {
+      "id": "half-typed-word",
+      "query": "Homew",
+      "expectIds": [
+        "F"
+      ]
+    },
+    {
+      "id": "punctuation-hyphen",
+      "query": "follow-up",
+      "expectIds": [
+        "G"
+      ]
+    },
+    {
+      "id": "punctuation-date",
+      "query": "2026-12-05",
+      "expectIds": [
+        "G"
       ]
     },
     {
@@ -205,6 +267,8 @@
       ]
     }
   ],
-  "openQuestions": [],
+  "openQuestions": [
+    "The API's search endpoint stays whole-word stemmed (Main, 2026-12-05: recorded, not fixed, and not in the client's scope). It cannot satisfy substring-inside-a-word or owner-example-work by construction. This corpus describes the client only, and is revisited if search ever moves server-side."
+  ],
   "publishedAt": "2026-12-05"
 }
