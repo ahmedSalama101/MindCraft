@@ -84,18 +84,22 @@ export function applySlash(
   caret: number,
   slash: SlashQuery,
   item: SlashItem,
-): { text: string; caret: number } {
+): { text: string; caret: number; caretEnd: number } {
   const before = text.slice(0, slash.start);
   const after = text.slice(caret);
   if (item.insert.kind === "line") {
     const { prefix } = item.insert;
     // The line's own prefix replaces the query: `##` typed at the start of a line leaves `## `, not `## /`.
-    return { text: before + prefix + after, caret: slash.start + prefix.length };
+    return { text: before + prefix + after, caret: slash.start + prefix.length, caretEnd: slash.start + prefix.length };
   }
   if (item.insert.kind === "wrap") {
     const { left, right, placeholder = "" } = item.insert;
-    return { text: before + left + placeholder + right + after, caret: slash.start + left.length + placeholder.length };
+    // The placeholder is selected, not merely stepped over: the next character typed replaces it, which is
+    // what a person means when they choose Bold and start typing. Without a placeholder the caret sits
+    // between the markers.
+    const start = slash.start + left.length;
+    return { text: before + left + placeholder + right + after, caret: start, caretEnd: start + placeholder.length };
   }
   const { text: block, caretOffset } = item.insert;
-  return { text: before + block + after, caret: slash.start + caretOffset };
+  return { text: before + block + after, caret: slash.start + caretOffset, caretEnd: slash.start + caretOffset };
 }

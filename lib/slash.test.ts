@@ -5,6 +5,7 @@ const heading = SLASH_ITEMS.find((i) => i.id === "heading")!;
 const task = SLASH_ITEMS.find((i) => i.id === "task")!;
 const code = SLASH_ITEMS.find((i) => i.id === "code")!;
 const link = SLASH_ITEMS.find((i) => i.id === "link")!;
+const bold = SLASH_ITEMS.find((i) => i.id === "bold")!;
 
 describe("when the slash menu is open", () => {
   it("opens on a slash at the start of a line", () => {
@@ -59,6 +60,14 @@ describe("what choosing a command does to the text", () => {
     expect(result.text).toBe("```\n\n```");
     // Between the fences, on the blank line.
     expect(result.text.slice(0, result.caret)).toBe("```\n");
+  });
+
+  it("selects the placeholder, so the next character replaces it", () => {
+    // Choosing Bold used to leave the literal word "bold" behind with the caret after it.
+    const text = "/bold";
+    const result = applySlash(text, 5, slashAt(text, 5)!, bold);
+    expect(result.text).toBe("**bold**");
+    expect(result.text.slice(result.caret, result.caretEnd)).toBe("bold");
   });
 
   it("wraps with the caret between the brackets", () => {

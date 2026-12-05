@@ -53,6 +53,47 @@ test.describe("the slash menu", () => {
     await expect(body).toHaveValue(/date: 12\/12$/);
   });
 
+  test("choosing Bold selects the placeholder, so typing replaces it", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Slash bold");
+    await newNote(page, title, `# ${title}\n\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.keyboard.press("Control+End");
+    await body.type("/bold");
+    await page.keyboard.press("Enter");
+    await expect(body).toHaveValue(/\*\*bold\*\*$/);
+    // The placeholder is selected: one character replaces all four letters.
+    await body.type("hi");
+    await expect(body).toHaveValue(/\*\*hi\*\*$/);
+  });
+
+  test("Escape closes the menu for that command only, and a new slash opens it again", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Slash escape again");
+    await newNote(page, title, `# ${title}\n\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.keyboard.press("Control+End");
+    await body.type("/");
+    await expect(page.getByRole("listbox", { name: "Insert" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox", { name: "Insert" })).toHaveCount(0);
+
+    // One more character is a different command being typed, so the menu is back.
+    await body.type("h");
+    await expect(page.getByRole("listbox", { name: "Insert" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    // And a new line starts a new command.
+    await page.keyboard.press("Enter");
+    await body.type("/");
+    await expect(page.getByRole("listbox", { name: "Insert" })).toBeVisible();
+  });
+
   test("Escape closes the menu and leaves the text as typed", async ({ page }) => {
     scriptDialogs(page);
     await openApp(page);

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
 import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
@@ -56,9 +56,11 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   const [hist, setHist] = useState(false);
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
-  /** Which row of the `/` menu is under the arrow keys, and whether Escape closed it for this query. */
+  /** Which row of the `/` menu is under the arrow keys, and the query Escape closed it for. Keyed by where
+   *  the slash is and what has been typed after it, so another line's `/`, or one more character, opens the
+   *  menu again: Escape dismisses this command, not the feature. */
   const [slashIdx, setSlashIdx] = useState(0);
-  const [slashClosed, setSlashClosed] = useState(false);
+  const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
   const [outline, setOutline] = useState(false);
   const [find, setFind] = useState(false);
   const [title, setTitle] = useState(editableTitle(note.title, note.content));
@@ -86,20 +88,34 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   // The `/` menu: only while editing, only at the start of the caret's line, and never once Escape has
   // closed it for the query that is there now. Typing another character opens it again, which is what a
   // person who dismissed it by accident expects.
-  const slash = mode === "edit" && !slashClosed ? slashAt(note.content, sel) : null;
+  const typed = mode === "edit" ? slashAt(note.content, sel) : null;
+  const typedKey = typed ? `${typed.start}:${typed.query}` : null;
+  const slash = typed && typedKey !== slashDismissed ? typed : null;
   const slashList = slash ? slashItems(slash.query) : [];
 
   const runSlash = (item: (typeof SLASH_ITEMS)[number]) => {
     if (!slash) return;
     const next = applySlash(note.content, sel, slash, item);
-    setSlashClosed(false);
+    setSlashDismissed(null);
     setSlashIdx(0);
-    setContent(next.text, next.caret);
+    setContent(next.text, next.caret, next.caretEnd);
   };
 
-  const setContent = (content: string, caret?: number) => {
+  /** The selection a write asked for, applied after React has put the new value in the textarea. A frame
+   *  later is too late: a fast keystroke lands first, and the character goes to the end of the note. */
+  const pendingSelection = useRef<{ start: number; end: number } | null>(null);
+  useLayoutEffect(() => {
+    const pending = pendingSelection.current;
+    if (!pending || !ta.current) return;
+    pendingSelection.current = null;
+    ta.current.focus();
+    ta.current.setSelectionRange(pending.start, pending.end);
+    setSel(pending.start);
+  }, [note.content]);
+
+  const setContent = (content: string, caret?: number, caretEnd?: number) => {
     onChange({ content });
-    if (caret !== undefined) requestAnimationFrame(() => { ta.current?.focus(); ta.current?.setSelectionRange(caret, caret); setSel(caret); });
+    if (caret !== undefined) pendingSelection.current = { start: caret, end: caretEnd ?? caret };
   };
   const insert = (left: string, right = "", placeholder = "") => {
     const el = ta.current!; const s = el.selectionStart, e = el.selectionEnd;
@@ -279,7 +295,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
               if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashList.length); return; }
               if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return; }
               if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runSlash(slashList[Math.min(slashIdx, slashList.length - 1)]); return; }
-              if (e.key === "Escape") { e.preventDefault(); setSlashClosed(true); }
+              if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(typedKey); }
             }}
             onPaste={(e) => {
               const files = Array.from(e.clipboardData?.files ?? []);
