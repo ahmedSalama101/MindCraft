@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Note } from "./notes";
-import { MAX_REVISIONS, clearRevisions, pushRevision, readRevisions, recordRevision, revisionToNote, snapshotOf } from "./revisions";
+import { MAX_REVISIONS, clearRevisions, pushRevision, readRevisions, recordRevision, revisionToNote, snapshotOf, type Revision } from "./revisions";
 import { clearDocs } from "./store";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "v1", created: 1, updated: 1, ...over });
@@ -28,6 +28,38 @@ describe("the revision list", () => {
     expect(revs).toHaveLength(MAX_REVISIONS);
     expect(revs[0].content).toBe("6");
     expect(revs[revs.length - 1].content).toBe(String(MAX_REVISIONS + 5));
+  });
+});
+
+describe("the cap itself", () => {
+  it("stays at exactly the cap when it is full", () => {
+    let revs: Revision[] = [];
+    for (let i = 0; i < MAX_REVISIONS; i++) revs = pushRevision(revs, snapshotOf(mk({ content: String(i) }), i));
+    expect(revs).toHaveLength(MAX_REVISIONS);
+    expect(revs[0].content).toBe("0");
+  });
+
+  it("drops only the oldest when one more arrives at the cap", () => {
+    let revs: Revision[] = [];
+    for (let i = 0; i < MAX_REVISIONS; i++) revs = pushRevision(revs, snapshotOf(mk({ content: String(i) }), i));
+    const after = pushRevision(revs, snapshotOf(mk({ content: "newest" }), 999));
+    expect(after).toHaveLength(MAX_REVISIONS);
+    expect(after[0].content).toBe("1");
+    expect(after[after.length - 1].content).toBe("newest");
+  });
+
+  it("honours a cap of one", () => {
+    let revs = pushRevision([], snapshotOf(mk({ content: "a" }), 1), 1);
+    revs = pushRevision(revs, snapshotOf(mk({ content: "b" }), 2), 1);
+    expect(revs.map((r) => r.content)).toEqual(["b"]);
+  });
+
+  it("still restores the oldest version that survived at the cap", async () => {
+    for (let i = 0; i < MAX_REVISIONS + 5; i++) await recordRevision(mk({ content: `session ${i}` }), i + 1);
+    const revs = await readRevisions("a1");
+    expect(revs).toHaveLength(MAX_REVISIONS);
+    expect(revs[0].content).toBe("session 5");
+    expect(revisionToNote(mk({ content: "now" }), revs[0]).content).toBe("session 5");
   });
 });
 

@@ -18,12 +18,9 @@ export function restore(notes: Note[], id: string, at = Date.now()): Note[] {
   });
 }
 
-/** Permanent, and only ever called from the trash screen after the person confirmed it. */
-export function purge(notes: Note[], id: string): Note[] {
-  return notes.filter((n) => n.id !== id || n.deletedAt === undefined);
-}
-
-/** Empties the trash in one step. Nothing else in the app calls this. */
+/** The only function in the app that removes a note row. It is reachable from one place, the Empty
+ *  trash action, which asks twice first. There is deliberately no per-note permanent delete: a person
+ *  who wants one note gone still has to empty the trash, and that is the safer trade on a phone. */
 export function emptyTrash(notes: Note[]): Note[] {
   return notes.filter((n) => n.deletedAt === undefined);
 }

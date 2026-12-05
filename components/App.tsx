@@ -15,7 +15,7 @@ import Palette, { PaletteAction } from "./Palette";
 import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile } from "@/lib/attachments";
 import { BackupError, buildBackup, parseBackup } from "@/lib/backup";
 import { Revision, clearRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
-import { emptyTrash, purge, restore, softDelete } from "@/lib/trash";
+import { emptyTrash, restore, softDelete } from "@/lib/trash";
 import { UndoEntry, describeDelete, describeRename, peekUndo, popUndo, pushUndo } from "@/lib/undo";
 import Trash from "./Trash";
 
@@ -199,14 +199,6 @@ export default function App() {
   const restoreNote = (id: string) => {
     setNotes((ns) => restore(ns, id));
     setToast("Note restored");
-  };
-  const purgeNote = (id: string) => {
-    const n = notes.find((x) => x.id === id);
-    if (!n) return;
-    if (!confirm(`Delete "${n.title}" permanently? Its content and its version history cannot be recovered.`)) return;
-    setNotes((ns) => purge(ns, id));
-    clearRevisions(id).catch(() => {});
-    setToast("Deleted permanently");
   };
   /** The only path that removes rows in bulk, and it asks twice. */
   const emptyAll = () => {
@@ -549,7 +541,7 @@ export default function App() {
             <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} /></div>
           </div>
         ) : tab === "settings" ? settings : trashOpen ? (
-          <Trash notes={trashed} onRestore={restoreNote} onPurge={purgeNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
+          <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
           <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}

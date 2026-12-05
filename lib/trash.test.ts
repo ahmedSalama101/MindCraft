@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { activeNotes, extractLinks, sanitizeNotes, trashedNotes, type Note } from "./notes";
-import { emptyTrash, isTrashed, purge, restore, softDelete } from "./trash";
+import { emptyTrash, isTrashed, restore, softDelete } from "./trash";
 import { tagsIn } from "./tags";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
@@ -24,7 +24,6 @@ describe("deleting a note", () => {
 
   it("leaves every note alone when the id is unknown", () => {
     const notes = [mk()];
-    expect(purge(notes, "nope")).toEqual(notes);
     expect(softDelete(notes, "nope", 5)).toEqual(notes);
   });
 });
@@ -60,17 +59,46 @@ describe("restoring a note", () => {
 describe("removing rows for good", () => {
   const mixed = [mk({ id: "a1" }), mk({ id: "b2", deletedAt: 10 }), mk({ id: "c3", deletedAt: 11 })];
 
-  it("purge removes only the trashed note", () => {
-    const after = purge(mixed, "b2");
-    expect(after.map((n) => n.id)).toEqual(["a1", "c3"]);
-  });
-
-  it("purge refuses to remove a note that is not in the trash", () => {
-    expect(purge(mixed, "a1")).toEqual(mixed);
-  });
-
   it("emptying the trash keeps every live note", () => {
     expect(emptyTrash(mixed).map((n) => n.id)).toEqual(["a1"]);
+  });
+});
+
+describe("restoring keeps every field", () => {
+  const original: Note = {
+    id: "abc12345",
+    title: "مشروع جديد",
+    folder: "Work/عميل",
+    content: "# عنوان\n\n- [ ] مهمة\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n[[Ideas|أفكار]]\n\n#work\n",
+    created: 111,
+    updated: 222,
+  };
+
+  it("returns the whole note, with nothing lost and nothing duplicated", () => {
+    const other = mk({ id: "bbbb2222", title: "Other", content: "other" });
+    const trashed = softDelete([original, other], original.id, 500);
+    expect(trashed).toHaveLength(2);
+    const back = restore(trashed, original.id, 900);
+    expect(back).toHaveLength(2);
+    expect(new Set(back.map((n) => n.id)).size).toBe(2);
+    const restored = back.find((n) => n.id === original.id)!;
+    expect(restored.title).toBe(original.title);
+    expect(restored.folder).toBe(original.folder);
+    expect(restored.content).toBe(original.content);
+    expect(restored.created).toBe(original.created);
+    expect(restored.deletedAt).toBeUndefined();
+    expect(back.filter((n) => n.id === "bbbb2222")).toEqual([other]);
+  });
+
+  it("keeps the exact bytes of the text through a storage round trip", () => {
+    const stored = { id: "abc12345", title: "خطة", folder: "عمل", content: "# خطة\n\nسطر عربي و english\n\n- [x] تم\n", created: 5, updated: 6 };
+    const loaded = sanitizeNotes([stored]);
+    const back = restore(sanitizeNotes(softDelete(loaded, "abc12345", 10)), "abc12345", 20);
+    expect(back).toHaveLength(1);
+    expect(back[0].content).toBe(stored.content);
+    expect(back[0].title).toBe(stored.title);
+    expect(back[0].folder).toBe(stored.folder);
+    expect(back[0].created).toBe(stored.created);
   });
 });
 

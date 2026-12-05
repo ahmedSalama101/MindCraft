@@ -4,7 +4,6 @@ import { Note, snippet } from "@/lib/notes";
 type Props = {
   notes: Note[];
   onRestore: (id: string) => void;
-  onPurge: (id: string) => void;
   onEmpty: () => void;
   onClose: () => void;
 };
@@ -12,7 +11,7 @@ type Props = {
 /** The trash is a real screen, not a dialog: a person who deleted the wrong note needs to see what is
  *  in there, read enough of it to recognise it, and put it back. Deleting for good lives here only,
  *  behind its own confirmation. */
-export default function Trash({ notes, onRestore, onPurge, onEmpty, onClose }: Props) {
+export default function Trash({ notes, onRestore, onEmpty, onClose }: Props) {
   return (
     <div className="flex h-full flex-col bg-bg">
       <header className="safe-t flex items-center gap-2 border-b border-line px-2 py-2">
@@ -32,9 +31,8 @@ export default function Trash({ notes, onRestore, onPurge, onEmpty, onClose }: P
               {n.deletedAt ? `deleted ${new Date(n.deletedAt).toLocaleString()}` : "deleted"}
               {n.content ? ` · ${snippet(n.content, "", 60)}` : ""}
             </div>
-            <div className="mt-2 flex gap-2">
+            <div className="mt-2">
               <button onClick={() => onRestore(n.id)} className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-black">Restore</button>
-              <button onClick={() => onPurge(n.id)} className="rounded-md bg-panel px-3 py-1.5 text-sm text-red-300 active:bg-line">Delete forever</button>
             </div>
           </div>
         ))}
