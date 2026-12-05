@@ -329,4 +329,89 @@ test.describe("backup", () => {
     expect(report, `the report must name the file that could not be read: ${report}`).toContain("damaged.pdf");
     expect(report).toMatch(/Nothing was imported/i);
   });
+
+  test("the import report is shown only once the notes are on the device", async ({ page }, testInfo) => {
+    // The report is a claim about what happened. The autosave is on a 250ms debounce, so on the old code
+    // the alert appeared while the notes were still only in memory: a tab closed in that window told the
+    // person about notes the device never got. This reads the device immediately after the report, with no
+    // grace period, which is the strongest form of the claim.
+    const dialogs = scriptDialogs(page);
+    await openApp(page);
+    await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the first-run notes");
+    const before = await readWorkspace(page);
+
+    const fixture = {
+      app: "mindcraft",
+      version: 3,
+      exported: new Date().toISOString(),
+      notes: [
+        { id: "reportfast1", title: "Reported one", folder: "", content: "# Reported one\n\nfirst\n", created: 1, updated: 1 },
+        { id: "reportfast2", title: "Reported two", folder: "", content: "# Reported two\n\nsecond\n", created: 2, updated: 2 },
+      ],
+      folders: [],
+      files: [],
+    };
+    const fixturePath = testInfo.outputPath("report-timing-fixture.json");
+    await writeFile(fixturePath, JSON.stringify(fixture));
+
+    const report = await importBackup(page, dialogs, fixturePath);
+    const after = await readWorkspace(page);
+    const added = after.notes.filter((n) => !before.notes.some((b) => b.id === n.id));
+    expect(added.length, `the report must not claim notes the device does not hold yet: ${report}`).toBe(2);
+    expect(report).toMatch(/Imported 2 notes/);
+  });
+
+  test("an import whose workspace write fails leaves no imported note on the device", async ({ page }, testInfo) => {
+    // QA's case on the failure path: the workspace write fails, the alert says nothing was imported, and
+    // the note still turns up on the device a moment later because the state had already been applied and
+    // the autosave retried. The device is read ~2s later, well past the 250ms debounce.
+    await page.addInitScript(() => {
+      const original = IDBObjectStore.prototype.put as (...args: unknown[]) => IDBRequest;
+      IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: unknown[]) {
+        const record = args[0] as { key?: string } | undefined;
+        const failing = (window as unknown as { __failWorkspaceWrites?: boolean }).__failWorkspaceWrites;
+        if (failing && record?.key === "workspace") {
+          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        }
+        return original.apply(this, args);
+      } as typeof IDBObjectStore.prototype.put;
+    });
+    const dialogs = scriptDialogs(page);
+    await openApp(page);
+    await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the first-run notes");
+    const before = await readWorkspace(page);
+
+    const title = uniqueTitle("Import that cannot be saved");
+    const fixture = {
+      app: "mindcraft",
+      version: 1,
+      exported: new Date(0).toISOString(),
+      notes: [{ id: "failingimport1", title, folder: "", content: `# ${title}\n\nfrom a backup\n`, created: 1, updated: 1 }],
+      folders: [],
+      files: [],
+    };
+    const fixturePath = testInfo.outputPath("workspace-write-failure.json");
+    await writeFile(fixturePath, JSON.stringify(fixture));
+
+    await page.evaluate(() => {
+      (window as unknown as { __failWorkspaceWrites?: boolean }).__failWorkspaceWrites = true;
+    });
+    const report = await importBackup(page, dialogs, fixturePath);
+    expect(report).toContain("nothing was imported");
+
+    // Storage recovers, as a full phone does when the person frees space. Nothing the person did after
+    // the failed import should be able to put the note on the device: the alert already said it was not.
+    await page.evaluate(() => {
+      (window as unknown as { __failWorkspaceWrites?: boolean }).__failWorkspaceWrites = false;
+    });
+
+    // A debounced autosave would have fired well inside this window.
+    await page.waitForTimeout(2000);
+    const after = await readWorkspace(page);
+    expect(
+      after.notes.some((note) => note.title === title),
+      "a note the import could not save must not be on the device",
+    ).toBe(false);
+    expect(after.notes).toHaveLength(before.notes.length);
+  });
 });

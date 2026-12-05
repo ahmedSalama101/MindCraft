@@ -557,7 +557,23 @@ export default function App() {
       const ownRevisions = revisionsForImport(parsed.revisions, add.map((n) => n.id));
       if (Object.keys(ownRevisions).length) await importRevisions(ownRevisions).catch(() => 0);
       const back = new Map(backFromTrash.map((n) => [n.id, n]));
-      setNotes((p) => [...add, ...p.map((n) => back.get(n.id) ?? n)]); setFolders((p) => Array.from(new Set([...p, ...parsed.folders])));
+      const nextNotes = [...add, ...notes.map((n) => back.get(n.id) ?? n)];
+      const nextFolders = Array.from(new Set([...folders, ...parsed.folders]));
+      // The report is a claim about what happened. The autosave is on a 250ms debounce, so saying
+      // "Imported N notes" before that write commits is a claim the device cannot back up yet: a tab
+      // closed in that window leaves the person told about notes that are not there. Write first.
+      //
+      // And the state is applied only once that write has committed. Applying it first and then failing
+      // leaves the app holding an import it has just told the person did not happen: the autosave picks
+      // the state up on its next run, so the notes land on the device anyway and the report was false in
+      // exactly the case it exists to describe.
+      try {
+        await writeDoc<Workspace>(WORKSPACE_KEY, { notes: nextNotes, folders: nextFolders });
+      } catch (err) {
+        alert(`The notes could not be saved on this device, so nothing was imported. ${describeStorageError(err)}`);
+        return;
+      }
+      setNotes(nextNotes); setFolders(nextFolders);
       const skipped = parsed.skippedFiles + (parsed.files.length - restored - keptSeparately);
       const kept = keptSeparately
         ? ` (${keptSeparately} ${keptSeparately === 1 ? "file was" : "files were"} already here, so the incoming copy was kept under a new id)`
