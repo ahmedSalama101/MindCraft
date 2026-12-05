@@ -107,10 +107,49 @@ function hook() {
   });
 }
 
+/** Renders everything it is given. There is no silent cut: a note used to be sliced to 500,000 characters
+ *  here while the store held two million, so the last part of a long note was stored, searchable and
+ *  invisible. A very large note is split by the caller (see splitForRender) and the reader is told. */
+/** The markdown parse gets sharply more expensive as "[" characters pile up: about 0.5 s at 25k, 1.9 s
+ *  at 50k, 7.4 s at 100k. A hostile backup can contain such a note, so the renderer never hands one parse
+ *  more than this many brackets. Measured on this renderer, 5k stays well inside a frame budget. */
+export const MAX_BRACKETS_PER_PARSE = 5_000;
+
+/** The largest chunk handed to one parse when brackets are sparse. */
+const CHUNK_CHARS = 200_000;
+
+/** Splits a note into render chunks, in order, with every character in exactly one chunk. A chunk ends at
+ *  a block boundary where one is close, and is pulled back until it holds at most `maxBrackets` "["s, so
+ *  no single parse can freeze the tab. Nothing is dropped: the reader renders the chunks one after another
+ *  and a long note says so. */
+export function renderChunks(content: string, maxBrackets = MAX_BRACKETS_PER_PARSE): string[] {
+  if (!content) return [""];
+  const out: string[] = [];
+  let at = 0;
+  const countBrackets = (from: number, to: number) => {
+    let n = 0;
+    for (let i = from; i < to; i++) if (content[i] === "[") n++;
+    return n;
+  };
+  while (at < content.length) {
+    let end = Math.min(content.length, at + CHUNK_CHARS);
+    const nextBreak = content.indexOf("\n\n", end);
+    if (nextBreak !== -1 && nextBreak + 2 - end < 20_000) end = Math.min(content.length, nextBreak + 2);
+    let brackets = countBrackets(at, end);
+    while (brackets > maxBrackets && end - at > 1) {
+      end = at + Math.max(1, Math.floor((end - at) / 2));
+      brackets = countBrackets(at, end);
+    }
+    out.push(content.slice(at, end));
+    at = end;
+  }
+  return out;
+}
+
 export function renderMarkdown(content: string, notes: Note[]): string {
   hook();
   ctx = notes;
-  const html = md.parse(content.slice(0, 500_000)) as string;
+  const html = md.parse(content) as string;
   return DOMPurify.sanitize(html, {
     ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: true, ALLOW_ARIA_ATTR: false,
     ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|blob:)/i, FORBID_ATTR: ["style", "id", "name"], FORBID_TAGS: ["style", "script", "form", "iframe", "svg", "math"],

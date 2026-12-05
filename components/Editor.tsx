@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
-import { renderMarkdown } from "@/lib/markdown";
+import { renderChunks, renderMarkdown } from "@/lib/markdown";
+import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
 import { assistRefusal, seenOf, withAssistText, type AssistSeen } from "@/lib/assist";
@@ -55,7 +56,16 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   const ta = useRef<HTMLTextAreaElement>(null);
   const filePick = useRef<HTMLInputElement>(null);
   const back = useMemo(() => backlinks(notes, note), [notes, note]);
-  const html = useMemo(() => (mode === "read" ? renderMarkdown(note.content, notes) : ""), [mode, note.content, notes]);
+  // The note is rendered in chunks, one parse at a time, so a very long note (or a note full of brackets)
+  // cannot freeze the tab. The first chunk is drawn at once and the rest arrive on idle by themselves, so
+  // an ordinary long note is not something the reader has to unlock; the bar only reports progress and
+  // carries the fallback button.
+  const chunks = useMemo(() => renderChunks(note.content), [note.content]);
+  const [shownCount, showAtLeast] = useProgressiveChunks(chunks.length, note.id);
+  const html = useMemo(
+    () => (mode === "read" ? chunks.slice(0, shownCount).map((c) => renderMarkdown(c, notes)).join("") : ""),
+    [mode, chunks, shownCount, notes],
+  );
 
   // [[ autocomplete
   const before = note.content.slice(0, sel);
@@ -258,6 +268,13 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           </div>
         </>
       ) : (
+        <>
+        {chunks.length > shownCount && (
+          <div className="flex items-center gap-2 border-b border-line bg-panel px-4 py-2 text-xs text-dim">
+            <span className="min-w-0 flex-1">This note is long, so it is drawn in parts: {shownCount} of {chunks.length} so far.</span>
+            <button onClick={() => showAtLeast(chunks.length)} className="shrink-0 rounded-md bg-line px-2 py-1 text-accent">Draw the rest now</button>
+          </div>
+        )}
         <div
           className="prose-md min-h-0 flex-1 overflow-auto p-4" dir="auto"
           onClick={(e) => {
@@ -268,6 +285,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           onKeyDown={(e) => { if (e.key === "Enter") { const w = (e.target as HTMLElement).getAttribute?.("data-wiki"); if (w) onOpenTitle(w); } }}
           dangerouslySetInnerHTML={{ __html: html }}
         />
+        </>
       )}
     </div>
   );
