@@ -56,7 +56,9 @@ test.describe("version history", () => {
     await expect(historyButton).not.toHaveText("Version history (0)");
     await historyButton.click();
 
-    const restore = page.getByRole("button", { name: "Restore", exact: true });
+    // A version is recorded every time the note is opened, so there is more than one Restore button here;
+    // the newest is the one a person would click.
+    const restore = page.getByRole("button", { name: "Restore", exact: true }).last();
     await expect(restore).toBeVisible();
     await restore.click();
 
