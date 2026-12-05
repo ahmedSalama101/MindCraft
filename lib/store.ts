@@ -116,6 +116,95 @@ export async function docKeys(): Promise<string[]> {
   return keys.map(String);
 }
 
+/** A stored value with the revision it was written at. The revision is a counter, not a clock: it answers
+ *  "has this changed since I looked" across tabs as well as across awaits, which a timestamp cannot. */
+export type Revisioned<T> = { value: T; rev: number };
+
+/** The write was refused because the row is no longer the revision the caller saw. */
+export class WriteConflict extends Error {}
+
+type RevisionedRow = { key: string; value: unknown; rev: number };
+
+/** Reads a revisioned row. */
+export async function readRevisioned<T>(key: string): Promise<Revisioned<T> | null> {
+  const row = await run<RevisionedRow | undefined>("readonly", (store) => store.get(key) as IDBRequest<RevisionedRow | undefined>);
+  return row ? { value: row.value as T, rev: row.rev } : null;
+}
+
+/** Writes a revisioned row only if it is still the revision the caller saw.
+ *
+ *  This is the whole of the cross-tab safety: the comparison and the write happen in one transaction, so
+ *  the revision that is compared is the revision that is about to be overwritten. A tab that has been
+ *  sitting on an old copy therefore refuses instead of writing its stale copy over another tab's work.
+ *  Passing null as the expected revision means "this row should not exist yet" and is refused if it does. */
+export async function writeRevisioned<T>(key: string, value: T, expectedRev: number | null): Promise<Revisioned<T>> {
+  const db = await openDb();
+  return new Promise<Revisioned<T>>((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(DOCS, "readwrite");
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const store = tx.objectStore(DOCS);
+    let next: Revisioned<T> | null = null;
+    let failure: unknown = null;
+    const get = store.get(key) as IDBRequest<RevisionedRow | undefined>;
+    get.onsuccess = () => {
+      const row = get.result;
+      const currentRev = row ? row.rev : null;
+      if (currentRev !== expectedRev) {
+        failure = new WriteConflict(
+          row
+            ? "This note changed in another tab, so nothing was written over it."
+            : "This note is no longer on the device, so nothing was written.",
+        );
+        try { tx.abort(); } catch { /* already finished */ }
+        return;
+      }
+      next = { value, rev: (row ? row.rev : 0) + 1 };
+      store.put({ key, value, rev: next.rev } satisfies RevisionedRow);
+    };
+    get.onerror = () => { failure = get.error; try { tx.abort(); } catch { /* already finished */ } };
+    tx.oncomplete = () => (next ? resolve(next) : reject(failure ?? new Error("The write failed.")));
+    tx.onabort = () => reject(failure ?? tx.error ?? new Error("The write was aborted."));
+    tx.onerror = () => reject(failure ?? tx.error ?? new Error("The write failed."));
+  });
+}
+
+/** Deletes a revisioned row only if it is still the revision the caller saw, in one transaction. */
+export async function deleteIfRevision(key: string, expectedRev: number): Promise<void> {
+  const db = await openDb();
+  return new Promise<void>((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(DOCS, "readwrite");
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const store = tx.objectStore(DOCS);
+    let failure: unknown = null;
+    let done = false;
+    const get = store.get(key) as IDBRequest<RevisionedRow | undefined>;
+    get.onsuccess = () => {
+      const row = get.result;
+      if (!row || row.rev !== expectedRev) {
+        failure = new WriteConflict(row ? "This note changed in another tab, so it was not removed." : "This note is already gone.");
+        try { tx.abort(); } catch { /* already finished */ }
+        return;
+      }
+      store.delete(key);
+      done = true;
+    };
+    get.onerror = () => { failure = get.error; try { tx.abort(); } catch { /* already finished */ } };
+    tx.oncomplete = () => (done ? resolve() : reject(failure ?? new Error("The delete failed.")));
+    tx.onabort = () => reject(failure ?? tx.error ?? new Error("The delete was aborted."));
+    tx.onerror = () => reject(failure ?? tx.error ?? new Error("The delete failed."));
+  });
+}
+
 /** A sentence a person can act on, for the save banner. */
 export function describeStorageError(err: unknown): string {
   if (err instanceof StorageUnavailable) return err.message;
