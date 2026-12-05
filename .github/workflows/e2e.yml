@@ -15,7 +15,12 @@ concurrency:
 jobs:
   e2e:
     name: Browser end-to-end
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest. ubuntu-latest moved to 26.04, and the pinned Playwright (1.56.1)
+    # refuses to install on it: "Playwright does not support chromium on ubuntu26.04-x64". The
+    # registry in playwright-core 1.56.1 ships chromium builds for ubuntu22.04 and ubuntu24.04 only.
+    # Pinning the image means a runner upgrade cannot quietly turn this job red again; move it when
+    # Playwright adds support for the newer image, not before.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
