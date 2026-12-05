@@ -1,6 +1,6 @@
 # Hosting the API: the options
 
-Status: draft (2026-12-05). Options only. Nothing here has been signed up for, and nothing here costs anything until the owner says so.
+Status: draft (2026-12-05). The options this decision was made from. Option B is the one taken: the API runs on Render's free plan, with the database and attachments on Neon (ADR-0007 and its amendment). The rest is kept as the record of what was weighed.
 
 The frontend and the database are decided (ADR-0007): **Vercel** serves the PWA, **Neon** holds Postgres. What is open is where the FastAPI service runs. It needs a Postgres connection and somewhere to keep attachment bytes, and Vercel itself provides neither a database nor a disk.
 
@@ -11,7 +11,7 @@ Facts below are from each provider's own pricing page on 2026-12-05, with the pa
 - **Free tier, Vercel Hobby:** $0. 1M function invocations a month and 360 GB-hours of provisioned function memory included; 1M CDN requests and 100 GB of fast data transfer a month. Source: https://vercel.com/pricing
 - **Free tier, Neon Free:** permanent free plan, no credit card. Per project: 1 GB Postgres storage, 5 GB network transfer a month, 100 CU-hours of compute, 5 GB of Object Storage, 1M function invocations. Up to 100 projects, 20 GB of storage in total across them. Compute scales to zero after 5 minutes idle and starts again on the next query in a few hundred milliseconds; there is no pause or restore step and the connection string stays the same. Source: https://neon.com/pricing
 - **Cold starts:** two of them. A Vercel function starts cold on the first request after a quiet period; Neon's compute wakes from zero on the first query. Both are typically sub-second to a couple of seconds on a small database. Every request after that is warm.
-- **What it changes in the code:** the API has to fit a function shape: one ASGI entry point, no background threads, no long-lived in-process state. The rate-limit counters from PR #2 live in process memory today, so they need a shared store (Neon, or Upstash) to work across instances. Attachment bytes move from the local disk to Object Storage. That is real work, not a config change.
+- **What it changes in the code:** the API has to fit a function shape: one ASGI entry point, no background threads, no long-lived in-process state. The rate-limit counters live in process memory (`api/core/rate_limit.py`), so they need a shared store (Neon, or Upstash) to work across instances. Attachment bytes move from the local disk to Object Storage. That is real work, not a config change.
 - **What it needs from the owner:** a Vercel account, a Neon account, and a decision later if either free tier turns out to be too small. No card is needed for Neon Free; Vercel Hobby is free.
 
 ## Option B: the API as the existing Docker service on Render, Neon for Postgres
@@ -43,4 +43,4 @@ Facts below are from each provider's own pricing page on 2026-12-05, with the pa
 
 Start with **A** for the frontend and the database only: deploy the PWA to Vercel and Neon with no API calls, which is the first step in ADR-0007 and costs nothing. Then choose the API host on evidence: if the rate limits and attachments have to move to shared services anyway, A keeps everything on two providers; if the priority is to get the existing, tested container live with the least change, B does that. C is the honest choice if a small fixed monthly cost is acceptable and reshaping the API is not.
 
-Nothing is created until the owner approves, and no account is opened on his behalf.
+B was chosen and built: Render for the API on its free plan, Neon for the database and attachments. Nothing else here is created, and no account is opened on the owner's behalf without his word.

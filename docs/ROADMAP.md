@@ -9,7 +9,7 @@ Status: draft v0.1 (2026-12-04). Phases follow the master prompt. Each phase end
 - Phase 1 broken into epics, stories and acceptance criteria: PLAN_PHASE1.md.
 - Status: complete when this commit is on `main`.
 
-## Phase 1: core foundation (next)
+## Phase 1: core foundation (built)
 
 Goal: a self-hostable server that holds notes with authentication, workspaces, tags, links, search and import/export, while the static PWA keeps working unchanged.
 

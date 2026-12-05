@@ -1,14 +1,16 @@
 # MindCraft Data Model
 
-Status: draft v0.1 (2026-12-04). Phase 1 schema, Postgres 16 with pgvector. **[PLANNED]** unless marked **[EXISTS]**, which refers to the browser schema in section 1.
+Status: draft v0.2 (2026-12-05). Phase 1 schema, Postgres 16 with pgvector. **[EXISTS]** marks what migrations 0001 to 0008 create today; an unmarked table or column is still the target. Section 1 is the browser schema, which exists.
 
 Rules applied throughout:
-- Every table has `id uuid primary key default gen_random_uuid()`.
+- Every table has `id uuid primary key default gen_random_uuid()`, except the join and ledger tables (`memberships`, `note_tags`, `note_collections`, `tag_corrections`, `orphaned_files`), which carry a natural composite primary key.
 - Every workspace-owned table carries `workspace_id` and a foreign key with `on delete cascade`.
 - Timestamps are `timestamptz`, always UTC, set by the database default.
 - Soft delete via `deleted_at` on user-visible content (notes, attachments, memories, entities).
 - Optimistic concurrency with `revision int not null default 1` on notes and memories.
 - Nothing is stored that the user cannot export.
+
+What migrations 0001 to 0008 create today: `users`, `workspaces`, `memberships`, `api_tokens`, `refresh_tokens`, `notes`, `tags`, `note_tags`, `tag_corrections`, `links`, `collections`, `note_collections`, `attachments`, `orphaned_files`, `saved_searches`, `audit_logs`. Everything in sections 5 to 8 is the target.
 
 ## 1. Browser schema that exists today
 
@@ -93,11 +95,23 @@ create table api_tokens (
   user_id uuid not null references users(id) on delete cascade,
   name text not null,
   token_hash text not null unique,
-  scopes text[] not null default '{}',
+  scopes jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   last_used_at timestamptz,
   expires_at timestamptz
 );
+```
+
+create table refresh_tokens (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  token_hash varchar(64) not null unique,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  replaced_by_hash varchar(64)
+);
+create index refresh_tokens_user on refresh_tokens (user_id, expires_at);
 ```
 
 ## 4. Knowledge
@@ -110,6 +124,8 @@ create table notes (
   body text not null default '',
   folder text not null default '',
   properties jsonb not null default '{}'::jsonb,
+  tags text[] not null default '{}',
+  external_id text,
   pinned boolean not null default false,
   revision int not null default 1,
   created_at timestamptz not null default now(),
@@ -133,6 +149,42 @@ create table note_tags (
   primary key (note_id, tag_id)
 );
 
+create table tag_corrections (
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  old_name text not null,
+  new_name text,
+  created_at timestamptz not null default now(),
+  primary key (workspace_id, old_name),
+  constraint tag_corrections_ws_old_key unique (workspace_id, old_name)
+);
+
+create table collections (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  parent_id uuid references collections(id) on delete cascade,
+  name text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index collections_ws_parent on collections (workspace_id, parent_id);
+create unique index collections_ws_parent_name on collections (workspace_id, coalesce(parent_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(name));
+
+create table note_collections (
+  note_id uuid not null references notes(id) on delete cascade,
+  collection_id uuid not null references collections(id) on delete cascade,
+  added_at timestamptz not null default now(),
+  primary key (note_id, collection_id)
+);
+
+create table saved_searches (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  name text not null,
+  query text not null,
+  created_at timestamptz not null default now()
+);
+
 create table links (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references workspaces(id) on delete cascade,
@@ -151,12 +203,21 @@ create table attachments (
   filename text not null,
   mime_type text not null,
   byte_size bigint not null,
-  sha256 text not null,
+  sha256 varchar(64) not null,
   storage_key text not null,
+  external_id text,
   created_at timestamptz not null default now(),
   deleted_at timestamptz
 );
 create index attachments_ws on attachments (workspace_id, created_at desc);
+
+create table orphaned_files (
+  storage_key text primary key,
+  workspace_id uuid references workspaces(id) on delete set null,
+  attempts int not null default 1,
+  last_error text,
+  first_seen_at timestamptz not null default now()
+);
 ```
 
 ## 5. Retrieval
@@ -326,7 +387,6 @@ create table audit_logs (
   target_type text,
   target_id uuid,
   detail jsonb not null default '{}'::jsonb,
-  ip inet,
   created_at timestamptz not null default now()
 );
 create index audit_ws_time on audit_logs (workspace_id, created_at desc);
@@ -335,7 +395,7 @@ create index audit_ws_time on audit_logs (workspace_id, created_at desc);
 ## 9. Migrations, seeds, backup
 
 - Migrations: Alembic, one revision per change, forward-only in production, every revision tested against an empty database and against the previous revision's data.
-- Seeds: a `seed` script creates one user, one workspace and three notes for development only, never on start in production.
+- Seeds: there is no seed script. `POST /api/v1/auth/register` creates one user and their workspace, and notes arrive through the API or a PWA import.
 - Backup: `pg_dump --format=custom` plus the attachment storage directory. Restore is documented and tested in DEPLOYMENT.md.
 - Retention: soft-deleted rows purge after 30 days by a scheduled job; audit logs keep 180 days.
 

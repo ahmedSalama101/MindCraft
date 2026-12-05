@@ -1,6 +1,6 @@
 # Deployment
 
-Status: draft v0.1 (2026-12-04). The static app path is live. The server path is planned.
+Status: draft v0.2 (2026-12-05). The static app is live on Vercel. The server path is live too: the API runs on Render's free plan in Frankfurt, on Neon Postgres, with attachments on an S3-compatible bucket (see "Render (the live API)").
 
 ## 1. Static PWA (live today)
 
@@ -23,11 +23,13 @@ The same static export, served at the domain root with real HTTP security header
 
 ```bash
 git clone https://github.com/ahmedsalama101/MindCraft.git
-cd MindCraft
+cd MindCraft/services/api
 cp .env.example .env
 docker compose up -d --build
 curl localhost:8000/health
 ```
+
+`.env.example` and `docker-compose.yml` live in `services/api`, not at the repository root, so the `cd` matters: from the root, `docker compose up` finds no compose file.
 
 Compose services: `api` (FastAPI, uvicorn) and `db` (postgres:16 with pgvector). Migrations run on api start through an entrypoint that waits for the database and applies Alembic.
 

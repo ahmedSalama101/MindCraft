@@ -6,10 +6,10 @@ Status: draft v0.2 (2026-12-05). What runs today and what is planned.
 
 - `npm run typecheck` (tsc --noEmit) on the PWA. Run on every change. **[EXISTS]**
 - `npm run build` with CSP generation; a build failure is a hard stop. **[EXISTS]**
-- Live verification after every deploy: a scripted browser run against the deployed URL exercising the changed features and asserting DOM and storage state. **[EXISTS, manual trigger]**
+- Manual verification after every deploy: the changed features are exercised in a browser against the deployed URL. There is no script for it in the repository, so it is a person and not a suite. **[EXISTS, manual]**
 - Dependency audit and pinned versions. **[EXISTS]**
 
-## What is planned for the server (Phase 1)
+## What runs today on the server
 
 | Layer | Tool | Scope |
 | --- | --- | --- |
@@ -18,8 +18,8 @@ Status: draft v0.2 (2026-12-05). What runs today and what is planned.
 | Database | pytest against a real Postgres in Docker | migrations up and down, constraints, indexes |
 | Import/export | pytest | round trip with attachment hashes |
 | Security | pytest | cross-workspace access returns 403, upload validation, token scopes |
-| Frontend unit | vitest | lib/notes, lib/search, lib/tags, lib/markdown |
-| End to end | Playwright against the built PWA | capture, search, attach, backup round trip |
+| Frontend unit | vitest | `lib/notes`, `lib/search`, `lib/tags`, `lib/markdown`, plus store, migrate, retrieval and backup |
+| End to end | Playwright against the built PWA | capture, search, attach, backup round trip. **[PLANNED]**: nothing drives the built app in a browser today |
 
 ## Rules
 
@@ -31,7 +31,9 @@ Status: draft v0.2 (2026-12-05). What runs today and what is planned.
 
 ## Current gaps, stated plainly
 
-The PWA has no automated unit tests and no end-to-end suite in the repository. Verification today is a scripted live run plus typecheck and build. Closing that gap is Epic E8 in PLAN_PHASE1.md and includes adding vitest for the lib modules.
+The PWA has 8 test files and 139 tests (`npm test`), covering notes, search, retrieval, tags, backup, markdown, store and migrate; the table above lists them. The server has 212 test functions in 34 files (`python -m pytest -q`), including the Postgres job in CI.
+
+What is still missing is the end-to-end layer: nothing drives the built app in a browser, there is no Playwright or Puppeteer in the repository, and a deploy is verified by a person. Closing that is Epic E8 in PLAN_PHASE1.md.
 
 ## Search performance, measured
 
@@ -61,7 +63,7 @@ Two lessons are recorded here rather than smoothed over. A single benchmark numb
 | Arabic normalisation, BM25 ranking, related notes | `lib/retrieval.test.ts` | same |
 | Inline and Arabic tags, code blocks ignored | `lib/tags.test.ts` | same |
 | Backup parsing, versions 1 and 2, corrupt files, base64 | `lib/backup.test.ts` | same |
-| The 27-payload XSS corpus, read as a DOM | `lib/xss-corpus.ts` + `lib/markdown.test.ts` | same |
+| The 28-payload XSS corpus, read as a DOM | `lib/xss-corpus.ts` + `lib/markdown.test.ts` | same |
 | Lint | ESLint (`eslint.config.mjs`), ruff (`services/api/ruff.toml`) | CI jobs "Web app (lint, typecheck and build)" and "API" |
 | Dependency audit | `npm audit --omit=dev`, `pip-audit` | CI, every push |
 
