@@ -1,0 +1,238 @@
+import { expect, test } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import {
+  attachFile,
+  exportBackup,
+  importBackup,
+  newNote,
+  noteRow,
+  openApp,
+  openNote,
+  readStoredFiles,
+  readWorkspace,
+  reloadApp,
+  scriptDialogs,
+  uniqueTitle,
+  waitForWorkspace,
+} from "./helpers";
+
+/** Export and import, end to end: the file the app writes, read back, and a second device restored
+ *  from it. The invariant is that a restore brings the note back and a repeat restore does not
+ *  duplicate it. */
+test.describe("backup", () => {
+  test("export writes one backup file that holds the note and its text", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Exported note");
+    const content = `# ${title}\n\nthis text must be in the backup\n`;
+    await newNote(page, title, content);
+
+    const { backup } = await exportBackup(page);
+    expect(backup.app).toBe("mindcraft");
+    // The format grows (PR #23 adds version history to the file); what must hold is that it is a
+    // versioned MindCraft backup the app can read back, not one frozen number.
+    expect(backup.version).toBeGreaterThanOrEqual(2);
+    expect(Array.isArray(backup.notes)).toBe(true);
+
+    const note = backup.notes.find((n) => n.title === title);
+    expect(note, "the exported file must contain the note that was just written").toBeTruthy();
+    expect(note?.content).toBe(content);
+    expect(backup.folders).toContain("Projects");
+  });
+
+  test("a backup restores into a clean device, a second import adds no duplicate, and the note survives a reload", async ({
+    page,
+    browser,
+  }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Imported note");
+    const content = `# ${title}\n\ncarried over in a backup file\n`;
+    await newNote(page, title, content);
+    const { path } = await exportBackup(page);
+
+    // A second browser context is a second device: its own IndexedDB, nothing carried over.
+    const device = await browser.newContext();
+    try {
+      const target = await device.newPage();
+      const dialogs = scriptDialogs(target);
+      await openApp(target);
+
+      // The backup also carries the seeded welcome notes, so the exact count is not the point:
+      // what matters is that it imported something and that the note arrived exactly once.
+      const firstReport = await importBackup(target, dialogs, path);
+      expect(firstReport, "the import must say what it brought in").toMatch(/^Imported [1-9]\d* notes?/);
+      await expect(noteRow(target, title)).toBeVisible();
+      await waitForWorkspace(
+        target,
+        (workspace) => workspace.notes.filter((n) => n.title === title).length === 1,
+        `exactly one note titled "${title}" after the import`,
+      );
+
+      // The same file, again. A restore that duplicates on a second tap is the classic import defect.
+      const secondReport = await importBackup(target, dialogs, path);
+      expect(secondReport, "a repeat import must add nothing").toContain("Imported 0 notes");
+      await expect(noteRow(target, title)).toHaveCount(1);
+      const afterSecond = await readWorkspace(target);
+      expect(afterSecond.notes.filter((n) => n.title === title)).toHaveLength(1);
+
+      await reloadApp(target);
+      await expect(noteRow(target, title)).toBeVisible();
+      const body = await openNote(target, title);
+      await expect(body).toHaveValue(content);
+    } finally {
+      await device.close();
+    }
+  });
+
+  test("an attached file travels through export and import with its bytes intact", async ({ page, browser }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Attachment note");
+    await newNote(page, title, `# ${title}\n\nwith a file attached\n`);
+
+    const text = "attachment bytes 1234\n";
+    const bytes = Buffer.from(text, "utf8");
+    const base64 = bytes.toString("base64");
+    const id = await attachFile(page, { name: "evidence.txt", mimeType: "text/plain", buffer: bytes });
+
+    await waitForWorkspace(
+      page,
+      (workspace) => workspace.notes.some((n) => n.title === title && n.content.includes(`attach:${id}`)),
+      "the note referencing the file it was given",
+    );
+    const stored = await readStoredFiles(page);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ id, name: "evidence.txt", type: "text/plain", size: bytes.length });
+    expect(stored[0].bytes, "the bytes on the device must be the bytes that were attached").toBe(base64);
+
+    const { path, backup } = await exportBackup(page);
+    expect(backup.files, "the backup must carry the attachment").toHaveLength(1);
+    expect(backup.files[0]).toMatchObject({ id, name: "evidence.txt", type: "text/plain" });
+    expect(backup.files[0].data, "the backup must carry the exact bytes").toBe(base64);
+
+    const device = await browser.newContext();
+    try {
+      const target = await device.newPage();
+      const dialogs = scriptDialogs(target);
+      await openApp(target);
+      await importBackup(target, dialogs, path);
+
+      await waitForWorkspace(
+        target,
+        (workspace) => workspace.notes.some((n) => n.content.includes(`attach:${id}`)),
+        "the restored note still pointing at its attachment",
+      );
+      const restored = await readStoredFiles(target);
+      expect(restored, "the file must come back under the id the note references").toHaveLength(1);
+      expect(restored[0]).toMatchObject({ id, name: "evidence.txt", type: "text/plain", size: bytes.length });
+      expect(restored[0].bytes, "the restored bytes must be identical").toBe(base64);
+
+      // Bytes live in their own database; a reload proves they were written there and not only held
+      // in memory by the import that just ran.
+      await reloadApp(target);
+      const afterReload = await readStoredFiles(target);
+      expect(afterReload[0]?.bytes, "the attachment must survive a reload").toBe(base64);
+
+      const body = await openNote(target, title);
+      await expect(body).toHaveValue(new RegExp(`attach:${id}`));
+      await target.getByRole("button", { name: "Read", exact: true }).click();
+      await expect(target.getByRole("link", { name: "evidence.txt" })).toBeVisible();
+      await expect(target.getByText(/missing file/)).toHaveCount(0);
+    } finally {
+      await device.close();
+    }
+  });
+
+  test("the import report matches what actually landed on the device", async ({ page }, testInfo) => {
+    const dialogs = scriptDialogs(page);
+    await openApp(page);
+    // The seed is written on a 250ms debounce; take the "before" snapshot only once it is committed,
+    // or the seeded notes would look like notes the import added.
+    await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
+    const before = await readWorkspace(page);
+
+    const fixture = {
+      app: "mindcraft",
+      version: 2,
+      exported: new Date().toISOString(),
+      folders: ["Work"],
+      files: [],
+      notes: [
+        { id: "reportnote01", title: "Report note one", folder: "", content: "# Report note one\n\nfirst\n", created: 1, updated: 1 },
+        { id: "reportnote02", title: "Report note two", folder: "Work", content: "# Report note two\n\nsecond\n", created: 2, updated: 2 },
+        { id: "reportnote03", title: "Report note three", folder: "", content: "# Report note three\n\nthird\n", created: 3, updated: 3 },
+        {
+          id: "reportnote01",
+          title: "Report note one again",
+          folder: "",
+          content: "# a second record under an id the file already used\n",
+          created: 4,
+          updated: 4,
+        },
+        { id: "not a valid id", title: "Bad id note", folder: "", content: "# bad\n", created: 5, updated: 5 },
+        { id: "reportnote04", title: "", folder: "", content: "# no title\n", created: 6, updated: 6 },
+      ],
+    };
+    const fixturePath = testInfo.outputPath("import-report-fixture.json");
+    await writeFile(fixturePath, JSON.stringify(fixture));
+
+    const report = await importBackup(page, dialogs, fixturePath);
+    const claimed = Number(/Imported (\d+) notes?/.exec(report)?.[1] ?? -1);
+    expect(claimed, `the report must say how many notes it imported: ${report}`).toBeGreaterThanOrEqual(0);
+
+    // The app reports the import from inside the same handler that updates its state; its write to
+    // the device lands on a 250ms debounce. Give that debounce twice its length, then compare the
+    // report against what the device actually holds, which is the claim under test.
+    await page.waitForTimeout(1000);
+    const after = await readWorkspace(page);
+    const known = new Set(before.notes.map((n) => n.id));
+    const added = after.notes.filter((n) => !known.has(n.id));
+    expect(added.length, `the report said ${claimed} note(s) imported; the device gained ${added.length}`).toBe(claimed);
+
+    const described = fixture.notes.map((n) => n.content);
+    for (const note of added) {
+      expect(described, `the device gained "${note.title}", which the file did not describe`).toContain(note.content);
+    }
+    // The records the file could not carry must not be on the device, and must not have been counted.
+    expect(after.notes.some((n) => n.title === "Bad id note")).toBe(false);
+    expect(after.notes.some((n) => n.content === "# no title\n")).toBe(false);
+    const ids = after.notes.map((n) => n.id);
+    expect(new Set(ids).size, "one id must not exist twice").toBe(ids.length);
+  });
+
+  test("a restored backup leaves no two notes with the same title (known defect, expected to fail)", async ({ page, browser }) => {
+    // KNOWN DEFECT, on main and on PR #23 (72086ee): a backup restored onto a fresh install carries
+    // the sender's three seeded welcome notes with their own ids, so "Welcome to MindCraft", "Ideas"
+    // and "Reading list" end up twice and [[wiki links]] resolve to whichever comes first. The fix
+    // direction is deterministic ids for the seeded notes, so the same seed collides on id and the
+    // existing tie-break dedupes it.
+    //
+    // Remove this marker when that fix lands. test.fail() turns this into a red run the moment the
+    // behaviour is fixed, which is the reminder to take the marker out.
+    test.fail(true, "known defect: a restore duplicates the seeded welcome notes");
+
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Seeded duplicate check");
+    await newNote(page, title, `# ${title}\n\nsomething to export\n`);
+    const { path } = await exportBackup(page);
+
+    const device = await browser.newContext();
+    try {
+      const target = await device.newPage();
+      const dialogs = scriptDialogs(target);
+      await openApp(target);
+      await importBackup(target, dialogs, path);
+      await waitForWorkspace(target, (workspace) => workspace.notes.some((n) => n.title === title), "the imported note on the second device");
+
+      const workspace = await readWorkspace(target);
+      const counts = new Map<string, number>();
+      for (const note of workspace.notes) counts.set(note.title, (counts.get(note.title) ?? 0) + 1);
+      const duplicated = [...counts].filter(([, count]) => count > 1).map(([t, count]) => `${t} x${count}`);
+      expect(duplicated, "two notes with one title make every [[link]] to that title ambiguous").toEqual([]);
+    } finally {
+      await device.close();
+    }
+  });
+});

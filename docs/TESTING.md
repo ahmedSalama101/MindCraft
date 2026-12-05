@@ -7,6 +7,7 @@ Status: draft v0.2 (2026-12-05). What runs today and what is planned.
 - `npm run typecheck` (tsc --noEmit) on the PWA. Run on every change. **[EXISTS]**
 - `npm run build` with CSP generation; a build failure is a hard stop. **[EXISTS]**
 - Live verification after every deploy: a scripted browser run against the deployed URL exercising the changed features and asserting DOM and storage state. **[EXISTS, manual trigger]**
+- `npm run test:e2e` (Playwright against the built `out/`): create, edit, delete, trash restore and purge behind both confirmations, backup export and import, and a reload after each flow, asserting the IndexedDB state rather than the screen. Runs in the CI job "Browser end-to-end". See `e2e/README.md`. **[EXISTS]**
 - Dependency audit and pinned versions. **[EXISTS]**
 
 ## What is planned for the server (Phase 1)
@@ -31,7 +32,7 @@ Status: draft v0.2 (2026-12-05). What runs today and what is planned.
 
 ## Current gaps, stated plainly
 
-The PWA has no automated unit tests and no end-to-end suite in the repository. Verification today is a scripted live run plus typecheck and build. Closing that gap is Epic E8 in PLAN_PHASE1.md and includes adding vitest for the lib modules.
+The PWA now has both: unit tests in `lib/*.test.ts` and a browser end-to-end suite in `e2e/`. Epic E8 in PLAN_PHASE1.md is the tracking item for that gap.
 
 ## Search performance, measured
 
