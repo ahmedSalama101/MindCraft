@@ -4,6 +4,8 @@ import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes"
 import { renderMarkdown } from "@/lib/markdown";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
+import { assistRefusal, seenOf, withAssistText, type AssistSeen } from "@/lib/assist";
+import { recordRevision } from "@/lib/revisions";
 
 type Props = {
   note: Note; notes: Note[]; folders: string[];
@@ -70,6 +72,21 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
     const next = note.content.slice(0, start) + t + "]]" + note.content.slice(sel);
     setContent(next, start + t.length + 2);
   };
+  /** Applies an AI result as an edit to this note, never as a replacement of it. The note has to be the
+   *  one the person asked about, the current text is written as a version first so there is a way back,
+   *  and only then is the result added. */
+  const applyAssist = async (text: string, where: "top" | "end", seen: AssistSeen) => {
+    const refusal = assistRefusal(note, seen);
+    if (refusal) return { ok: false as const, reason: refusal };
+    try {
+      await recordRevision(note);
+    } catch {
+      return { ok: false as const, reason: "A version of this note could not be saved, so nothing was applied. Try again in a moment." };
+    }
+    onChange({ content: withAssistText(note.content, text, where) });
+    return { ok: true as const };
+  };
+
   const download = () => {
     const blob = new Blob([note.content], { type: "text/markdown" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${safeFileName(note.title)}.md`; a.click(); URL.revokeObjectURL(a.href);
@@ -135,7 +152,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
 
       {ai && (
         <AssistSheet note={note} notes={notes} cfg={cfg} onClose={() => setAi(false)} onSetup={() => { setAi(false); onSetup(); }}
-          onInsert={(t, where) => onChange({ content: where === "top" ? t + note.content : note.content.replace(/\s+$/, "") + t })}
+          onInsert={applyAssist}
           onLink={(t) => onChange({ content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${t}]]\n` })} />
       )}
       {links && (
