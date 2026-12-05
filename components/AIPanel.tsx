@@ -94,7 +94,7 @@ export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, create
       <div className="safe-t flex items-center gap-1 px-3 pb-2 pt-4">
         <h2 className="mr-2 text-lg font-bold">MindCraft AI</h2>
         {(["ask", "draft", "setup"] as Sub[]).map((s) => (
-          <button key={s} onClick={() => setSub(s)} className={`rounded-md px-3 py-2 text-sm ${sub === s ? "bg-line text-accent-ink" : "text-dim active:bg-line"}`}>{s === "ask" ? "Ask" : s === "draft" ? "Draft" : "Setup"}</button>
+          <button key={s} onClick={() => setSub(s)} className={`rounded-md border-b-2 px-3 py-2 text-sm ${sub === s ? "border-accent-ink text-accent-ink" : "border-transparent text-dim active:bg-line"}`}>{s === "ask" ? "Ask" : s === "draft" ? "Draft" : "Setup"}</button>
         ))}
       </div>
 

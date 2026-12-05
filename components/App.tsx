@@ -643,7 +643,7 @@ export default function App() {
       </div>
       <div className="flex flex-wrap gap-1 px-1">
         {tags.slice(0, 24).map((t) => (
-          <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent text-black" : "bg-panel text-dim"}`}>#{t.tag} <span className="opacity-60">{t.count}</span></button>
+          <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent-2 text-on-accent-2" : "bg-panel text-dim"}`}>#{t.tag} <span className="opacity-60">{t.count}</span></button>
         ))}
       </div>
     </div>
@@ -715,7 +715,7 @@ export default function App() {
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-16 md:flex-col md:border-r md:border-t-0">
         {tabs.map(([t, label, icon]) => (
-          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-xs md:flex-none md:py-4 ${tab === t ? "text-accent-ink" : "text-dim"}`}>
+          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 border-t-2 py-2.5 text-xs md:flex-none md:border-e-2 md:border-t-0 md:py-4 ${tab === t ? "border-accent-ink text-accent-ink" : "border-transparent text-dim"}`}>
             <span className="text-lg leading-none">{icon}</span>{label}
           </button>
         ))}
@@ -751,7 +751,7 @@ export default function App() {
                 <option value="">All tags</option>
                 {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
               </select>
-              <button onClick={() => setOrphans(!orphans)} className={`rounded-md border border-line-strong px-2 py-1.5 ${orphans ? "bg-line text-accent-ink" : "bg-panel text-dim"}`}>No links</button>
+              <button onClick={() => setOrphans(!orphans)} className={`rounded-md border border-line-strong px-2 py-1.5 ${orphans ? "bg-accent-2 text-on-accent-2" : "bg-panel text-dim"}`}>No links</button>
             </div>
             <div className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
             <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} /></div>

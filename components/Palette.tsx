@@ -81,11 +81,11 @@ export default function Palette({
                   key={it.key}
                   onMouseEnter={() => setIdx(i)}
                   onClick={() => runItem(it)}
-                  className={`flex w-full items-center gap-2 px-4 py-2.5 text-start text-[15px] ${i === at ? "bg-line text-accent-ink" : ""}`}
+                  className={`flex w-full items-center gap-2 border-s-2 px-4 py-2.5 text-start text-[15px] ${i === at ? "border-s-on-accent-2 bg-accent-2 text-on-accent-2" : "border-s-transparent"}`}
                 >
                   <span className="min-w-0 flex-1 truncate" dir="auto">{it.label}</span>
-                  {it.shortcut && <kbd className="shrink-0 rounded border border-line px-1.5 py-0.5 text-xs text-dim">{it.shortcut}</kbd>}
-                  {it.hint && <span className="shrink-0 text-xs text-dim" dir="auto">{it.hint}</span>}
+                  {it.shortcut && <kbd className={`shrink-0 rounded border border-line px-1.5 py-0.5 text-xs ${i === at ? "text-on-accent-2" : "text-dim"}`}>{it.shortcut}</kbd>}
+                  {it.hint && <span className={`shrink-0 text-xs ${i === at ? "text-on-accent-2" : "text-dim"}`} dir="auto">{it.hint}</span>}
                 </button>
               ))}
             </div>
