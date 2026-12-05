@@ -17,11 +17,16 @@ type Props = {
   /** The row that opened the menu. The menu anchors to it and gives focus back to it on close. */
   trigger: HTMLElement | null;
   onClose: () => void;
+  /** True when the menu was opened by a touch: the finger that opened it is still down, and its lift can land
+   *  on a row. A pointer click in the first moments is that lift, not a choice. */
+  guardLift?: boolean;
 };
 
 /** Fixed width, 240px, per the design engineer's ruling. */
 const WIDTH = 240;
 const GAP = 8;
+/** How long after a touch opens the menu a pointer click on a row is read as the lifting finger. */
+export const LIFT_GUARD_MS = 350;
 /** Rows are 44px on a coarse pointer and 36px on a fine one. Done in CSS so the media query, not a
  *  resize listener, decides: see `.note-menu-row` in app/globals.css. */
 
@@ -36,7 +41,9 @@ const GAP = 8;
  * row, flipped above it when there is no room below. Long press, right click and the keyboard all land in
  * the same place, so the menu never appears somewhere the eye has to hunt for.
  */
-export default function NoteMenu({ title, items, trigger, onClose }: Props) {
+export default function NoteMenu({ title, items, trigger, onClose, guardLift }: Props) {
+  const openedAt = useRef(0);
+  useLayoutEffect(() => { openedAt.current = performance.now(); }, []);
   const panel = useRef<HTMLDivElement>(null);
   const rows = useRef<(HTMLButtonElement | null)[]>([]);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -107,7 +114,12 @@ export default function NoteMenu({ title, items, trigger, onClose }: Props) {
             role="menuitem"
             type="button"
             tabIndex={-1}
-            onClick={() => { onClose(); it.onSelect(); }}
+            onClick={(e) => {
+              // A pointer click has detail >= 1, a keyboard Enter or Space has 0, which is never a lift.
+              if (guardLift && e.detail > 0 && performance.now() - openedAt.current < LIFT_GUARD_MS) return;
+              onClose();
+              it.onSelect();
+            }}
             className={`note-menu-row ${it.danger ? "note-menu-danger" : ""}`}
           >
             {/* The 16px icon slot the ruling asks for, empty on this branch: the brand sprite and the Icon

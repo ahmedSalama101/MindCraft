@@ -141,8 +141,120 @@ test.describe("phone layout", () => {
     const title = uniqueTitle("Menu action");
     const row = await listWith(page, title);
     await touch(page, row, 700);
+    await expect(page.getByRole("menu", { name: "Note actions" })).toBeVisible();
+    // A person reads the menu before choosing. A tap inside the first 350ms is read as the lifting finger.
+    await page.waitForTimeout(450);
     await page.getByRole("menuitem", { name: "Duplicate" }).tap();
     await waitForWorkspace(page, (w) => w.notes.filter((n) => n.title.startsWith(title)).length === 2, "the note and its duplicate on the device");
     await expect(page.getByRole("menu")).toHaveCount(0);
+  });
+
+  /** What Android Chrome does on a long hold that desktop Chromium's emulation does not: it sends its own
+   *  `contextmenu` at its long-press delay, and may follow it with a `pointercancel`. This replays that on
+   *  top of a real touch. Returns whether the page cancelled the contextmenu event. */
+  async function androidHold(page: import("@playwright/test").Page, row: import("@playwright/test").Locator, opts: { contextMenuAt?: number; cancelAfter?: boolean; total: number }) {
+    const box = await row.boundingBox();
+    if (!box) throw new Error("the row has no box to touch");
+    const x = box.x + 40;
+    const y = box.y + box.height / 2;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    let prevented: boolean | null = null;
+    if (opts.contextMenuAt !== undefined) {
+      await page.waitForTimeout(opts.contextMenuAt);
+      prevented = await row.evaluate((el, at) => {
+        const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y });
+        el.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      }, { x, y });
+      if (opts.cancelAfter) {
+        await row.evaluate((el) => el.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch", pointerId: 1 })));
+      }
+    }
+    await page.waitForTimeout(Math.max(0, opts.total - (opts.contextMenuAt ?? 0)));
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+    return prevented;
+  }
+
+  test("Android: the browser's own contextmenu opens the menu, is cancelled, and a pointercancel after it does not close it", async ({ page }) => {
+    const title = uniqueTitle("Android native");
+    const row = await listWith(page, title);
+    // contextmenu at 400ms, before our 500ms timer would have fired, then Chrome's pointercancel, then a
+    // hold that runs well past our timer, then the lift.
+    const prevented = await androidHold(page, row, { contextMenuAt: 400, cancelAfter: true, total: 900 });
+    expect(prevented, "the page must cancel the contextmenu event so Chrome's own menu and text selection never appear").toBe(true);
+    await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
+    await expect(page.getByPlaceholder(/Start writing/), "the note must not open behind the menu").toHaveCount(0);
+    // And it is still there after the lift, not closed by the cancel or the lift.
+    await page.waitForTimeout(300);
+    await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
+  });
+
+  test("Android: a contextmenu that arrives after our timer has already opened the menu does not open a second one", async ({ page }) => {
+    const title = uniqueTitle("Android late native");
+    const row = await listWith(page, title);
+    // A longer "touch and hold delay" setting: our 500ms timer opens the menu, Chrome's contextmenu arrives at 800ms.
+    const prevented = await androidHold(page, row, { contextMenuAt: 800, cancelAfter: true, total: 1000 });
+    expect(prevented).toBe(true);
+    await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
+    await expect(page.getByPlaceholder(/Start writing/)).toHaveCount(0);
+  });
+
+  test("a finger that drifts a little while it holds is still a long press", async ({ page }) => {
+    const title = uniqueTitle("Drift");
+    const row = await listWith(page, title);
+    await touch(page, row, 700, 10);
+    await expect(page.getByRole("menu", { name: "Note actions" }), "10px of drift is a finger, not a scroll").toBeVisible();
+  });
+
+  test("the finger that opened the menu cannot choose from it by lifting, and a real tap a moment later can", async ({ page }) => {
+    const title = uniqueTitle("Lift guard");
+    const row = await listWith(page, title);
+    await touch(page, row, 700);
+    const menu = page.getByRole("menu", { name: "Note actions" });
+    await expect(menu).toBeVisible();
+    // A pointer click in the first moments after the menu opened is the lift. It is sent from inside the
+    // page the instant the menu exists, so the timing does not depend on how fast a test can click.
+    await page.evaluate(async () => {
+      const item = () => [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent?.includes("Duplicate")) as HTMLElement;
+      // Reopen-free: the menu already exists, so measure from now by dispatching straight away.
+      item().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    // A lift that landed late (menu opened 700ms ago) is a choice, so open it again for a precise test.
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await touch(page, noteRow(page, title), 500);
+    const result = await page.evaluate(async () => {
+      for (let i = 0; i < 200 && !document.querySelector('[role="menu"]'); i++) await new Promise((r) => requestAnimationFrame(r));
+      const item = () => [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent?.includes("Duplicate")) as HTMLElement;
+      item().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      const stayedOpen = Boolean(document.querySelector('[role="menu"]'));
+      await new Promise((r) => setTimeout(r, 500));
+      item().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      await new Promise((r) => setTimeout(r, 150));
+      return { stayedOpen, closedAfter: !document.querySelector('[role="menu"]') };
+    });
+    expect(result.stayedOpen, "a click right after opening is the lift, so the menu stays").toBe(true);
+    expect(result.closedAfter, "a click half a second later is a choice").toBe(true);
+    await waitForWorkspace(page, (w) => w.notes.filter((n) => n.title.startsWith(title)).length === 2, "Duplicate ran once, from the late click only");
+  });
+
+  test("a long press on a search result opens the same menu", async ({ page }) => {
+    const title = uniqueTitle("Search press");
+    await listWith(page, title);
+    await page.getByRole("navigation").getByRole("button", { name: /Search/ }).click();
+    await page.getByPlaceholder(/Search notes/).fill(title);
+    const result = page.getByRole("button", { name: new RegExp(title) }).first();
+    await expect(result).toBeVisible();
+    await touch(page, result, 700);
+    const menu = page.getByRole("menu", { name: "Note actions" });
+    await expect(menu).toBeVisible();
+    await expect(menu).toContainText(title);
+    await expect(page.getByPlaceholder(/Start writing/), "the note must not open behind the menu").toHaveCount(0);
+    await page.keyboard.press("Escape");
+    // A quick tap on a result still opens the note.
+    await touch(page, result, 40);
+    await expect(page.getByPlaceholder(/Start writing/)).toBeVisible();
   });
 });
