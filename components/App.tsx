@@ -7,7 +7,7 @@ import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
 import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, updateDoc, writeDoc } from "@/lib/store";
 import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
-import { NOTE_CONTENT_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
+import { NOTE_CONTENT_LIMIT, NOTE_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
 import { linkTargets, renameLinks } from "@/lib/links";
 import { tagCounts, hasTag } from "@/lib/tags";
@@ -117,6 +117,16 @@ export default function App() {
       if (outcome.status === "loaded") {
         setNotes(outcome.notes);
         setFolders(outcome.folders);
+        // The load repaired rather than dropped, and the person is told which notes it had to touch:
+        // a repair nobody mentions is the same as a silent change to what they saved.
+        const r = outcome.repairs;
+        const fixed = [
+          r.beyondLimit ? `${r.beyondLimit} past the ${NOTE_LIMIT}-note limit` : "",
+          r.ids ? `${r.ids} with an unusable id` : "",
+          r.titles ? `${r.titles} with no title` : "",
+          r.duplicates ? `${r.duplicates} sharing an id with another note` : "",
+        ].filter(Boolean);
+        if (fixed.length) setToast(`Kept every stored note, and repaired ${fixed.join(", ")}`);
       } else if (outcome.status === "empty") {
         const now = Date.now();
         setNotes(WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i })));

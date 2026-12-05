@@ -19,6 +19,27 @@ beforeEach(async () => {
   storage = new MemoryStorage();
 });
 
+
+  it("keeps every note in a legacy blob, including the ones the old parser dropped", () => {
+    // The one-time upgrade of an existing install. QA measured 1 of 4 kept on a blob like this one: one
+    // fine note, one with a blank title, one with an unusable id, and one repeating an id already seen.
+    // Dropping any of them here loses a note before the repairing load can ever see it.
+    const blob = JSON.stringify({
+      notes: [
+        { id: "keep0001", title: "Fine", folder: "", content: "one", created: 1, updated: 1 },
+        { id: "blank001", title: "   ", folder: "", content: "\n  \nNo title here", created: 2, updated: 2 },
+        { id: "not an id!", title: "Bad id", folder: "", content: "three", created: 3, updated: 3 },
+        { id: "keep0001", title: "Same id again", folder: "", content: "four", created: 4, updated: 4 },
+      ],
+      folders: [],
+    });
+    const parsed = parseLegacyWorkspace(blob);
+    if (!parsed) throw new Error("the legacy blob was not readable");
+    expect(parsed.notes).toHaveLength(4);
+    expect(new Set(parsed.notes.map((n) => n.id)).size).toBe(4);
+    expect(parsed.notes.map((n) => n.content).sort()).toEqual(["\n  \nNo title here", "four", "one", "three"]);
+    expect(parsed.notes.find((n) => n.content === "\n  \nNo title here")!.title).toBe("No title here");
+  });
 describe("reading the old localStorage copy", () => {
   it("keeps the notes and folders", () => {
     const parsed = parseLegacyWorkspace(legacyBlob);

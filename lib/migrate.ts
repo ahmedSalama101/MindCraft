@@ -4,7 +4,7 @@
  * the old copy. If any step fails the old keys stay where they are, so the next load can try again
  * and nothing is lost in between. A migration that cannot be verified is reported, never assumed.
  */
-import { Note, sanitizeFolders, sanitizeNotes } from "./notes";
+import { Note, sanitizeFolders, sanitizeNotesWithReport } from "./notes";
 import { AI_KEY, Workspace, WORKSPACE_KEY, deleteDoc, describeStorageError, readDoc, writeDoc } from "./store";
 
 /** Current and pre-rename keys. The first non-empty one wins. */
@@ -47,7 +47,13 @@ export function parseLegacyWorkspace(raw: string | null): { notes: Note[]; folde
     if (!parsed || typeof parsed !== "object") return null;
     const data = parsed as { notes?: unknown; folders?: unknown };
     if (!Array.isArray(data.notes)) return null;
-    return { notes: sanitizeNotes(data.notes), folders: sanitizeFolders(data.folders) };
+    // The legacy blob goes through the same repairing parse the load uses. It used to call the dropping
+    // parser, so a blank title, an unusable id or a repeated id was thrown away before the repairing load
+    // could ever see it, and this is the one-time upgrade of every existing install.
+    return {
+      notes: sanitizeNotesWithReport(data.notes, { repairBrokenRecords: true }).notes,
+      folders: sanitizeFolders(data.folders),
+    };
   } catch {
     return null;
   }

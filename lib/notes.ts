@@ -92,6 +92,8 @@ export type NoteSkipReason =
   | "duplicate id"
   | "over the limit"
   | "content too large";
+/** What a repairing load had to change to keep every stored record. */
+export type NoteRepairs = { beyondLimit: number; ids: number; titles: number; duplicates: number };
 export type NoteSkip = {
   index: number;
   reason: NoteSkipReason;
@@ -122,40 +124,65 @@ export type SanitizeOptions = {
    *  importedLength are dropped on the way in, so only adoptIncoming can mark a note as a copy. A file
    *  that claimed to be a copy of something would otherwise make a real import look already done. */
   stripProvenance?: boolean;
+  /** A load repairs what it can instead of dropping it: a record past the limit is kept (the limit
+   *  guards creating notes, not reading them), an unusable id gets a fresh one, and a note with no title
+   *  is titled from its own first line of text. Dropping any of them on load is data loss with no
+   *  message: the next autosave writes the shorter list over the stored document. Every repair is
+   *  counted in the report so the caller can say what it did. */
+  repairBrokenRecords?: boolean;
 };
 
 /** Validates untrusted data (storage, imported files) and reports what it refused.
+ *  A record that is not an object at all is skipped and not reported: there is nothing in it to name,
+ *  and it cannot hold a note. Every other reason a record was not kept is reported.
  *  Copies only known fields, so nothing else can ride along. */
 export function sanitizeNotesWithReport(
   raw: unknown,
   opts: SanitizeOptions = {},
-): { notes: Note[]; skips: NoteSkip[]; total: number; keptCopies: { title: string }[] } {
-  if (!Array.isArray(raw)) return { notes: [], skips: [], total: 0, keptCopies: [] };
+): { notes: Note[]; skips: NoteSkip[]; total: number; keptCopies: { title: string }[]; repairs: NoteRepairs } {
+  const repairs: NoteRepairs = { beyondLimit: 0, ids: 0, titles: 0, duplicates: 0 };
+  if (!Array.isArray(raw)) return { notes: [], skips: [], total: 0, keptCopies: [], repairs };
   const seen = new Set<string>();
   const notes: Note[] = [];
   const skips: NoteSkip[] = [];
   const keptCopies: { title: string }[] = [];
   raw.forEach((r, index) => {
     if (index >= NOTE_LIMIT) {
-      skips.push({ index, reason: "over the limit" });
-      return;
+      if (!opts.repairBrokenRecords) {
+        skips.push({ index, reason: "over the limit" });
+        return;
+      }
+      // kept: the limit is about how many notes the app will create, not about how many it will read
+      repairs.beyondLimit += 1;
     }
     if (!r || typeof r !== "object") {
       skips.push({ index, reason: "not an object" });
       return;
     }
     const o = r as Record<string, unknown>;
-    const id = typeof o.id === "string" && ID_RE.test(o.id) ? o.id : "";
-    const title = str(o.title, 200).replace(/[\u0000-\u001f]/g, " ").trim();
-    if (!id) {
-      skips.push({ index, reason: "bad id" });
-      return;
-    }
-    if (!title) {
-      skips.push({ index, reason: "empty title" });
-      return;
+    const storedId = typeof o.id === "string" && ID_RE.test(o.id) ? o.id : "";
+    let title = str(o.title, 200).replace(/[\u0000-\u001f]/g, " ").trim();
+    if (!storedId) {
+      if (!opts.repairBrokenRecords) {
+        skips.push({ index, reason: "bad id" });
+        return;
+      }
+      repairs.ids += 1;
     }
     const content = typeof o.content === "string" ? o.content : "";
+    if (!title) {
+      if (!opts.repairBrokenRecords) {
+        skips.push({ index, reason: "empty title" });
+        return;
+      }
+      // the note's own first line is the name a person would recognise; only a truly empty note falls
+      // back to a placeholder, and it is a real note either way
+      title = (content.split("\n").map((l) => l.trim()).find(Boolean) || "Untitled note").slice(0, 200);
+      repairs.titles += 1;
+    }
+    // a fresh id has to be unique against the records already kept, not against the stored ones only
+    const freshId = () => { let fresh = uid(); while (seen.has(fresh)) fresh = uid(); return fresh; };
+    let id = storedId || freshId();
     if (content.length > NOTE_CONTENT_LIMIT && opts.refuseOversized) {
       // an import names the note it did not take instead of keeping a shortened copy of it
       skips.push({ index, reason: "content too large", title, size: content.length });
@@ -163,7 +190,13 @@ export function sanitizeNotesWithReport(
     }
     const repeated = seen.has(id);
     if (repeated) {
-      if (!opts.keepDuplicateIds) {
+      if (opts.repairBrokenRecords && !opts.keepDuplicateIds) {
+        // A repeated id is a broken record, not a note to throw away. One note under an id another note
+        // already holds is the same silent loss as a note with an unusable id, so it gets a fresh id and
+        // is counted, and the person is told. An import is the one caller that wants a copy instead.
+        id = freshId();
+        repairs.duplicates += 1;
+      } else if (!opts.keepDuplicateIds) {
         skips.push({ index, reason: "duplicate id" });
         return;
       }
@@ -189,7 +222,7 @@ export function sanitizeNotesWithReport(
       ...(importedHash ? { importedHash } : {}), ...(importedLength !== undefined ? { importedLength } : {}),
     });
   });
-  return { notes, skips, total: raw.length, keptCopies };
+  return { notes, skips, total: raw.length, keptCopies, repairs };
 }
 
 /** Validates untrusted data (storage, imported files). Copies only known fields, so nothing else can
