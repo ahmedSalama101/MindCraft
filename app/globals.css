@@ -2,37 +2,198 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The token layer. Two themes, one set of names. Every value is an "R G B" channel triplet so
+   tailwind.config.ts can hand out rgb(var(--x) / <alpha-value>) and a component can still say /50.
+   Values are the design engineer's BRAND-SYSTEM.md section 6. Dark is the brief's palette; light is
+   derived from the same six colours, not a legacy fallback.
+
+   A hue has three jobs and they are three tokens, because they are three different contrast problems:
+     --accent      the fill        (a lime button)
+     --on-accent   text on the fill (obsidian, 11.70:1 on the lime in both themes)
+     --accent-ink  the hue as text  (the lime in dark, darkened lime in light: 5.00:1 on --bg)
+   Collapsing them into one value is what made the light theme fail AA: Signal Lime is 1.50:1 as text. */
 :root {
-  --bg: 30 30 30;
-  --panel: 38 38 38;
-  --line: 54 54 54;
-  --ink: 218 218 218;
-  --dim: 138 138 138;
-  --accent: 167 139 250;
-  --code-bg: 46 46 46;
-  --pre-bg: 21 21 21;
-  --quote: 168 168 168;
-  --hair: 54 54 54;
+  /* surfaces */
+  --bg: 17 21 27;
+  --panel: 27 32 40;
+  --sunken: 11 14 19;
+  --line: 42 49 59;
+  --line-strong: 92 108 127;
+  /* text */
+  --ink: 231 226 216;
+  --dim: 127 146 158;
+  /* accent */
+  --accent: 197 216 109;
+  --on-accent: 17 21 27;
+  --accent-ink: 197 216 109;
+  --accent-2: 169 155 199;
+  --on-accent-2: 17 21 27;
+  --accent-2-ink: 169 155 199;
+  /* status */
+  --danger: 242 147 139;
+  --success: 143 209 158;
+  --warning: 232 196 104;
+  --info: 143 179 201;
+  --focus: 197 216 109;
+  /* prose, kept from the old layer */
+  --code-bg: 34 40 49;
+  --pre-bg: 11 14 19;
+  --quote: 127 146 158;
+  --hair: 42 49 59;
 }
 
+/* The explicit toggle wins. lib/theme.ts puts `light` on <html> before first paint; a
+   prefers-color-scheme default is a separate change and is not in this block on purpose. */
 .light {
-  --bg: 250 250 249;
-  --panel: 255 255 255;
-  --line: 224 224 221;
-  --ink: 28 28 28;
-  --dim: 104 104 104;
-  --accent: 109 40 217;
-  --code-bg: 240 240 238;
-  --pre-bg: 244 244 242;
-  --quote: 86 86 86;
-  --hair: 226 226 223;
+  --bg: 244 241 234;
+  --panel: 251 250 246;
+  --sunken: 237 233 224;
+  --line: 222 217 204;
+  --line-strong: 140 131 111;
+  --ink: 17 21 27;
+  --dim: 90 107 117;
+  --accent: 197 216 109;
+  --on-accent: 17 21 27;
+  --accent-ink: 95 110 18;
+  --accent-2: 169 155 199;
+  --on-accent-2: 17 21 27;
+  --accent-2-ink: 107 92 140;
+  --danger: 179 38 30;
+  --success: 47 107 58;
+  --warning: 138 90 0;
+  --info: 44 92 122;
+  --focus: 95 110 18;
+  --code-bg: 237 233 224;
+  --pre-bg: 237 233 224;
+  --quote: 90 107 117;
+  --hair: 222 217 204;
+}
+
+/* Type. The families are named here so the day the woff2 files land, the only change is the @font-face
+   block: Manrope for Latin, IBM Plex Sans Arabic for Arabic, and today's system stack still underneath
+   both. Nothing is downloaded from a third party; CSP stays font-src 'self'. */
+:root {
+  --font-latin: Manrope, "IBM Plex Sans Arabic", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-arabic: "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+  /* The Arabic family sits in the Latin stack too, one place behind Manrope. Manrope has no Arabic
+     glyphs, so every Arabic letter falls through to Plex and every Latin letter stays Manrope, in the
+     same string, with no component telling it which is which. That is what the unicode-range split is
+     for; --font-arabic is the same face named explicitly for the blocks that also take the +1px step. */
+
+  /* The scale, as tokens rather than arbitrary values. Sizes only: a component that needs a line height
+     says which one, so Arabic can take 1.8 while Latin body takes 1.6. */
+  --text-micro: 11.5px;
+  --text-caption: 12px;
+  --text-ui: 13px;
+  --text-body: 16px;
+  --text-title: 19px;
+  --text-h2: 24px;
+  --text-h1: 29px;
+  --leading-body: 1.6;
+  --leading-arabic: 1.8;
+
+  /* The approved Arabic step: +1px at body sizes, so 17px Arabic reads at the same size as 16px Latin.
+     Applied by the rule below, never per component. */
+  --arabic-step: 1px;
+}
+
+/* Arabic text takes the Arabic face and one documented step. It keys on lang="ar" (or the lang-ar
+   class for a block that cannot carry the attribute), and nothing in the app sets either yet: this is
+   the hook the component pass will use, and until then it matches nothing. A nested Arabic block must
+   not compound the step, so the rule is one level deep. */
+:lang(ar):not(:lang(ar) :lang(ar)), .lang-ar:not(.lang-ar .lang-ar) {
+  font-family: var(--font-arabic), var(--font-latin);
+  font-size: calc(1em + var(--arabic-step));
+  line-height: var(--leading-arabic);
+}
+
+/* The files. Self-hosted, next to their licences in public/fonts/, and the URLs are relative to this
+   stylesheet because the app is built with a basePath for GitHub Pages: "/fonts/..." would be right at
+   the domain root and wrong under /MindCraft/. From _next/static/chunks/ the three steps up land on the
+   public root, basePath included.
+
+   The url is a build-time asset, not a runtime path: Turbopack resolves it from this file, copies the
+   font into the static output under a hashed name and rewrites the url, so the basePath the app is
+   built with applies to the font the same way it applies to every other asset. A hand-written
+   "/fonts/..." would be right at the domain root and wrong under /MindCraft/.
+
+   That is also why these live in assets/ and not in public/: anything in public/ is copied to the
+   output verbatim, so the fonts would ship twice, once as the public copy and once as the imported
+   one the stylesheet actually uses. The licences travel next to the files, in the same folder.
+
+   Manrope is one variable file serving 200-800. IBM Plex Sans Arabic is three statics because that is
+   how she shipped it, and the OFL Reserved Font Name forbids renaming a modified file, so they are not
+   subset here either.
+
+   The unicode-range is hers, not Google's: Arabic blocks plus U+2010, so Latin letters, digits and the
+   em dash come from Manrope inside the same string and only Arabic comes from Plex. */
+@font-face {
+  font-family: "Manrope";
+  src: url("../assets/fonts/manrope-var-latin.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("../assets/fonts/plex-arabic-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+2010, U+FB50-FDFF, U+FE70-FEFF;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("../assets/fonts/plex-arabic-500.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+2010, U+FB50-FDFF, U+FE70-FEFF;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("../assets/fonts/plex-arabic-600.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+2010, U+FB50-FDFF, U+FE70-FEFF;
 }
 
 html, body { height: 100%; background: rgb(var(--bg)); color: rgb(var(--ink)); overscroll-behavior: none; }
-body { -webkit-tap-highlight-color: transparent; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { -webkit-tap-highlight-color: transparent; font-family: var(--font-latin); }
 .safe-b { padding-bottom: env(safe-area-inset-bottom); }
 .safe-t { padding-top: env(safe-area-inset-top); }
 button { touch-action: manipulation; }
+
+/* Focus. The app has eleven outline-none sites across ten files and no focus-visible rule at all, so a
+   keyboard user gets nothing on any control. One rule, 2px --focus with 2px offset, at a specificity that beats a utility
+   class without !important. It is a token, so it is lime in dark and olive in light and measures 5.00:1
+   or better on the page in both. */
+body :focus-visible {
+  outline: 2px solid rgb(var(--focus));
+  outline-offset: 2px;
+  border-radius: inherit;
+}
+
+/* Motion. Three durations and one curve as tokens, and everything above 0 collapses under the system
+   preference. Nothing in the app animates today except the palette and the sheets, which is exactly
+   what this keeps honest when they do. */
+:root {
+  --motion-micro: 100ms;
+  --motion-standard: 200ms;
+  --motion-overlay: 300ms;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* `text-accent` means "this text is in the accent hue", so it reads the text token. In the dark theme
+   that is the same value as the fill; in the light theme the fill is 1.50:1 on --bg and unreadable.
+   This is the bridge for the 15 existing text-accent sites until they say text-accent-ink themselves;
+   it is one line to delete when they do. */
+.text-accent { color: rgb(var(--accent-ink)); }
 
 .prose-md { line-height: 1.7; font-size: 16px; overflow-wrap: anywhere; }
 .prose-md h1 { font-size: 1.75rem; font-weight: 700; margin: 1.2rem 0 .6rem; }
@@ -48,11 +209,11 @@ button { touch-action: manipulation; }
 .prose-md code { background: rgb(var(--code-bg)); padding: .1rem .35rem; border-radius: 4px; font-size: .9em; font-family: ui-monospace, Menlo, monospace; }
 .prose-md pre { background: rgb(var(--pre-bg)); padding: .8rem; border-radius: 8px; overflow-x: auto; margin: .7rem 0; }
 .prose-md pre code { background: none; padding: 0; }
-.prose-md a { color: rgb(var(--accent)); text-decoration: underline; }
-.prose-md .wikilink { color: rgb(var(--accent)); cursor: pointer; border-bottom: 1px dashed rgb(var(--accent)); }
-.prose-md .wikilink.missing { color: #f59e8b; border-bottom-color: #f59e8b; }
+.prose-md a { color: rgb(var(--accent-ink)); text-decoration: underline; }
+.prose-md .wikilink { color: rgb(var(--accent-ink)); cursor: pointer; border-bottom: 1px dashed rgb(var(--accent-ink)); }
+.prose-md .wikilink.missing { color: rgb(var(--danger)); border-bottom-color: rgb(var(--danger)); }
 .prose-md hr { border-color: rgb(var(--hair)); margin: 1rem 0; }
 .prose-md table { border-collapse: collapse; display: block; overflow-x: auto; }
 .prose-md th, .prose-md td { border: 1px solid rgb(var(--hair)); padding: .35rem .6rem; }
 .prose-md img { max-width: 100%; border-radius: 6px; }
-.prose-md .tag { color: rgb(var(--accent)); font-weight: 500; }
+.prose-md .tag { color: rgb(var(--accent-ink)); font-weight: 500; }

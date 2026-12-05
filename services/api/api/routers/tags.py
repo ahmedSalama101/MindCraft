@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from api.core.audit import record
-from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, WorkspaceAccess, get_principal, require_workspace
+from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, WorkspaceAccess, get_principal, has_scope, require_workspace
 from api.core.errors import Conflict, Forbidden, NotFound
 from api.db.base import get_session
 from api.db.models import Membership, Note, NoteTag, Tag, TagCorrection, Workspace
@@ -149,8 +149,8 @@ def delete_tag(
         raise Forbidden("You do not have access to this tag")
     if ROLE_RANK.get(membership.role, 0) < ROLE_RANK["editor"]:
         raise Forbidden("This action needs the editor role")
-    if principal.kind == "token" and ROLE_SCOPE["editor"] not in principal.scopes:
-        raise Forbidden("This token does not have the write scope")
+    if not has_scope(principal, ROLE_SCOPE["editor"]):
+        raise Forbidden("The write scope is required")
     record(
         session,
         "tag.delete",

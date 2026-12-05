@@ -140,13 +140,15 @@ describe("dispatch", () => {
 });
 
 describe("the after-commit hook", () => {
-  it("is called once, after the command, with the new state", () => {
+  it("is called once, after the command, with the new state and the notes it touched", () => {
     const seen: string[] = [];
+    const ids: string[][] = [];
     const out = registry.dispatch(state(), call("test.rename", { noteId: "a1", title: "Beta", at: 5 }), {
-      afterCommit: (_c, next) => seen.push(next.notes[0].title),
+      afterCommit: (_c, next, affectedIds) => { seen.push(next.notes[0].title); ids.push(affectedIds); },
     });
     expect(out.ok).toBe(true);
     expect(seen).toEqual(["Beta"]);
+    expect(ids).toEqual([["a1"]]);
   });
 
   it("is not called when the command is refused", () => {
@@ -169,6 +171,40 @@ describe("the after-commit hook", () => {
     if (!out.ok) return;
     expect(out.hookError).toBe("queue is down");
     expect(out.state.notes[0].title).toBe("Beta");
+  });
+});
+
+describe("affectedIds", () => {
+  it("names the note a command with an exact inverse changed", () => {
+    // A command that declares an inverse says nothing about which notes it touched, so the registry
+    // diffs the two states. This is what lets a per-note writer be handed an identity rather than a
+    // whole new workspace.
+    const out = registry.dispatch(state([mk(), mk({ id: "b2" })]), call("test.rename", { noteId: "a1", title: "Beta", at: 5 }));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.affectedIds).toEqual(["a1"]);
+  });
+
+  it("names every note a snapshot command changed", () => {
+    const out = registry.dispatch(state([mk(), mk({ id: "b2" })]), call("test.touch", { at: 9 }));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.affectedIds.sort()).toEqual(["a1", "b2"]);
+  });
+
+  it("names the new note a creation added", () => {
+    const create: CommandDef<NotesState> = {
+      id: "test.create",
+      label: "Create",
+      args: { id: "string", at: "number" },
+      apply: (s, a) => ({ ...s, notes: [{ ...mk(), id: a.id as string }, ...s.notes] }),
+      affected: (_s, a) => [a.id as string],
+    };
+    const r = createRegistry<NotesState>([create]);
+    const out = r.dispatch(state(), call("test.create", { id: "c3", at: 1 }));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.affectedIds).toEqual(["c3"]);
   });
 });
 

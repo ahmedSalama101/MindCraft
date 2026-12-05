@@ -5,7 +5,9 @@ Every cell of every table is one parametrised case. The tables are:
   T1  the scope ladder: actor is the workspace owner, only the token's scope varies (69 cases)
   T2  the role gate: actor is a member, the token holds admin, only the role varies (36 cases)
   T3  minting: what a caller may hand on, and the lifetime cap (15 cases)
-  T4  what a route-level matrix cannot express: two unit tests and three has_scope cases (5 cases)
+  T4  what a route-level matrix cannot express: nine scope cases and one workspace-ownership case (10 cases)
+
+The four tables hold 130 cases in all (69 + 36 + 15 + 10).
 
 The model under test: scopes are one ordered ladder (read < write < admin), a token holding a
 scope holds every scope below it, expansion happens once in the principal, and role and scope
@@ -422,3 +424,64 @@ def test_t4_5_a_session_holds_every_scope():
 
     principal = Principal(user=User(id=uuid.uuid4()), scopes=frozenset({"read", "write", "admin"}), kind="session", quota_key="s")
     assert has_scope(principal, "admin") is True
+
+
+def test_t4_6_has_scope_checks_a_sessions_scopes():
+    """A session principal answers from its scopes like a token does: a session holding only
+    read does not hold write or admin."""
+    from api.core.deps import Principal, has_scope
+    from api.db.models import User
+
+    principal = Principal(user=User(id=uuid.uuid4()), scopes=frozenset({"read"}), kind="session", quota_key="s")
+    assert has_scope(principal, "read") is True
+    assert has_scope(principal, "write") is False
+    assert has_scope(principal, "admin") is False
+
+
+def test_t4_7_a_session_token_claiming_read_cannot_revoke_a_token(db_client):
+    """The security repro: a session JWT carrying scopes=["read"] must not revoke a token,
+    because revoke needs write."""
+    from api.core.security import create_access_token
+
+    world = World(db_client)
+    owner_id = db_client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"])).json()["id"]
+    read_session = create_access_token(uuid.UUID(owner_id), scopes=["read"])
+    child = world.child_token()
+    revoked = db_client.delete(f"/api/v1/tokens/{child}", headers=auth(read_session))
+    assert revoked.status_code == 403, revoked.text
+
+
+def test_t4_8_an_unclaimed_session_holds_everything_and_an_unrecognized_claim_holds_nothing(db_client):
+    """A session JWT that claims no scopes keeps the full ladder; one that claims a name the
+    ladder does not know holds nothing, rather than widening to everything."""
+    from api.core.deps import ALL_SCOPES, _session_principal
+    from api.core.security import create_access_token
+    from api.db.base import get_session
+
+    world = World(db_client)
+    owner_id = uuid.UUID(db_client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"])).json()["id"])
+    # The generator has to be closed, not just dropped: an open session sits idle in transaction
+    # and its read lock blocks the next case's TRUNCATE, which is what made this file hang.
+    sessions = get_session()
+    try:
+        session = next(sessions)
+        unclaimed = _session_principal(session, create_access_token(owner_id))
+        assert unclaimed.scopes == ALL_SCOPES
+        bogus = _session_principal(session, create_access_token(owner_id, scopes=["bogus"]))
+        assert bogus.scopes == frozenset()
+    finally:
+        sessions.close()
+
+
+def test_t4_9_a_session_token_claiming_read_is_held_to_read_on_the_routes(db_client):
+    """The security repro end to end: a session JWT claiming read can read, but the routes no
+    longer let it past the write and admin scope checks just because it is a session."""
+    from api.core.security import create_access_token
+
+    world = World(db_client)
+    owner_id = db_client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"])).json()["id"]
+    read_session = create_access_token(uuid.UUID(owner_id), scopes=["read"])
+    assert world.call("GET /notes/{N}", read_session).status_code == 200
+    assert world.call("PATCH /notes/{N}", read_session).status_code == 403
+    audit = db_client.get(f"/api/v1/workspaces/{world.workspace}/audit", headers=auth(read_session))
+    assert audit.status_code == 403, audit.text

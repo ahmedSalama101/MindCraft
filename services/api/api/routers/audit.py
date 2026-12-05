@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, get_principal
+from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, get_principal, has_scope
 from api.core.errors import Forbidden, Invalid, NotFound
 from api.db.base import get_session
 from api.db.models import AuditLog, Membership, User, Workspace
@@ -67,8 +67,8 @@ def _owner_of(session: Session, principal: Principal, workspace_id: uuid.UUID) -
         raise Forbidden("You do not have access to this workspace")
     if ROLE_RANK.get(membership.role, 0) < ROLE_RANK["owner"]:
         raise Forbidden("This action needs the owner role")
-    if principal.kind == "token" and ROLE_SCOPE["owner"] not in principal.scopes:
-        raise Forbidden("This token does not have the admin scope")
+    if not has_scope(principal, ROLE_SCOPE["owner"]):
+        raise Forbidden("The admin scope is required")
     return workspace
 
 
