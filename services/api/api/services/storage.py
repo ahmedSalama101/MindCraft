@@ -42,11 +42,14 @@ class LocalStorage:
 
     name = "local"
 
-    def __init__(self, root: Path) -> None:
-        self._root = root
+    def _root(self) -> Path:
+        # Read the setting per call: STORAGE_DIR is configuration, and a cached path would make a
+        # changed value (a test fixture, a redeploy with a new mount) silently keep writing to the
+        # old directory.
+        return Path(get_settings().storage_dir)
 
     def _path(self, key: str) -> Path:
-        return self._root / key
+        return self._root() / key
 
     def put_bytes(self, data: bytes, sha256: str) -> str:
         key = content_key(sha256)
@@ -76,8 +79,9 @@ class LocalStorage:
 
     def reset(self) -> None:
         """Tests only: wipe the storage directory."""
-        if self._root.exists():
-            shutil.rmtree(self._root)
+        root = self._root()
+        if root.exists():
+            shutil.rmtree(root)
 
 
 class S3Storage:
@@ -185,7 +189,7 @@ class S3Storage:
 def _build(settings: Settings):
     backend = (settings.storage_backend or "local").strip().lower()
     if backend == "local":
-        return LocalStorage(Path(settings.storage_dir))
+        return LocalStorage()
     if backend == "s3":
         return S3Storage(
             bucket=settings.s3_bucket,

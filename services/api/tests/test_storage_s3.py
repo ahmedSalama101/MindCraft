@@ -138,6 +138,28 @@ def test_an_unknown_backend_is_refused(monkeypatch):
         get_settings.cache_clear()
 
 
+def test_local_follows_a_changed_storage_dir(tmp_path, monkeypatch):
+    """A cached root would keep writing to the first directory after the setting changed."""
+    monkeypatch.delenv("STORAGE_BACKEND", raising=False)
+    get_settings.cache_clear()
+    storage.reset_backend()
+    try:
+        first = tmp_path / "first"
+        second = tmp_path / "second"
+        monkeypatch.setenv("STORAGE_DIR", str(first))
+        get_settings.cache_clear()
+        key_one = storage.put_bytes(b"one", sha256_of(b"one"))
+        assert (first / key_one).exists()
+        monkeypatch.setenv("STORAGE_DIR", str(second))
+        get_settings.cache_clear()
+        key_two = storage.put_bytes(b"two", sha256_of(b"two"))
+        assert (second / key_two).exists()
+        assert not (first / key_two).exists()
+    finally:
+        storage.reset_backend()
+        get_settings.cache_clear()
+
+
 def test_local_is_the_default(tmp_path, monkeypatch):
     monkeypatch.delenv("STORAGE_BACKEND", raising=False)
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path))
