@@ -1,11 +1,18 @@
 import { Note, extractLinks, norm } from "./notes";
 
-const STOP = new Set("the a an and or of to in on for with is are was were be this that it as at by from i you we they my your what how why when where who which about do does did can will في من على الى إلى عن ان أن هو هي هذا هذه ده دي ايه إيه ما ماذا كيف لماذا مع او أو ثم كان".split(" "));
+/** Arabic letters have several spellings; both the words and the stopword list go through this, so a
+ *  stopword written with a final ى or ة is still recognised after normalising. */
+const normalise = (s: string) =>
+  s.replace(/[\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+
+const STOP = new Set(
+  "the a an and or of to in on for with is are was were be this that it as at by from i you we they my your what how why when where who which about do does did can will في من على الى إلى عن ان أن هو هي هذا هذه ده دي ايه إيه ما ماذا كيف لماذا مع او أو ثم كان"
+    .split(" ")
+    .map(normalise),
+);
 
 export function tokenize(s: string): string[] {
-  const t = s.toLowerCase()
-    .replace(/[\u064B-\u0652\u0640]/g, "")
-    .replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+  const t = normalise(s.toLowerCase());
   return t.split(/[^\p{L}\p{N}]+/u)
     .map((w) => (w.length > 4 && w.startsWith("ال") ? w.slice(2) : w))
     .filter((w) => w.length > 1 && !STOP.has(w));

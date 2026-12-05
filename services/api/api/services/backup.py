@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -39,7 +39,7 @@ def _ms(value: datetime) -> int:
 def _from_ms(value: object, fallback: datetime) -> datetime:
     if isinstance(value, (int, float)) and value > 0:
         try:
-            return datetime.fromtimestamp(float(value) / 1000, tz=timezone.utc)
+            return datetime.fromtimestamp(float(value) / 1000, tz=UTC)
         except (OverflowError, OSError, ValueError):
             return fallback
     return fallback
@@ -86,7 +86,7 @@ def build_backup(session: Session, workspace: Workspace) -> dict:
     return {
         "app": BACKUP_APP,
         "version": BACKUP_VERSION,
-        "exported": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "exported": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "notes": [
             {
                 "id": external_note_id(note),
@@ -172,7 +172,7 @@ def import_backup(session: Session, workspace: Workspace, payload: object) -> di
     if len(raw_notes) > MAX_NOTES or len(raw_files) > MAX_FILES:
         raise Invalid("That backup has more notes or files than an import accepts")
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     stats = {
         "version": version,
         "notes_created": 0,

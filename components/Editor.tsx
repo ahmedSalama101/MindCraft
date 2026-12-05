@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
-import { Note, backlinks, norm, safeFileName } from "@/lib/notes";
+import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
 import { renderMarkdown } from "@/lib/markdown";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
@@ -18,6 +18,14 @@ type Props = {
   onAttach: (f: File) => void;
 };
 
+/** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
+ *  type on every render instead of a new one. */
+function Btn({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) {
+  return (
+    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="min-w-10 shrink-0 rounded-md px-2.5 py-2 text-sm text-ink active:bg-line">{children}</button>
+  );
+}
+
 export default function Editor({ note, notes, folders, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
@@ -25,7 +33,7 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
   const [outline, setOutline] = useState(false);
-  const [title, setTitle] = useState(note.title);
+  const [title, setTitle] = useState(editableTitle(note.title, note.content));
   const ta = useRef<HTMLTextAreaElement>(null);
   const filePick = useRef<HTMLInputElement>(null);
   const back = useMemo(() => backlinks(notes, note), [notes, note]);
@@ -85,29 +93,25 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
     setOutline(false);
   };
 
-  const Btn = ({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) => (
-    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="min-w-10 shrink-0 rounded-md px-2.5 py-2 text-sm text-ink active:bg-line">{children}</button>
-  );
-
   return (
     <div className="flex h-full flex-col bg-bg">
       <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2">
-        <button onClick={onBack} aria-label="Back" className="rounded-md px-3 py-2 text-lg active:bg-line md:hidden">←</button>
+        <button onClick={onBack} aria-label="Back" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:hidden">←</button>
         <input
-          value={title} dir="auto" aria-label="Note title"
+          value={title} dir="auto" aria-label="Note title" placeholder="Untitled"
           onChange={(e) => setTitle(e.target.value)}
           onBlur={() => { if (title.trim() && title !== note.title) onRename(title.trim()); else setTitle(note.title); }}
           onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-          className="min-w-0 flex-1 bg-transparent px-2 text-lg font-semibold outline-none"
+          className="min-w-[6rem] flex-1 bg-transparent px-2 text-lg font-semibold outline-none"
         />
-        <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{mode === "edit" ? "Read" : "Edit"}</button>
-        <button onClick={() => setAi(true)} aria-label="AI" className="rounded-md bg-panel px-3 py-2 text-sm text-accent active:bg-line">✦</button>
-        <button onClick={() => setLinks(!links)} className={`rounded-md px-3 py-2 text-sm active:bg-line ${links ? "bg-line" : "bg-panel"}`}>Links {back.length ? `(${back.length})` : ""}</button>
-        <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`rounded-md px-3 py-2 text-sm active:bg-line ${outline ? "bg-line" : "bg-panel"}`}>≡</button>
-        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">📎</button>
+        <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:px-3">{mode === "edit" ? "Read" : "Edit"}</button>
+        <button onClick={() => setAi(true)} aria-label="AI" className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm text-accent active:bg-line md:px-3">✦</button>
+        <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:px-3 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
+        <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:inline-block md:px-3 ${outline ? "bg-line" : "bg-panel"}`}>≡</button>
+        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:inline-block md:px-3">📎</button>
         <input ref={filePick} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) onAttach(f); e.target.value = ""; }} />
         <div className="relative">
-          <button onClick={() => setMenu(!menu)} aria-label="More" className="rounded-md px-3 py-2 text-lg active:bg-line">⋯</button>
+          <button onClick={() => setMenu(!menu)} aria-label="More" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:px-3">⋯</button>
           {menu && (
             <div className="absolute right-0 top-11 z-20 w-56 rounded-lg border border-line bg-panel p-2 shadow-xl">
               <label className="block px-2 py-1 text-xs text-dim">Folder</label>
@@ -116,6 +120,8 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
                 {folders.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
               <button onClick={() => { download(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Download .md</button>
+              <button onClick={() => { setOutline(!outline); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line md:hidden">Outline</button>
+              <button onClick={() => { filePick.current?.click(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line md:hidden">Attach file</button>
               <button onClick={() => { if (confirm(`Delete "${note.title}"?`)) onDelete(); }} className="block w-full rounded px-2 py-2 text-start text-sm text-red-400 active:bg-line">Delete note</button>
             </div>
           )}

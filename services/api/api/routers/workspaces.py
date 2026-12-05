@@ -1,17 +1,16 @@
 """Workspaces. Every route goes through require_workspace() for the ownership check."""
 from __future__ import annotations
 
-import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.core.deps import Principal, WorkspaceAccess, get_principal, require_workspace
-from api.core.errors import Forbidden, NotFound
+from api.core.errors import Forbidden
 from api.db.base import get_session
-from api.db.models import Attachment, Membership, Note, Tag, User, Workspace
+from api.db.models import Attachment, Membership, Note, Tag, Workspace
 from api.schemas.auth import WorkspaceCreate, WorkspaceDetail, WorkspaceOut, WorkspacePatch
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
@@ -123,6 +122,6 @@ def delete_workspace(
 ) -> Response:
     if access.workspace.owner_id != access.principal.user.id:
         raise Forbidden("Only the owner can delete a workspace")
-    access.workspace.deleted_at = datetime.now(timezone.utc)
+    access.workspace.deleted_at = datetime.now(UTC)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { tagCounts, hasTag, tagsIn } from "./tags";
+import type { Note } from "./notes";
+
+const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
+
+describe("tagsIn", () => {
+  it("finds inline tags", () => {
+    expect(tagsIn("working on #work and #ideas/read today")).toEqual(["work", "ideas/read"]);
+  });
+
+  it("finds Arabic tags", () => {
+    expect(tagsIn("شغل على #مشاريع و #تخطيط")).toEqual(["مشاريع", "تخطيط"]);
+  });
+
+  it("ignores a # inside a code block or inline code", () => {
+    expect(tagsIn("```\n# not a tag\n```\n`#nor-this` #real")).toEqual(["real"]);
+  });
+
+  it("does not treat a colour hex or a bare hash as a tag", () => {
+    expect(tagsIn("colour #fff is fine but this is not a tag")).toEqual(["fff"]);
+    expect(tagsIn("a # b")).toEqual([]);
+  });
+
+  it("lowercases and strips trailing punctuation", () => {
+    expect(tagsIn("#Work.")).toEqual(["work"]);
+  });
+
+  it("de-duplicates", () => {
+    expect(tagsIn("#work #work")).toEqual(["work"]);
+  });
+});
+
+describe("tagCounts", () => {
+  it("counts across notes and sorts by count then name", () => {
+    const notes = [mk({ id: "a1", content: "#work" }), mk({ id: "b2", content: "#work #ideas" })];
+    expect(tagCounts(notes)).toEqual([{ tag: "work", count: 2 }, { tag: "ideas", count: 1 }]);
+  });
+});
+
+describe("hasTag", () => {
+  it("matches with or without a leading #", () => {
+    const n = mk({ content: "some #work here" });
+    expect(hasTag(n, "work")).toBe(true);
+    expect(hasTag(n, "#work")).toBe(true);
+    expect(hasTag(n, "home")).toBe(false);
+  });
+});

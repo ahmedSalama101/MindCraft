@@ -1,6 +1,6 @@
 {
   "name": "mindcraft",
-  "version": "0.7.2",
+  "version": "0.9.0",
   "engines": {
     "node": "22.x"
   },
@@ -12,6 +12,8 @@
     "build": "next build && node scripts/csp.mjs",
     "start": "npx serve out",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
     "headers:write": "node scripts/headers.mjs",
     "headers:check": "node scripts/headers.mjs --check"
   },
@@ -27,8 +29,13 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "autoprefixer": "10.7.1",
+    "eslint": "^10.16.0",
+    "eslint-config-next": "^16.5.0",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.0.1",
     "postcss": "8.5.34",
     "tailwindcss": "3.4.19",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "^5.1.2"
   }
 }

@@ -39,8 +39,6 @@ export default function Palette({
     return [...acts, ...noteItems];
   }, [q, actions, notes, onOpenNote]);
 
-  useEffect(() => setIdx(0), [q]);
-
   const runItem = (it?: Item) => { if (!it) return; onClose(); it.run(); };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -66,7 +64,7 @@ export default function Palette({
             <input
               ref={input}
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => { setQ(e.target.value); setIdx(0); }}
               placeholder="Search notes or run a command"
               dir="auto"
               className="w-full border-b border-line bg-transparent px-4 py-4 text-[16px] outline-none"

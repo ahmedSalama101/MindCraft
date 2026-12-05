@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import select
@@ -27,7 +27,7 @@ def create_token(
     plaintext, hashed = new_api_token()
     expires_at = None
     if body.expires_in_days is not None:
-        expires_at = datetime.now(timezone.utc) + timedelta(days=body.expires_in_days)
+        expires_at = datetime.now(UTC) + timedelta(days=body.expires_in_days)
     row = ApiToken(
         user_id=principal.user.id,
         name=body.name,
