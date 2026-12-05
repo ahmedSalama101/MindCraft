@@ -102,4 +102,4 @@ Later phases: retrieval precision@10 measured on a fixed query set, citation cov
 
 1. License: Apache-2.0, chosen by the owner on 2026-12-04 (previously MIT). See ADR-0002.
 2. Whether the PWA should sync to a self-hosted server in Phase 1 or stay purely local until Phase 2. Current plan: local until the API is proven, then an explicit opt-in sync.
-3. Whether memory creation requires per-item approval by default. Current plan: yes, approval by default, with an opt-out.
+3. Whether memory creation requires per-item approval by default. Decided: yes. Every AI-created memory waits for a human to accept it, and there is no opt-out (ADR-0011 invariant 8).

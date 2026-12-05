@@ -21,7 +21,7 @@ Memory is a first-class domain with provenance, not a pile of embeddings. A memo
 ## Lifecycle
 
 1. Extraction proposes a memory with `created_by=ai`, confidence and sources.
-2. Review: by default a proposal is not used for answers until a human accepts it, or until it is created with high confidence from an explicit user statement. The policy is per workspace.
+2. Review: a proposal is not used for answers until a human accepts it. Confidence is recorded and shown, but it never substitutes for acceptance, and no workspace setting changes that (ADR-0011 invariant 8).
 3. Consolidation: when two memories describe the same subject and compatible statements, they merge into one with a higher confidence, keeping both sources and a version history. Conflicting statements are not merged; both stay, the newer gets `valid_from` and the older gets `valid_to`.
 4. Supersession: a newer statement closes the older one with `valid_to` and `superseded_by`. Nothing is deleted.
 5. Expiry: `valid_to` in the past excludes a memory from retrieval unless the query asks for history.

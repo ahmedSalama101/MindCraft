@@ -35,7 +35,7 @@ Notes and attachments (private user content), AI provider keys, API tokens, pass
 
 ## Authorization model
 
-Roles per workspace: owner, editor, viewer. API tokens carry scopes (`notes:read`, `notes:write`, `ai:chat`, `memory:read`, `memory:write`, `graph:read`). A token without a scope gets 403, not an empty result, so failures are visible.
+Roles per workspace: owner, editor, viewer. API tokens carry one of three scopes: `read`, `write` or `admin` (`services/api/api/core/deps.py:26`). The role ladder maps onto them, viewer to `read`, editor to `write`, owner to `admin` (`deps.py:27`), and there are no per-domain scopes. A token without the scope an endpoint needs gets 403, not an empty result, so failures are visible.
 
 ## Audit
 
