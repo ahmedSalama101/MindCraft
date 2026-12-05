@@ -536,6 +536,25 @@ export default function App() {
   };
   const toggleTheme = () => { void setThemeMode(theme === "dark" ? "light" : "dark"); };
 
+  /** Following the device means following it while the app is open, not only at load: a phone that switches
+   *  to dark at sunset should not need a reload. Subscribed only while the choice is "system", so an explicit
+   *  Light or Dark is never overridden by the device. */
+  useEffect(() => {
+    if (prefs.theme !== "system") return;
+    let query: MediaQueryList;
+    try {
+      query = window.matchMedia("(prefers-color-scheme: dark)");
+    } catch {
+      return;
+    }
+    const follow = () => {
+      applyTheme(resolveTheme("system", devicePrefersDark()));
+      writeMirror(toMirror(prefs, devicePrefersDark()));
+    };
+    query.addEventListener("change", follow);
+    return () => query.removeEventListener("change", follow);
+  }, [prefs]);
+
   const resetPreferences = async () => {
     if (!confirm("Reset every preference on this device back to the defaults? Your notes are not touched.")) return;
     try {
@@ -982,17 +1001,20 @@ export default function App() {
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-dim">Appearance</h3>
       <div className="mb-3 flex gap-2">
-        {(["dark", "light"] as const).map((mode) => (
+        {(["dark", "light", "system"] as const).map((mode) => (
           <button
             key={mode}
             onClick={() => void setThemeMode(mode)}
-            aria-pressed={theme === mode}
-            className={`flex-1 rounded-lg px-4 py-3 ${theme === mode ? "bg-accent font-medium text-black" : "bg-panel active:bg-line"}`}
+            // The choice, not the result: "System" is never the resolved theme, so pressing it has to be
+            // read from what was chosen or it would look unpressed while it is doing its job.
+            aria-pressed={prefs.theme === mode}
+            className={`flex-1 rounded-lg px-4 py-3 ${prefs.theme === mode ? "bg-accent font-medium text-black" : "bg-panel active:bg-line"}`}
           >
-            {mode === "dark" ? "Dark" : "Light"}
+            {mode === "dark" ? "Dark" : mode === "light" ? "Light" : "System"}
           </button>
         ))}
       </div>
+      <p className="mb-3 text-xs text-dim">System follows this device&apos;s light or dark setting, including when it changes.</p>
 
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Preferences</h3>
       <div className="mb-3 space-y-2">

@@ -32,6 +32,37 @@ async function writeRawPreferences(page: import("@playwright/test").Page, value:
 }
 
 test.describe("preferences", () => {
+  test("System follows the device, and an explicit choice stops following it", async ({ page }) => {
+    await openApp(page);
+    await waitForWorkspace(page, (w) => w.notes.length > 0, "the seeded notes committed to the device");
+    await goToSection(page, "More");
+
+    // The device is light to begin with, so the app is dark until the choice says otherwise.
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.getByRole("button", { name: "System", exact: true }).click();
+    await expect.poll(() => isLight(page), { message: "System has to take the device's answer" }).toBe(true);
+
+    // And it keeps following while the app is open, without a reload.
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect.poll(() => isLight(page), { message: "the device switching to dark has to repaint" }).toBe(false);
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect.poll(() => isLight(page), { message: "and back to light" }).toBe(true);
+
+    // An explicit choice is a choice: the device changing must not override it.
+    await page.getByRole("button", { name: "Dark", exact: true }).click();
+    await expect.poll(() => isLight(page)).toBe(false);
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect.poll(() => isLight(page), { message: "Dark stays dark whatever the device says" }).toBe(false);
+
+    // The choice is a preference like any other, so it survives a reload.
+    await page.getByRole("button", { name: "System", exact: true }).click();
+    await expect.poll(() => isLight(page)).toBe(true);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect.poll(() => isLight(page)).toBe(false);
+    await reloadApp(page);
+    await expect.poll(() => isLight(page), { message: "the first paint after a reload follows the device too" }).toBe(false);
+  });
+
   test("the theme survives a reload, and the first paint is already the right one", async ({ page }) => {
     await openApp(page);
     await waitForWorkspace(page, (w) => w.notes.length > 0, "the seeded notes committed to the device");
