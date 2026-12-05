@@ -710,7 +710,7 @@ export default function App() {
         <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-sm">
           <span className="min-w-0 flex-1 truncate" dir="auto">{toast}</span>
           {undoable && <button onClick={undoLast} className="shrink-0 rounded-md bg-line px-3 py-1.5 font-medium text-accent-ink">Undo</button>}
-          <button onClick={() => setToast(null)} aria-label="Dismiss" className="shrink-0 px-2 text-dim">✕</button>
+          <button onClick={() => setToast(null)} aria-label="Dismiss" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center px-2 text-dim"><Icon name="close" size={16} /></button>
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">

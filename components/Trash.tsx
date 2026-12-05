@@ -1,5 +1,6 @@
 "use client";
 import { Note, snippet } from "@/lib/notes";
+import { Icon } from "./Icon";
 
 type Props = {
   notes: Note[];
@@ -15,7 +16,7 @@ export default function Trash({ notes, onRestore, onEmpty, onClose }: Props) {
   return (
     <div className="flex h-full flex-col bg-bg">
       <header className="safe-t flex items-center gap-2 border-b border-line px-2 py-2">
-        <button onClick={onClose} aria-label="Back" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line">←</button>
+        <button onClick={onClose} aria-label="Back" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-2 py-2 active:bg-line"><Icon name="back" size={20} /></button>
         <h2 className="flex-1 text-lg font-semibold">Trash</h2>
         {notes.length > 0 && (
           <button onClick={onEmpty} className="shrink-0 rounded-md bg-red-950 px-3 py-2 text-sm text-red-300 active:bg-red-900">Empty trash</button>
