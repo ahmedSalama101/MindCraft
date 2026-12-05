@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, get_principal, has_scope
+from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, get_principal, has_scope, has_scope
 from api.core.errors import Forbidden, Invalid, NotFound
 from api.db.base import get_session
 from api.db.models import AuditLog, Membership, User, Workspace
@@ -114,6 +114,8 @@ def my_audit(
     cursor: str | None = Query(default=None),
 ) -> AuditPage:
     """Everything you did, workspace or not, including work in a workspace you have since lost or deleted."""
+    if not has_scope(principal, "read"):
+        raise Forbidden("The read scope is required")
     query = select(AuditLog).where(AuditLog.actor_id == principal.user.id)
     if action:
         query = query.where(AuditLog.action == action)

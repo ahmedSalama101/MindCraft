@@ -5,9 +5,9 @@ Every cell of every table is one parametrised case. The tables are:
   T1  the scope ladder: actor is the workspace owner, only the token's scope varies (69 cases)
   T2  the role gate: actor is a member, the token holds admin, only the role varies (36 cases)
   T3  minting: what a caller may hand on, and the lifetime cap (15 cases)
-  T4  what a route-level matrix cannot express: ten scope cases and one workspace-ownership case (11 cases)
+  T4  what a route-level matrix cannot express: eleven scope cases and one workspace-ownership case (12 cases)
 
-The four tables hold 131 cases in all (69 + 36 + 15 + 11).
+The four tables hold 132 cases in all (69 + 36 + 15 + 12).
 
 The model under test: scopes are one ordered ladder (read < write < admin), a token holding a
 scope holds every scope below it, expansion happens once in the principal, and role and scope
@@ -503,3 +503,23 @@ def test_t4_10_a_narrowed_session_cannot_mint_a_wider_token(db_client):
         "/api/v1/tokens", json={"name": "same", "scopes": ["read"]}, headers=auth(read_session)
     )
     assert same.status_code == 201, same.text
+
+
+def test_t4_11_listing_tokens_and_your_own_audit_needs_read(db_client):
+    """GET /tokens and GET /audit/me read the account's private history, so they ask for the read
+    scope like their sibling routes, while a session that claims nothing still passes."""
+    from api.core.security import create_access_token
+
+    world = World(db_client)
+    owner_id = uuid.UUID(db_client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"])).json()["id"])
+    unclaimed = create_access_token(owner_id)
+    assert db_client.get("/api/v1/tokens", headers=auth(unclaimed)).status_code == 200
+    assert db_client.get("/api/v1/audit/me", headers=auth(unclaimed)).status_code == 200
+
+    nothing = create_access_token(owner_id, scopes=["bogus"])
+    assert db_client.get("/api/v1/tokens", headers=auth(nothing)).status_code == 403
+    assert db_client.get("/api/v1/audit/me", headers=auth(nothing)).status_code == 403
+
+    read_session = create_access_token(owner_id, scopes=["read"])
+    assert db_client.get("/api/v1/tokens", headers=auth(read_session)).status_code == 200
+    assert db_client.get("/api/v1/audit/me", headers=auth(read_session)).status_code == 200

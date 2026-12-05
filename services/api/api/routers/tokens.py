@@ -67,6 +67,8 @@ def list_tokens(
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
 ) -> list[ApiTokenInfo]:
+    if not has_scope(principal, "read"):
+        raise Forbidden("The read scope is required")
     rows = session.scalars(
         select(ApiToken).where(ApiToken.user_id == principal.user.id).order_by(ApiToken.created_at.desc())
     ).all()
