@@ -93,6 +93,47 @@ test.describe("the link menu with a keyboard", () => {
     await expect(menu.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
   });
 
+  test("the caret stays in the text, and the row the cursor is on is announced from there", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const target = uniqueTitle("Announce target");
+    await newNote(page, target, `# ${target}\n\n`);
+    const host = uniqueTitle("Announce host");
+    await newNote(page, host, `# ${host}\n\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.keyboard.press("Control+End");
+    await body.type("[[Announce");
+
+    const menu = page.getByRole("listbox", { name: "Link to a note" });
+    const rows = menu.getByRole("option");
+    await expect(rows.first()).toBeVisible();
+
+    // Focus never leaves the text, so the row has to be named from the textarea. The selected row and the
+    // row named by `aria-activedescendant` are the same row.
+    const firstId = await rows.first().getAttribute("id");
+    expect(firstId, "every row has an id to point at").toBeTruthy();
+    await expect(body).toBeFocused();
+    await expect(body).toHaveAttribute("aria-activedescendant", firstId!);
+
+    await page.keyboard.press("ArrowDown");
+    const secondId = await rows.nth(1).getAttribute("id");
+    await expect(body).toHaveAttribute("aria-activedescendant", secondId!);
+    await expect(page.locator(`#${secondId}`)).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(`#${firstId}`)).toHaveAttribute("aria-selected", "false");
+
+    // The list being driven is named too, so the announcement has a list to belong to.
+    const controls = await body.getAttribute("aria-controls");
+    expect(controls, "the textarea says which list it drives").toBeTruthy();
+    await expect(page.locator(`#${controls}`)).toHaveAttribute("aria-label", "Link to a note");
+
+    // With the menu closed there is nothing to point at.
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    expect(await body.getAttribute("aria-activedescendant")).toBeNull();
+  });
+
   test("with the menu closed the arrows and Enter are the text's own again", async ({ page }) => {
     scriptDialogs(page);
     await openApp(page);
