@@ -1,6 +1,6 @@
 # MindCraft API Contract v1
 
-Status: draft v0.1 (2026-12-04). **[PLANNED]** in full: no endpoint below is implemented yet. This file is the contract the Phase 1 implementation is built against and tested with.
+Status: draft v0.2 (2026-12-05). Implemented in `services/api` and covered by its test suite; **[EXISTS]** marks the rows that are served today, and an unmarked row is not built yet. The PWA does not call any of it.
 
 Base path `/api/v1`. JSON in, JSON out, UTF-8. Timestamps are RFC 3339 UTC. Errors follow one shape.
 
@@ -13,10 +13,10 @@ Status codes: 400 validation, 401 missing or bad token, 403 wrong workspace or r
 ## Conventions
 
 - Auth: `Authorization: Bearer <jwt>` for the app, `Authorization: Bearer mc_<token>` for API tokens. Every request resolves to one user and one workspace; the workspace comes from the path and is checked against membership.
-- Writes accept `Idempotency-Key: <uuid>`; the server stores the key with the response for 24 hours and replays the response on a repeat.
+- There is no `Idempotency-Key` support: nothing in `services/api/api` reads the header, so a retried write is applied a second time. A client that retries has to reconcile by reading the resource back.
 - Pagination: `?limit=50&cursor=<opaque>`, response `{ "items": [...], "next_cursor": "..." }`.
 - Optimistic concurrency: `PATCH /notes/{id}` accepts `If-Match: <revision>`. A stale revision returns 409 with the current note. A note deleted by someone else between your read and your write is the same 409, not a 404: your edit lost a race, and the details carry the note that is now there. `DELETE /notes/{id}?purge=true` requires the header too, because purging cannot be undone; a soft delete does not, because restoring it is one call.
-- Every response that includes AI output carries `provenance` with provider, model and source ids.
+- Every response that includes AI output carries `provenance` with provider, model and source ids. **[PLANNED]**: there is no AI endpoint yet.
 
 ## Auth
 

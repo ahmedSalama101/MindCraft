@@ -43,14 +43,14 @@ Limits that motivate the next phase:
 
 ```
 apps/web            static PWA, unchanged behaviour without a server     [EXISTS]
-services/api        FastAPI application, domain modules                 [PLANNED]
+services/api        FastAPI application, domain modules                 [BACKEND ONLY]
   api/core          config, auth, errors, logging, health
   api/domain        notes, workspaces, tags, links, search, memory,
                     entities, relationships, tasks, attachments
   api/ai            provider abstraction, embeddings, extraction, retrieval
   api/workers       ingestion and embedding jobs
 infrastructure/
-  docker            Dockerfile for api, compose with postgres+pgvector  [PLANNED]
+  docker            Dockerfile for api, compose with postgres+pgvector  [EXISTS]
 docs/               product, architecture, ADRs, contracts
 ```
 
@@ -92,7 +92,7 @@ PWA --HTTPS--> API (FastAPI)
 ```
 
 - Every request carries a workspace scope. Queries always filter by workspace_id; the ORM session is created per request and rolled back on error.
-- Write endpoints take an `Idempotency-Key` header and record it, so a phone retry does not duplicate a note.
+- There is no `Idempotency-Key` handling today, so a retried write is applied twice and a client must reconcile by reading back.
 - Long work (ingestion, embedding) returns 202 with a job id; the client polls the job endpoint.
 
 ## 5. AI architecture
@@ -116,7 +116,7 @@ Server: token auth, per-workspace authorization on every query, input validation
 ## 8. Deployment
 
 - Now: static build to GitHub Pages. **[EXISTS]**
-- Phase 1: `docker compose up` brings up api plus postgres, runs migrations on start, exposes a health endpoint. Documented in DEPLOYMENT.md. **[PLANNED]**
+- Phase 1: `docker compose up` from `services/api` brings up api plus postgres, runs migrations on start, exposes a health endpoint. Documented in DEPLOYMENT.md. **[EXISTS]**, and the PWA does not call it yet.
 - The API image is the same for local and server use; configuration is environment only.
 
 ## 9. Decisions recorded

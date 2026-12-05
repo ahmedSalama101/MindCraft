@@ -23,11 +23,13 @@ The same static export, served at the domain root with real HTTP security header
 
 ```bash
 git clone https://github.com/ahmedsalama101/MindCraft.git
-cd MindCraft
+cd MindCraft/services/api
 cp .env.example .env
 docker compose up -d --build
 curl localhost:8000/health
 ```
+
+`.env.example` and `docker-compose.yml` live in `services/api`, not at the repository root, so the `cd` matters: from the root, `docker compose up` finds no compose file.
 
 Compose services: `api` (FastAPI, uvicorn) and `db` (postgres:16 with pgvector). Migrations run on api start through an entrypoint that waits for the database and applies Alembic.
 

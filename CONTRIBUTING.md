@@ -19,7 +19,7 @@ npm run typecheck
 npm run build
 ```
 
-The server (Phase 1) will live in `services/api` and run with `docker compose up`. Until it exists, `docs/PLAN_PHASE1.md` is the plan of record.
+The server lives in `services/api` and runs with `docker compose up` from that directory (see `services/api/README.md`). `docs/PLAN_PHASE1.md` is the plan it was built against, and where the build differs the plan now says so.
 
 ## Commits and pull requests
 

@@ -5,8 +5,9 @@ Status: draft v0.1 (2026-12-04). Epics, stories, acceptance criteria and order o
 ## Epic E1: repository and tooling
 
 - S1.1 Create `services/api` with a package layout matching ARCHITECTURE.md.
-  AC: `python -m api` starts a server; `GET /health` returns 200 with database status; ruff and black configured; no import cycles.
+  AC as built: `uvicorn api.main:app` starts the server, which is what the Dockerfile runs. There is no `python -m api`. `GET /health` returns 200 with database status; ruff is configured (black is not used).
 - S1.2 Add `infrastructure/docker/Dockerfile` and `docker-compose.yml` (api plus postgres with pgvector).
+  As built: `services/api/Dockerfile` and `services/api/docker-compose.yml`. There is no `infrastructure/` directory.
   AC: `docker compose up --build` reaches healthy; `curl localhost:8000/health` shows database ok; migrations applied automatically.
 - S1.3 Add CI workflow: lint, type check, tests, build of the web app.
   AC: workflow runs green on a pull request; the web build step still produces `out/`.
@@ -18,7 +19,7 @@ Status: draft v0.1 (2026-12-04). Epics, stories, acceptance criteria and order o
 - S2.2 Indexes and constraints from DATABASE_SCHEMA.md section 4.
   AC: test asserts each index exists; a duplicate tag name in one workspace raises IntegrityError.
 - S2.3 Seed script.
-  AC: `python -m api.seed` creates one user, one workspace, three notes; running twice does not duplicate.
+  AC as built: there is no seed script. `POST /api/v1/auth/register` creates one user and their workspace; notes come from the PWA import or the API.
 
 ## Epic E3: authentication and workspaces
 
