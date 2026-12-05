@@ -14,6 +14,7 @@ import { Theme, applyTheme, loadTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
 import { allFiles, base64ToBlob, clearFiles, loadAllUrls, putFile, restoreFile } from "@/lib/attachments";
 import { BackupError, buildBackup, parseBackup } from "@/lib/backup";
+import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
 import { confirmEmptyTrash, emptyTrash, restoreNote as restoreTrashed, softDelete } from "@/lib/trash";
 import { UndoEntry, describeDelete, peekUndo, popUndo, pushUndo, undoDelete } from "@/lib/undo";
@@ -39,6 +40,9 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [save, setSave] = useState<SaveState>({ state: "idle" });
   const [storageProblem, setStorageProblem] = useState<string | null>(null);
+  /** Set when the first read failed. A failed start refuses to write: the store may hold anything, and
+   *  writing the seed over it is what turns a storage hiccup into lost notes. */
+  const [loadFailed, setLoadFailed] = useState(false);
   /** Session-only undo history. Each entry holds the notes array from before the operation, so undo
    *  puts the notebook back exactly rather than re-deriving what it should have been. */
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
@@ -51,32 +55,21 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      let loaded: Workspace | null = null;
-      try {
-        const outcome = await migrateLocalStorage();
-        if (outcome.status === "failed") setStorageProblem(outcome.error);
-        if (outcome.status !== "nothing-to-migrate" && outcome.notes) {
-          loaded = { notes: migrateBrand(sanitizeNotes(outcome.notes)), folders: sanitizeFolders(outcome.folders) };
-        }
-      } catch (err) {
-        setStorageProblem(describeStorageError(err));
-      }
-      if (!loaded) {
-        try {
-          const doc = await readDoc<Workspace>(WORKSPACE_KEY);
-          if (doc) loaded = { notes: migrateBrand(sanitizeNotes(doc.notes)), folders: sanitizeFolders(doc.folders) };
-        } catch (err) {
-          setStorageProblem(describeStorageError(err));
-        }
-      }
+      const outcome = await decideStartup({
+        migrate: migrateLocalStorage,
+        read: () => readDoc<Workspace>(WORKSPACE_KEY),
+      });
       if (cancelled) return;
-      if (loaded) {
-        setNotes(loaded.notes);
-        setFolders(loaded.folders);
-      } else {
+      if (outcome.status === "loaded") {
+        setNotes(outcome.notes);
+        setFolders(outcome.folders);
+      } else if (outcome.status === "empty") {
         const now = Date.now();
         setNotes(WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i })));
         setFolders(["Projects"]);
+      } else {
+        setLoadFailed(true);
+        setStorageProblem(outcome.error);
       }
       try {
         setCfg(await loadConfig());
@@ -114,12 +107,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    // nothing persists until the first read succeeded or the store was confirmed empty
+    if (!ready || loadFailed) return;
     const data: Workspace = { notes, folders };
     latest.current = data;
     const t = setTimeout(() => { void persist(data); }, 250);
     return () => clearTimeout(t);
-  }, [notes, folders, ready, persist]);
+  }, [notes, folders, ready, persist, loadFailed]);
 
   // A change made just before the app goes to the background still gets one more attempt.
   useEffect(() => {
