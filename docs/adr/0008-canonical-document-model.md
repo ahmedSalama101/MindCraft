@@ -44,15 +44,11 @@ Markdown is a projection of the document, not the document itself. `parseMarkdow
 
 ### Decisions that are settled here, not later
 
-- **Block ids.** Derived from the block's own source: FNV-1a over the block body (the source without the
-  blank lines in front of it), base 36, prefixed `b`. Two identical blocks in one document get the base
-  id and then `-2`, `-3`. Consequences, stated plainly: parsing the same text twice gives the same ids,
-  so a reload does not rename blocks and an edit to one block does not renumber the rest; two blocks
-  with the same source text are told apart by their suffix, and that suffix is positional among
-  duplicates only; a hash collision between two different bodies would need the same base id, and the
-  duplicate suffix covers that case too. Ids are persisted beside the block, never inside Markdown.
-  An edited block keeps the id it was parsed with; ids are assigned at parse time and are not
-  recomputed from the new text on every keystroke.
+- **Block ids.** Opaque strings handed out in document order from the document's monotonic `nextId`
+  (`b1`, `b2`, ...). They are persisted beside the block, never inside Markdown. The counter only ever
+  increases, so an id is never reused for a different block, including after a block is deleted. How an
+  id survives an edit is the next section, and it is the only place that assigns identity across a
+  re-parse.
 - **Properties.** Each block type owns typed fields (above). There is no free-form property bag in this
   version; adding one is a schema change with a version bump, not an ad-hoc field.
 - **Diffs.** Settled here: a diff is a list of per-block operations keyed by block id, not a line diff
@@ -77,6 +73,35 @@ Markdown is a projection of the document, not the document itself. `parseMarkdow
   one raw block. The failure path is exercised by passing a parser that throws. `serializeMarkdown`
   throws `DocumentRenderError` when an edited block cannot be rendered rather than writing less than
   what the person wrote; in structure mode an unrenderable block falls back to its own source.
+
+### Id continuity across an edit
+
+The editor edits `Note.content` as text, so every edit is a re-parse, and a parse alone would hand out
+fresh ids. Identity across an edit is therefore a separate pure function,
+`reconcileDocument(oldDoc, newText) -> newDoc`, with no randomness and no judgement:
+
+1. Parse `newText` into candidate blocks. Compare `raw` of each block, ignoring `lead`.
+2. Exact matches first: the longest common subsequence of old and new blocks by (type, `raw`). Matched
+   pairs keep the old id. If several LCS choices exist, take the one whose matched pairs are earliest in
+   old order, then earliest in new order.
+3. Each gap between matched pairs (and before the first, after the last) holds the unmatched old and new
+   blocks. Within a gap, take the longest common subsequence by `type` only. Those pairs are an edit in
+   place and keep the old id. Ties: earliest old index, then earliest new index.
+4. Every remaining new block gets a fresh id from `nextId`. Every remaining old block is retired. Because
+   the counter only increases, a retired id is never handed out again.
+5. Moves are not detected on their own: a moved block that changed is retired and gets a new id, and a
+   moved block that is byte-identical matches in step 2 only if the relative order is preserved.
+6. Split: the first piece keeps the id, the others are new. Merge: the first block's id is kept, the
+   others are retired.
+7. Identical duplicate blocks match in order, earliest first.
+8. `parseMarkdown` of a fresh text, with no old document, assigns ids in document order from `nextId`.
+
+The fixtures for this live in `fixtures/document/id-continuity/`, one file per case, each carrying the
+old text, the new text and the expected ids by position: type a character in a paragraph, edit a
+heading, insert a block before, insert a block after, delete the middle block, swap two different
+blocks, swap two identical blocks, split a paragraph, merge two paragraphs, change a paragraph into a
+list item, edit two blocks at once, duplicate blocks and delete the first, empty document to text, text
+to empty.
 
 ## Conversion rules
 
@@ -114,6 +139,15 @@ that would need its own fixtures; keeping it in `text` cannot lose it.
 
 1. Land the model and its tests (this change). Storage untouched.
 2. A3 adds a per-note record with `schemaVersion` and a `document` field beside `content`.
+2a. Before step 3 touches any stored record, the app does both of these:
+   - Builds a full backup with `buildBackup` (notes, folders, attachments) and writes it to a durable
+     copy in OPFS or IndexedDB under a separate key. This copy is the one that counts for the gate. It
+     is kept until the migration passes verification, then deleted.
+   - Shows a blocking prompt that offers the same backup as a download and asks the user to confirm they
+     saved it. The prompt makes the user aware. It does not count as the gate on its own.
+   If the durable copy cannot be written or read back, the migration does not run and the user is told
+   why. The migration never starts on the strength of an export that was only attempted. This implements
+   ADR-0011 invariant 3.
 3. Migration reads each `Note.content`, parses it, and writes the document record. Before anything is
    removed, it reads the new record back, serializes it with `from: "raw"`, and compares it byte for
    byte with the original string. A mismatch leaves the old `content` in place and reports the note.
@@ -123,14 +157,14 @@ that would need its own fixtures; keeping it in `text` cannot lose it.
 
 ## Sync and the backend
 
-Not decided here. The owner's decision that FastAPI is the official future backend and sync path, the
-preconditions before sync may start, and the conflict rule live in ADR 0009 so that this ADR is about
-the document shape only.
+Sync is gated by ADR-0009. This ADR does not restate the gate.
 
 ## References
 
 - `lib/document/types.ts`, `lib/document/parse.ts`, `lib/document/serialize.ts`, `lib/document/fixtures.ts`
-- `lib/document/roundtrip.test.ts` (118 tests: byte round trip in both modes, per-fixture fidelity via
-  `structureLosses`, element inventory, block identity, edit propagation, parser-failure path, Arabic,
-  RTL and bidi fixtures, unsupported syntax)
+- `lib/document/roundtrip.test.ts` and `lib/document/reconcile.test.ts` (136 tests across `lib/document`:
+  byte round trip in both modes, per-fixture fidelity via `structureLosses`, element inventory, block
+  identity, id continuity across an edit, edit propagation, parser-failure path, Arabic, RTL and bidi
+  fixtures, unsupported syntax)
+- `fixtures/document/` (one file per case plus a manifest) and `fixtures/document/id-continuity/`
 - Gap audit 5.3, 5.4, 6.3; editor spec 1.5, 3, 22.2, 22.3, 22.4

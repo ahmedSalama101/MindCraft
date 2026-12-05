@@ -109,4 +109,7 @@ export type Document = {
   source: string;
   /** whitespace after the last block, preserved so a round trip is byte exact */
   tail: string;
+  /** the number the next minted block id will use. It only ever increases, so a retired id is never
+   *  handed out again (ADR-0008, id continuity). */
+  nextId: number;
 };

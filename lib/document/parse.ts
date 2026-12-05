@@ -1,4 +1,3 @@
-import { contentId } from "./id";
 import { DOCUMENT_SCHEMA_VERSION, type Block, type Document, type ListItem, type QuoteLine } from "./types";
 
 /** Parses Markdown into a Document. It never throws and never discards text: anything it does not
@@ -149,9 +148,10 @@ export function parseMarkdown(text: string, impl: ParseImpl = parseUnsafe): Docu
     // A parser bug must never cost the person their text: keep the whole input as one raw block.
     return {
       schemaVersion: DOCUMENT_SCHEMA_VERSION,
-      blocks: [{ id: contentId(text), type: "raw", raw: text, lead: "", reason: "parser failure" }],
+      blocks: [{ id: "b1", type: "raw", raw: text, lead: "", reason: "parser failure" }],
       source: text,
       tail: "",
+      nextId: 2,
     };
   }
 }
@@ -159,17 +159,10 @@ export function parseMarkdown(text: string, impl: ParseImpl = parseUnsafe): Docu
 function parseUnsafe(text: string): Document {
   const lines = splitLines(text);
   const blocks: Block[] = [];
-  const used = new Set<string>();
-  const nextId = (raw: string, lead = "") => {
-    // the hash covers the block body, not the blank lines in front of it, so inserting a block
-    // above another does not change the id of the one below
-    const base = contentId(raw.slice(lead.length));
-    let id = base;
-    let n = 1;
-    while (used.has(id)) id = `${base}-${++n}`;
-    used.add(id);
-    return id;
-  };
+  // ids are handed out in document order from a counter; continuity across an edit is the job of
+  // reconcileDocument, not of the parse
+  let n = 0;
+  const nextId = () => `b${++n}`;
   let i = 0;
   let lead = "";
 
@@ -180,7 +173,7 @@ function parseUnsafe(text: string): Document {
     if (j < lines.length) {
       const end = j + 1;
       const raw = lines.slice(0, end).join("");
-      blocks.push({ id: nextId(raw, lead), type: "frontmatter", raw, lead: "", text: lines.slice(1, j).join("") });
+      blocks.push({ id: nextId(), type: "frontmatter", raw, lead: "", text: lines.slice(1, j).join("") });
       i = end;
     }
   }
@@ -213,7 +206,7 @@ function parseUnsafe(text: string): Document {
       const end = close ? j + 1 : j;
       const raw = lead + lines.slice(i, end).join("");
       blocks.push({
-        id: nextId(raw, lead),
+        id: nextId(),
         type: "code",
         raw,
         lead,
@@ -237,7 +230,7 @@ function parseUnsafe(text: string): Document {
       const closing = closingMatch ? closingMatch[2] : "";
       const raw = lead + lines[i];
       blocks.push({
-        id: nextId(raw, lead),
+        id: nextId(),
         type: "heading",
         raw,
         lead,
@@ -257,7 +250,7 @@ function parseUnsafe(text: string): Document {
       const underline = bare(lines[i + 1]);
       const raw = lead + lines.slice(i, i + 2).join("");
       blocks.push({
-        id: nextId(raw, lead),
+        id: nextId(),
         type: "heading",
         raw,
         lead,
@@ -275,7 +268,7 @@ function parseUnsafe(text: string): Document {
 
     if (RULE.test(line)) {
       const raw = lead + lines[i];
-      blocks.push({ id: nextId(raw, lead), type: "rule", raw, lead });
+      blocks.push({ id: nextId(), type: "rule", raw, lead });
       lead = "";
       i++;
       continue;
@@ -293,7 +286,7 @@ function parseUnsafe(text: string): Document {
         j++;
       }
       const raw = lead + lines.slice(i, j).join("");
-      blocks.push({ id: nextId(raw, lead), type: "table", raw, lead, header, align, rows, outerPipes, separator });
+      blocks.push({ id: nextId(), type: "table", raw, lead, header, align, rows, outerPipes, separator });
       lead = "";
       i = j;
       continue;
@@ -301,7 +294,7 @@ function parseUnsafe(text: string): Document {
 
     if (LIST_ITEM.test(line)) {
       const { block, next } = parseList(lines, i, lead, "");
-      const withId = { ...block, id: nextId(block.raw, lead) } as Block;
+      const withId = { ...block, id: nextId() } as Block;
       blocks.push(withId);
       lead = "";
       i = next;
@@ -317,7 +310,7 @@ function parseUnsafe(text: string): Document {
         j++;
       }
       const raw = lead + lines.slice(i, j).join("");
-      blocks.push({ id: nextId(raw, lead), type: "blockquote", raw, lead, text: quoteLines.map((l) => l.text).join("\n"), lines: quoteLines });
+      blocks.push({ id: nextId(), type: "blockquote", raw, lead, text: quoteLines.map((l) => l.text).join("\n"), lines: quoteLines });
       lead = "";
       i = j;
       continue;
@@ -327,7 +320,7 @@ function parseUnsafe(text: string): Document {
     if (image) {
       const raw = lead + lines[i];
       blocks.push({
-        id: nextId(raw, lead),
+        id: nextId(),
         type: "image",
         raw,
         lead,
@@ -348,12 +341,12 @@ function parseUnsafe(text: string): Document {
     const looksLikeHtml = /^[ \t]*<[a-zA-Z!/]/.test(line);
     blocks.push(
       looksLikeHtml
-        ? { id: nextId(raw, lead), type: "raw", raw, lead, reason: "html block" }
-        : { id: nextId(raw, lead), type: "paragraph", raw, lead, text: body.replace(/\r?\n$/, "") },
+        ? { id: nextId(), type: "raw", raw, lead, reason: "html block" }
+        : { id: nextId(), type: "paragraph", raw, lead, text: body.replace(/\r?\n$/, "") },
     );
     lead = "";
     i = j;
   }
 
-  return { schemaVersion: DOCUMENT_SCHEMA_VERSION, blocks, source: text, tail: lead };
+  return { schemaVersion: DOCUMENT_SCHEMA_VERSION, blocks, source: text, tail: lead, nextId: n + 1 };
 }

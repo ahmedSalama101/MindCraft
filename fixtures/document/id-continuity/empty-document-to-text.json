@@ -1,0 +1,11 @@
+{
+  "name": "empty document to text",
+  "old": "",
+  "new": "نص\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": null
+    }
+  ]
+}

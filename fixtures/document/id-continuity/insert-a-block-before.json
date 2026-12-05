@@ -1,0 +1,15 @@
+{
+  "name": "insert a block before",
+  "old": "# عنوان\n",
+  "new": "مقدمة\n\n# عنوان\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": null
+    },
+    {
+      "after": 1,
+      "sameAsOld": 0
+    }
+  ]
+}

@@ -1,77 +1,105 @@
-import { contentId } from "./id";
-import type { Block, BlockId } from "./types";
+import { parseMarkdown } from "./parse";
+import type { Block, BlockId, Document } from "./types";
 
-/** Keeps block identity across a text edit.
+/** Keeps block identity across a text edit, exactly as ADR-0008's id-continuity rule states.
  *
- *  The editor still edits a note as text, so every keystroke can re-parse the note. Without a rule the
- *  parse mints fresh ids and every claim about stable block identity is false. This reconciles the
- *  previous block list with the newly parsed one, and the tie-break order is fixed so the result is
- *  deterministic:
+ *  The editor edits a note as text, so every edit is a re-parse. Without this the parse would hand out
+ *  fresh ids and every claim about stable block identity would be false. The rule is a pure function
+ *  with no randomness and no judgement:
  *
- *  1. Unchanged block, same position: identical body at the same index keeps its id.
- *  2. Moved block: identical body at any other index keeps its id, nearest index first (ties go to the
- *     lower index).
- *  3. Edited in place: the same position, with the same block type, whose previous block is still
- *     unclaimed keeps its id, which is how typing inside a paragraph does not change its identity. The
- *     type has to match: a block that changed both position and kind is a delete plus an insert, and
- *     the retired id is not handed to the new block.
- *  4. Everything else is new: a minted id from the block body, with a numeric suffix if that id is
- *     already taken. The ids of blocks that disappeared are added to the taken set first, so the id of
- *     a deleted block is never reused.
- *
- *  Consequences worth stating: a split keeps the id on the first half and mints one for the second; a
- *  merge keeps the id at that position and retires the other; a pure reorder keeps every id.
+ *  1. Parse the new text into candidate blocks and compare `raw`, ignoring `lead`.
+ *  2. Exact matches first: the longest common subsequence of old and new blocks by (type, raw). Matched
+ *     pairs keep the old id. Ties go to the pairs earliest in old order, then earliest in new order.
+ *  3. Each gap between matched pairs (and before the first, after the last) holds unmatched old and new
+ *     blocks. Within a gap, take the longest common subsequence by `type` only; those pairs are an edit
+ *     in place and keep the old id. Ties: earliest old index, then earliest new index.
+ *  4. Every remaining new block gets a fresh id from the document's monotonic `nextId`. Every remaining
+ *     old block is retired. The counter only increases, so a retired id is never reused.
+ *  5. Moves are not detected on their own: a moved block that changed is retired and gets a new id, and
+ *     a moved block that is byte-identical matches in step 2 only if the relative order is preserved.
+ *  6. Split: the first piece keeps the id, the rest are new. Merge: the first block's id is kept, the
+ *     others are retired.
+ *  7. Identical duplicate blocks match in order, earliest first.
+ *  8. Parsing a fresh text (no old document) assigns ids in document order from the counter.
  */
-export function reconcileBlocks(previous: Block[], next: Block[]): Block[] {
-  const bodyOf = (b: Block) => b.raw.slice(b.lead.length);
-  const claimed = new Set<number>();
-  const ids: (BlockId | null)[] = next.map(() => null);
+function lcs(a: string[], b: string[]): [number, number][] {
+  const n = a.length;
+  const m = b.length;
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const pairs: [number, number][] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j] && dp[i][j] === dp[i + 1][j + 1] + 1) {
+      pairs.push([i, j]);
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      // advancing the old side first is what makes a tie resolve to the earliest old pair
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return pairs;
+}
 
-  // 1. unchanged, same position
-  for (let i = 0; i < next.length; i++) {
-    const p = previous[i];
-    if (p && !claimed.has(i) && bodyOf(p) === bodyOf(next[i])) {
-      ids[i] = p.id;
-      claimed.add(i);
+const bodyOf = (b: Block) => b.raw.slice(b.lead.length);
+
+export function reconcileDocument(previous: Document, nextText: string): Document {
+  const next = parseMarkdown(nextText);
+  const oldBlocks = previous.blocks;
+  const newBlocks = next.blocks;
+  const ids: (BlockId | null)[] = newBlocks.map(() => null);
+  const oldTaken = new Set<number>();
+  const newTaken = new Set<number>();
+
+  // 2. exact matches by (type, raw)
+  const exact = lcs(
+    oldBlocks.map((b) => `${b.type}\u0000${bodyOf(b)}`),
+    newBlocks.map((b) => `${b.type}\u0000${bodyOf(b)}`),
+  );
+  for (const [i, j] of exact) {
+    ids[j] = oldBlocks[i].id;
+    oldTaken.add(i);
+    newTaken.add(j);
+  }
+
+  // 3. inside each gap, matches by type only are edits in place
+  const bounds: [number, number, number, number][] = [];
+  let oi = 0;
+  let ni = 0;
+  for (const [i, j] of [...exact, [oldBlocks.length, newBlocks.length] as [number, number]]) {
+    bounds.push([oi, i, ni, j]);
+    oi = i + 1;
+    ni = j + 1;
+  }
+  for (const [oldStart, oldEnd, newStart, newEnd] of bounds) {
+    const oldIdx: number[] = [];
+    for (let i = oldStart; i < oldEnd; i++) if (!oldTaken.has(i)) oldIdx.push(i);
+    const newIdx: number[] = [];
+    for (let j = newStart; j < newEnd; j++) if (!newTaken.has(j)) newIdx.push(j);
+    if (oldIdx.length === 0 || newIdx.length === 0) continue;
+    const typePairs = lcs(
+      oldIdx.map((i) => oldBlocks[i].type),
+      newIdx.map((j) => newBlocks[j].type),
+    );
+    for (const [p, q] of typePairs) {
+      const oldI = oldIdx[p];
+      const newJ = newIdx[q];
+      ids[newJ] = oldBlocks[oldI].id;
+      oldTaken.add(oldI);
+      newTaken.add(newJ);
     }
   }
 
-  // 2. moved, nearest unclaimed index first
-  for (let i = 0; i < next.length; i++) {
-    if (ids[i]) continue;
-    let best = -1;
-    for (let j = 0; j < previous.length; j++) {
-      if (claimed.has(j)) continue;
-      if (bodyOf(previous[j]) !== bodyOf(next[i])) continue;
-      if (best === -1 || Math.abs(j - i) < Math.abs(best - i)) best = j;
-    }
-    if (best !== -1) {
-      ids[i] = previous[best].id;
-      claimed.add(best);
-    }
-  }
-
-  // 3. edited in place
-  for (let i = 0; i < next.length; i++) {
-    if (ids[i]) continue;
-    const p = previous[i];
-    if (p && !claimed.has(i) && p.type === next[i].type) {
-      ids[i] = p.id;
-      claimed.add(i);
-    }
-  }
-
-  // 4. new blocks; a deleted block's id is never handed out again
-  const taken = new Set<BlockId>(previous.map((b) => b.id));
-  return next.map((b, i) => {
-    let id = ids[i];
-    if (!id) {
-      const base = contentId(bodyOf(b));
-      id = base;
-      let n = 1;
-      while (taken.has(id)) id = `${base}-${++n}`;
-    }
-    taken.add(id);
-    return { ...b, id };
-  });
+  // 4. mint the rest from the counter; a retired id is never handed out again
+  let counter = previous.nextId;
+  const blocks = newBlocks.map((b, j) => ({ ...b, id: ids[j] ?? `b${counter++}` }));
+  return { ...next, blocks, nextId: counter };
 }

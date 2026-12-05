@@ -1,0 +1,16 @@
+{
+  "name": "swap two different blocks",
+  "old": "# أ\n\n# ب\n",
+  "new": "# ب\n\n# أ\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": 1
+    },
+    {
+      "after": 1,
+      "sameAsOld": null
+    }
+  ],
+  "note": "The rule keeps a byte-identical moved block only when the relative order is preserved, so the block that moves up keeps its id and the one that moves down is minted again. Recorded here as the rule's answer, not as an intuition."
+}

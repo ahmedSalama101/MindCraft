@@ -1,0 +1,15 @@
+{
+  "name": "type a character in a paragraph",
+  "old": "# عنوان\n\nنص\n",
+  "new": "# عنوان\n\nنصي\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": 0
+    },
+    {
+      "after": 1,
+      "sameAsOld": 1
+    }
+  ]
+}

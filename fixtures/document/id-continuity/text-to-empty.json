@@ -1,0 +1,6 @@
+{
+  "name": "text to empty",
+  "old": "نص\n",
+  "new": "",
+  "expect": []
+}

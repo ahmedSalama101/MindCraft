@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FIXTURES } from "./fixtures";
 import { parseMarkdown } from "./parse";
+import { reconcileDocument } from "./reconcile";
 import { DocumentRenderError, serializeMarkdown, structureLosses } from "./serialize";
 import type { Document, HeadingBlock } from "./types";
 
@@ -63,10 +64,10 @@ describe("block identity", () => {
     expect(new Set(first).size).toBe(3);
   });
 
-  it("gives different text a different id, so an id cannot silently change meaning", () => {
-    const a = parseMarkdown("# one\n").blocks[0].id;
-    const b = parseMarkdown("# two\n").blocks[0].id;
-    expect(a).not.toBe(b);
+  it("numbers ids in document order from the counter, and leaves the counter after the last block", () => {
+    const doc = parseMarkdown("# a\n\nb\n\n- c\n");
+    expect(doc.blocks.map((b) => b.id)).toEqual(["b1", "b2", "b3"]);
+    expect(doc.nextId).toBe(4);
   });
 
   it("keeps two identical blocks apart", () => {
@@ -75,10 +76,14 @@ describe("block identity", () => {
     expect(new Set(ids).size).toBe(2);
   });
 
-  it("does not number ids by position, so inserting a block does not renumber the rest", () => {
-    const before = parseMarkdown("# a\n\nb\n").blocks.map((b) => b.id);
-    const after = parseMarkdown("inserted\n\n# a\n\nb\n").blocks.map((b) => b.id);
-    expect(after.slice(1)).toEqual(before);
+  it("keeps identity across an insert through reconcile, not through the parse", () => {
+    // the parse is positional by design; ADR-0008 puts continuity in reconcileDocument, which the
+    // reconcile tests cover case by case
+    const before = parseMarkdown("# a\n\nb\n");
+    const after = reconcileDocument(before, "inserted\n\n# a\n\nb\n");
+    expect(after.blocks[1].id).toBe(before.blocks[0].id);
+    expect(after.blocks[2].id).toBe(before.blocks[1].id);
+    expect(after.blocks[0].id).not.toBe(before.blocks[0].id);
   });
 });
 
