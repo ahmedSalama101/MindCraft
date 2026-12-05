@@ -2,30 +2,71 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The token layer. Two themes, one set of names. Every value is an "R G B" channel triplet so
+   tailwind.config.ts can hand out rgb(var(--x) / <alpha-value>) and a component can still say /50.
+   Values are the design engineer's BRAND-SYSTEM.md section 6. Dark is the brief's palette; light is
+   derived from the same six colours, not a legacy fallback.
+
+   A hue has three jobs and they are three tokens, because they are three different contrast problems:
+     --accent      the fill        (a lime button)
+     --on-accent   text on the fill (obsidian, 11.70:1 on the lime in both themes)
+     --accent-ink  the hue as text  (the lime in dark, darkened lime in light: 5.00:1 on --bg)
+   Collapsing them into one value is what made the light theme fail AA: Signal Lime is 1.50:1 as text. */
 :root {
-  --bg: 30 30 30;
-  --panel: 38 38 38;
-  --line: 54 54 54;
-  --ink: 218 218 218;
-  --dim: 138 138 138;
-  --accent: 167 139 250;
-  --code-bg: 46 46 46;
-  --pre-bg: 21 21 21;
-  --quote: 168 168 168;
-  --hair: 54 54 54;
+  /* surfaces */
+  --bg: 17 21 27;
+  --panel: 27 32 40;
+  --sunken: 11 14 19;
+  --line: 42 49 59;
+  --line-strong: 92 108 127;
+  /* text */
+  --ink: 231 226 216;
+  --dim: 127 146 158;
+  /* accent */
+  --accent: 197 216 109;
+  --on-accent: 17 21 27;
+  --accent-ink: 197 216 109;
+  --accent-2: 169 155 199;
+  --on-accent-2: 17 21 27;
+  --accent-2-ink: 169 155 199;
+  /* status */
+  --danger: 242 147 139;
+  --success: 143 209 158;
+  --warning: 232 196 104;
+  --info: 143 179 201;
+  --focus: 197 216 109;
+  /* prose, kept from the old layer */
+  --code-bg: 34 40 49;
+  --pre-bg: 11 14 19;
+  --quote: 127 146 158;
+  --hair: 42 49 59;
 }
 
+/* The explicit toggle wins. lib/theme.ts puts `light` on <html> before first paint; a
+   prefers-color-scheme default is a separate change and is not in this block on purpose. */
 .light {
-  --bg: 250 250 249;
-  --panel: 255 255 255;
-  --line: 224 224 221;
-  --ink: 28 28 28;
-  --dim: 104 104 104;
-  --accent: 109 40 217;
-  --code-bg: 240 240 238;
-  --pre-bg: 244 244 242;
-  --quote: 86 86 86;
-  --hair: 226 226 223;
+  --bg: 244 241 234;
+  --panel: 251 250 246;
+  --sunken: 237 233 224;
+  --line: 222 217 204;
+  --line-strong: 153 144 124;
+  --ink: 17 21 27;
+  --dim: 90 107 117;
+  --accent: 197 216 109;
+  --on-accent: 17 21 27;
+  --accent-ink: 95 110 18;
+  --accent-2: 169 155 199;
+  --on-accent-2: 17 21 27;
+  --accent-2-ink: 107 92 140;
+  --danger: 179 38 30;
+  --success: 47 107 58;
+  --warning: 138 90 0;
+  --info: 44 92 122;
+  --focus: 95 110 18;
+  --code-bg: 237 233 224;
+  --pre-bg: 237 233 224;
+  --quote: 90 107 117;
+  --hair: 222 217 204;
 }
 
 html, body { height: 100%; background: rgb(var(--bg)); color: rgb(var(--ink)); overscroll-behavior: none; }
@@ -33,6 +74,12 @@ body { -webkit-tap-highlight-color: transparent; font-family: ui-sans-serif, sys
 .safe-b { padding-bottom: env(safe-area-inset-bottom); }
 .safe-t { padding-top: env(safe-area-inset-top); }
 button { touch-action: manipulation; }
+
+/* `text-accent` means "this text is in the accent hue", so it reads the text token. In the dark theme
+   that is the same value as the fill; in the light theme the fill is 1.50:1 on --bg and unreadable.
+   This is the bridge for the 15 existing text-accent sites until they say text-accent-ink themselves;
+   it is one line to delete when they do. */
+.text-accent { color: rgb(var(--accent-ink)); }
 
 .prose-md { line-height: 1.7; font-size: 16px; overflow-wrap: anywhere; }
 .prose-md h1 { font-size: 1.75rem; font-weight: 700; margin: 1.2rem 0 .6rem; }
@@ -48,11 +95,11 @@ button { touch-action: manipulation; }
 .prose-md code { background: rgb(var(--code-bg)); padding: .1rem .35rem; border-radius: 4px; font-size: .9em; font-family: ui-monospace, Menlo, monospace; }
 .prose-md pre { background: rgb(var(--pre-bg)); padding: .8rem; border-radius: 8px; overflow-x: auto; margin: .7rem 0; }
 .prose-md pre code { background: none; padding: 0; }
-.prose-md a { color: rgb(var(--accent)); text-decoration: underline; }
-.prose-md .wikilink { color: rgb(var(--accent)); cursor: pointer; border-bottom: 1px dashed rgb(var(--accent)); }
-.prose-md .wikilink.missing { color: #f59e8b; border-bottom-color: #f59e8b; }
+.prose-md a { color: rgb(var(--accent-ink)); text-decoration: underline; }
+.prose-md .wikilink { color: rgb(var(--accent-ink)); cursor: pointer; border-bottom: 1px dashed rgb(var(--accent-ink)); }
+.prose-md .wikilink.missing { color: rgb(var(--danger)); border-bottom-color: rgb(var(--danger)); }
 .prose-md hr { border-color: rgb(var(--hair)); margin: 1rem 0; }
 .prose-md table { border-collapse: collapse; display: block; overflow-x: auto; }
 .prose-md th, .prose-md td { border: 1px solid rgb(var(--hair)); padding: .35rem .6rem; }
 .prose-md img { max-width: 100%; border-radius: 6px; }
-.prose-md .tag { color: rgb(var(--accent)); font-weight: 500; }
+.prose-md .tag { color: rgb(var(--accent-ink)); font-weight: 500; }
