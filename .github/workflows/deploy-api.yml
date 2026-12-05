@@ -1,0 +1,40 @@
+name: Deploy API
+
+# The Render service for the API was created from a public Git URL, so Render's own
+# auto-deploy does not see pushes to main. This workflow calls the service's deploy
+# hook instead. The hook URL is a secret: RENDER_DEPLOY_HOOK.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Trigger the Render deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the deploy hook secret exists
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
+            echo "::error::RENDER_DEPLOY_HOOK is not set for this repository. Add the Render deploy hook URL as an Actions secret; without it the API is not deployed by this workflow."
+            exit 1
+          fi
+
+      - name: Call the deploy hook
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          # -f makes curl fail on a non-2xx answer, so a rejected hook fails this step.
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK" -o /tmp/render-response.json
+          echo "Render accepted the deploy request:"
+          head -c 400 /tmp/render-response.json || true
+          echo

@@ -77,7 +77,7 @@ The bucket must already exist (the API never creates one) and the credentials ne
 
 ### Render (the live API)
 
-The API runs on Render as the `mindcraft-api` service in Frankfurt, on the free plan, built from a Dockerfile in `services/api`. Deploys are configured from the connected GitHub repository: a push to `main` is the deploy trigger once Render's auto-deploy is on for the service, and a deploy can always be started by hand from the dashboard ("Manual Deploy" then "Deploy latest commit"). The free plan has no persistent disk, so attachments and backups need the S3 backend described above; the instance also sleeps after inactivity, which makes the first request after a quiet spell take up to about a minute.
+The API runs on Render as the `mindcraft-api` service in Frankfurt, on the free plan, built from a Dockerfile in `services/api`. The service was created from a public Git URL, so Render's own auto-deploy does not see pushes to `main`. A push to `main` is turned into a deploy by `.github/workflows/deploy-api.yml`, which calls the service's deploy hook (`RENDER_DEPLOY_HOOK` in the repository's Actions secrets). Without that secret the workflow fails on purpose rather than pretending the API was deployed. A deploy can still be started by hand from the dashboard ("Manual Deploy" then "Deploy latest commit"). The free plan has no persistent disk, so attachments and backups need the S3 backend described above; the instance also sleeps after inactivity, which makes the first request after a quiet spell take up to about a minute.
 
 ## 3. Backups
 
