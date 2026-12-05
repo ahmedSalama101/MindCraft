@@ -221,15 +221,16 @@ export default function App() {
     setTrashOpen(false);
     setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t));
   }, []);
-  const create = (title?: string, folder = "", content?: string) => {
+  const create = (title?: string, folder = "", content?: string): string | null => {
     const id = uid();
     // The command makes the title unique, seeds the heading from it and reads the clock at the moment it
     // runs, so all three happen in one place and the new note has an undo entry like any other change.
     const out = session.run(createNote({ id, title: title || "Untitled", folder, content }));
     // A refused command must not open a note: the id is only a note once the command applied it, and
     // opening it regardless is how a person ends up looking at a note that does not exist.
-    if (!out.ok) { setToast(out.reason); return; }
+    if (!out.ok) { setToast(out.reason); return null; }
     openNote(id);
+    return id;
   };
   const patch = (id: string, p: Partial<Note>) => {
     // The editor reports one field at a time, so each field goes to the command that owns it and gets an
@@ -510,12 +511,21 @@ export default function App() {
         const title = f.name.replace(/\.(md|txt)$/, "").slice(0, 200);
         // A file bigger than a note can hold used to be cut at the limit with nothing said, so the end of
         // the document disappeared and the person was left believing the whole file had come in.
-        if (text.length > NOTE_CONTENT_LIMIT) {
-          setToast(`"${f.name}" is ${text.length.toLocaleString()} characters and a note holds ${NOTE_CONTENT_LIMIT.toLocaleString()}, so the note was imported with the end cut off.`);
-          create(title, "", text.slice(0, NOTE_CONTENT_LIMIT));
+        const cut = text.length > NOTE_CONTENT_LIMIT;
+        const id = create(title, "", cut ? text.slice(0, NOTE_CONTENT_LIMIT) : text);
+        if (!id) return;
+        // The note is in the app the moment it is created, but on the device only when the autosave's 250ms
+        // debounce fires. Announcing the import before that is a claim a closed tab can falsify - the same
+        // window the backup path closed by awaiting its own write - so this waits for the device too.
+        try {
+          await writeDoc<Workspace>(WORKSPACE_KEY, { notes: workspace.current.notes, folders: workspace.current.folders });
+        } catch (err) {
+          // The note never reached the device, so it must not stay in the app pretending it did.
+          session.undo();
+          alert(`"${f.name}" could not be saved on this device, so nothing was imported. ${describeStorageError(err)}`);
           return;
         }
-        create(title, "", text);
+        if (cut) setToast(`"${f.name}" is ${text.length.toLocaleString()} characters and a note holds ${NOTE_CONTENT_LIMIT.toLocaleString()}, so the note was imported with the end cut off.`);
         return;
       }
       if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }
