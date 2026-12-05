@@ -35,7 +35,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
   return (
     <div className="fixed inset-0 z-30 flex items-end bg-black/60 md:items-center md:justify-center" onClick={onClose}>
       <div className="safe-b max-h-[85dvh] w-full overflow-auto rounded-t-2xl bg-panel p-4 md:max-w-lg md:rounded-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">AI for “{note.title}”</h3><button onClick={onClose} className="rounded-md px-3 py-1 text-xl text-dim">×</button></div>
+        <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">AI for “<bdi>{note.title}</bdi>”</h3><button onClick={onClose} className="rounded-md px-3 py-1 text-xl text-dim">×</button></div>
 
         {!keyed ? (
           <div className="mb-4 rounded-xl bg-bg p-3 text-sm"><p className="mb-2 text-dim">Summaries and tasks need an API key. Related notes below work without one.</p><button onClick={onSetup} className="rounded-lg border border-on-accent bg-accent px-4 py-2 font-medium text-black">Set up AI</button></div>

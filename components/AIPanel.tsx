@@ -116,7 +116,7 @@ export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, create
                 {t.sources && t.sources.length > 0 && (
                   <div className="mt-2 border-t border-line pt-2">
                     <div className="mb-1 text-[11px] uppercase tracking-wide text-dim">Notes sent to {cfg.provider === "gemini" ? "Gemini" : "the model"}</div>
-                    <div className="flex flex-wrap gap-1.5">{t.sources.map((s) => <button key={s.id} onClick={() => openNote(s.id)} className="rounded-full bg-line px-2.5 py-1 text-xs text-accent-ink">{s.title}</button>)}</div>
+                    <div className="flex flex-wrap gap-1.5">{t.sources.map((s) => <button key={s.id} onClick={() => openNote(s.id)} className="rounded-full bg-line px-2.5 py-1 text-xs text-accent-ink"><bdi>{s.title}</bdi></button>)}</div>
                     {t.note && <div className="mt-1 text-xs text-dim">{t.note}</div>}
                   </div>
                 )}

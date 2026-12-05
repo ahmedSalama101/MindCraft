@@ -203,7 +203,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
         <div className="max-h-40 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
           <div className="mb-1 text-xs uppercase tracking-wide text-dim">Backlinks</div>
           {back.length === 0 && <div className="text-dim">No notes link here yet. Use [[{note.title}]] in another note.</div>}
-          {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent-ink">{b.title}</button>)}
+          {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent-ink"><bdi>{b.title}</bdi></button>)}
         </div>
       )}
 
@@ -259,7 +259,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           />
           {suggestions.length > 0 && (
             <div className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
-              {suggestions.map((s) => <button key={s.id} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.title)} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent-ink">{s.title}</button>)}
+              {suggestions.map((s) => <button key={s.id} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.title)} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent-ink"><bdi>{s.title}</bdi></button>)}
             </div>
           )}
           <div className="safe-b flex overflow-x-auto border-t border-line bg-panel px-1 py-1">

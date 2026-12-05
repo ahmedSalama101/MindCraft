@@ -622,7 +622,7 @@ export default function App() {
         return (
           <div key={f} style={{ paddingInlineStart: depth * 12 }}>
             <div className="flex items-center">
-              <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex-1 truncate rounded-md px-3 py-2.5 text-start text-[15px] font-medium text-dim active:bg-line">{isC ? "▸" : "▾"} {f.split("/").pop()} <span className="text-xs">({items.length})</span></button>
+              <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex-1 truncate rounded-md px-3 py-2.5 text-start text-[15px] font-medium text-dim active:bg-line">{isC ? "▸" : "▾"} <bdi>{f.split("/").pop()}</bdi> <span className="text-xs">({items.length})</span></button>
               <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="rounded-md px-3 py-2 text-dim active:bg-line">+</button>
             </div>
             {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} />)}
@@ -644,7 +644,7 @@ export default function App() {
       </div>
       <div className="flex flex-wrap gap-1 px-1">
         {tags.slice(0, 24).map((t) => (
-          <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent-2 text-on-accent-2" : "bg-panel text-dim"}`}>#{t.tag} <span className="opacity-60">{t.count}</span></button>
+          <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent-2 text-on-accent-2" : "bg-panel text-dim"}`}><bdi>#{t.tag}</bdi> <span className="opacity-60">{t.count}</span></button>
         ))}
       </div>
     </div>
