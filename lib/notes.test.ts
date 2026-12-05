@@ -1,0 +1,183 @@
+import { describe, expect, it } from "vitest";
+import {
+  backlinks, extractLinks, findByTitle, migrateBrand, safeFileName, sanitizeFolders, sanitizeNotes, snippet, uid, uniqueTitle,
+  type Note,
+} from "./notes";
+
+const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
+
+describe("links", () => {
+  it("finds plain, aliased and heading links", () => {
+    expect(extractLinks("see [[Ideas]] and [[Reading list|books]] and [[Projects#Now]]")).toEqual(["Ideas", "Reading list", "Projects"]);
+  });
+
+  it("finds Arabic link targets", () => {
+    expect(extractLinks("شوف [[مشروع جديد]] كمان")).toEqual(["مشروع جديد"]);
+  });
+
+  it("ignores a link broken across lines", () => {
+    expect(extractLinks("[[not\na link]]")).toEqual([]);
+  });
+
+  it("ignores single brackets and plain text", () => {
+    expect(extractLinks("[not a link](https://example.com) and [x]")).toEqual([]);
+  });
+});
+
+describe("findByTitle", () => {
+  const notes = [mk({ id: "a1", title: "Ideas" }), mk({ id: "b2", title: "مشروع" })];
+
+  it("matches case-insensitively and ignores surrounding spaces", () => {
+    expect(findByTitle(notes, "  ideas ")?.id).toBe("a1");
+    expect(findByTitle(notes, "مشروع")?.id).toBe("b2");
+  });
+
+  it("returns nothing when there is no match", () => {
+    expect(findByTitle(notes, "nothing")).toBeUndefined();
+  });
+});
+
+describe("backlinks", () => {
+  it("lists the notes that link to a note, and not the note itself", () => {
+    const target = mk({ id: "a1", title: "Ideas" });
+    const linker = mk({ id: "b2", title: "Reading list", content: "back to [[Ideas]]" });
+    const selfLinker = mk({ id: "a1", title: "Ideas", content: "[[Ideas]]" });
+    expect(backlinks([target, linker, selfLinker], target).map((n) => n.id)).toEqual(["b2"]);
+  });
+
+  it("is case-insensitive", () => {
+    const target = mk({ id: "a1", title: "Ideas" });
+    const linker = mk({ id: "b2", title: "X", content: "[[ideas]]" });
+    expect(backlinks([target, linker], target)).toHaveLength(1);
+  });
+});
+
+describe("uniqueTitle", () => {
+  it("counts up until the title is free", () => {
+    const notes = [mk({ title: "Ideas" }), mk({ id: "b2", title: "Ideas 2" })];
+    expect(uniqueTitle(notes, "Ideas")).toBe("Ideas 3");
+    expect(uniqueTitle(notes, "Fresh")).toBe("Fresh");
+  });
+});
+
+describe("snippet", () => {
+  it("shows the words around the match and collapses whitespace", () => {
+    const text = "a long line of text\n\nthat mentions  needles  somewhere inside it";
+    const out = snippet(text, "needle", 40);
+    expect(out).toContain("needle");
+    expect(out).not.toContain("\n");
+  });
+
+  it("falls back to the start when the query is not in the body", () => {
+    expect(snippet("short body", "zzz", 5)).toBe("short");
+  });
+});
+
+describe("sanitizeNotes", () => {
+  it("keeps a valid note and copies only known fields", () => {
+    const [n] = sanitizeNotes([{ id: "abcd1234", title: "Ideas", folder: "Projects", content: "hello", created: 5, updated: 6, admin: true, evil: "<script>" }]);
+    expect(n).toEqual({ id: "abcd1234", title: "Ideas", folder: "Projects", content: "hello", created: 5, updated: 6 });
+    expect("admin" in n).toBe(false);
+  });
+
+  it("keeps an Arabic title and content", () => {
+    const [n] = sanitizeNotes([{ id: "abcd1234", title: "ملاحظة بالعربي", content: "نص عربي" }]);
+    expect(n.title).toBe("ملاحظة بالعربي");
+    expect(n.content).toBe("نص عربي");
+  });
+
+  it("drops entries without a usable id or title", () => {
+    expect(sanitizeNotes([{ title: "no id" }, { id: "abcd1234" }, { id: "has space", title: "x" }, null, "string", 42])).toEqual([]);
+  });
+
+  it("drops duplicate ids", () => {
+    expect(sanitizeNotes([{ id: "abcd1234", title: "one" }, { id: "abcd1234", title: "two" }])).toHaveLength(1);
+  });
+
+  it("strips control characters from the title and caps its length", () => {
+    const [n] = sanitizeNotes([{ id: "abcd1234", title: `a\u0000b${"x".repeat(500)}` }]);
+    expect(n.title.startsWith("a b")).toBe(true);
+    expect(n.title.length).toBeLessThanOrEqual(200);
+  });
+
+  it("normalises folders and caps content", () => {
+    const [n] = sanitizeNotes([{ id: "abcd1234", title: "t", folder: "Work\\\\Deep// Notes ", content: "x".repeat(2_000_010) }]);
+    expect(n.folder).toBe("Work/Deep/Notes");
+    expect(n.content.length).toBe(2_000_000);
+  });
+
+  it("replaces a non-numeric date with the current time", () => {
+    const [n] = sanitizeNotes([{ id: "abcd1234", title: "t", created: "yesterday", updated: NaN }]);
+    expect(typeof n.created).toBe("number");
+    expect(Number.isFinite(n.updated)).toBe(true);
+  });
+
+  it("returns nothing for data that is not a list", () => {
+    expect(sanitizeNotes({ notes: [] })).toEqual([]);
+    expect(sanitizeNotes("[]")).toEqual([]);
+    expect(sanitizeNotes(undefined)).toEqual([]);
+  });
+
+  it("stops at 5000 notes", () => {
+    const many = Array.from({ length: 5100 }, (_, i) => ({ id: `id${i.toString().padStart(6, "0")}`, title: `n${i}` }));
+    expect(sanitizeNotes(many)).toHaveLength(5000);
+  });
+});
+
+describe("sanitizeFolders", () => {
+  it("cleans, de-duplicates and drops empties", () => {
+    expect(sanitizeFolders(["Work", "Work", " Work ", "", "  ", "A/B", null, 7])).toEqual(["Work", "A/B"]);
+  });
+
+  it("returns nothing for data that is not a list", () => {
+    expect(sanitizeFolders("Work")).toEqual([]);
+  });
+});
+
+describe("safeFileName", () => {
+  it("removes characters a phone file system refuses", () => {
+    expect(safeFileName('a/b\\c:d*e?f"g<h>i|j')).toBe("a_b_c_d_e_f_g_h_i_j");
+  });
+
+  it("keeps Arabic and falls back to a name when empty", () => {
+    expect(safeFileName("ملاحظة")).toBe("ملاحظة");
+    expect(safeFileName("///")).toBe("___");
+    expect(safeFileName("")).toBe("note");
+  });
+
+  it("caps the length", () => {
+    expect(safeFileName("x".repeat(300)).length).toBe(100);
+  });
+});
+
+describe("uid", () => {
+  it("is different each time and usable as an id", () => {
+    const a = uid(), b = uid();
+    expect(a).not.toBe(b);
+    expect(a).toMatch(/^[a-z0-9]{4,32}$/);
+  });
+});
+
+describe("migrateBrand", () => {
+  it("renames the old seeded welcome note and the links to it", () => {
+    const notes = [
+      mk({ id: "aaaa1111", title: "Welcome to MDCraft", content: "# Welcome to MDCraft\n\nhello" }),
+      mk({ id: "bbbb2222", title: "Ideas", content: "back to [[Welcome to MDCraft]] and [[Welcome to MDCraft|home]]" }),
+    ];
+    const out = migrateBrand(notes);
+    expect(out[0].title).toBe("Welcome to MindCraft");
+    expect(out[0].content.startsWith("# Welcome to MindCraft")).toBe(true);
+    expect(out[1].content).toContain("[[Welcome to MindCraft]]");
+    expect(out[1].content).toContain("[[Welcome to MindCraft|home]]");
+  });
+
+  it("does nothing when the new note already exists", () => {
+    const notes = [mk({ id: "aaaa1111", title: "Welcome to MDCraft" }), mk({ id: "bbbb2222", title: "Welcome to MindCraft" })];
+    expect(migrateBrand(notes)).toBe(notes);
+  });
+
+  it("does nothing when there is no old note", () => {
+    const notes = [mk({ id: "aaaa1111", title: "Ideas" })];
+    expect(migrateBrand(notes)).toBe(notes);
+  });
+});

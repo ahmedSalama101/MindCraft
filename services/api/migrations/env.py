@@ -5,8 +5,8 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from api.core.config import get_settings
-from api.db.base import Base
 from api.db import models  # noqa: F401  imported so metadata is complete
+from api.db.base import Base
 
 config = context.config
 if config.config_file_name is not None:

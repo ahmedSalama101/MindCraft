@@ -8,18 +8,16 @@ from __future__ import annotations
 
 import base64
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from api.core.deps import NoteAccess, WorkspaceAccess, require_note, require_workspace
 from api.core.errors import AppError, Conflict, Invalid
 from api.db.base import get_session
 from api.db.models import Attachment, Link, Note, NoteTag, Tag
-from api.services.markup import clean_explicit_tags
-from api.services.notes_sync import resolve_title, retitle_links, sync_links, sync_tags
 from api.schemas.notes import (
     AttachmentOut,
     LinkOut,
@@ -30,6 +28,8 @@ from api.schemas.notes import (
     NotePatch,
     NoteSummary,
 )
+from api.services.markup import clean_explicit_tags
+from api.services.notes_sync import resolve_title, retitle_links, sync_links, sync_tags
 
 router = APIRouter(tags=["notes"])
 
@@ -266,7 +266,7 @@ def patch_note(
         resolve_title(session, note.workspace_id, note.title, note.id)
     if changed:
         note.revision = note.revision + 1
-        note.updated_at = datetime.now(timezone.utc)
+        note.updated_at = datetime.now(UTC)
         session.commit()
     return _detail(session, note)
 
@@ -281,7 +281,7 @@ def delete_note(
     if purge:
         session.delete(note)
     else:
-        note.deleted_at = datetime.now(timezone.utc)
+        note.deleted_at = datetime.now(UTC)
         note.revision = note.revision + 1
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -296,7 +296,7 @@ def restore_note(
     if note.deleted_at is not None:
         note.deleted_at = None
         note.revision = note.revision + 1
-        note.updated_at = datetime.now(timezone.utc)
+        note.updated_at = datetime.now(UTC)
         session.commit()
     return _detail(session, note)
 

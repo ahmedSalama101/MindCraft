@@ -5,5 +5,5 @@ SQLAlchemy==2.0.58
 alembic==1.20.1
 psycopg[binary]==3.3.9
 argon2-cffi==25.1.0
-pyjwt==2.10.1
-python-multipart==0.0.20
+pyjwt==2.15.0
+python-multipart==0.0.31

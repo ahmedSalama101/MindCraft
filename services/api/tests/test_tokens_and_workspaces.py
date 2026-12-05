@@ -1,6 +1,8 @@
 """S3.2 API tokens with scopes, S3.3 workspace authorization."""
 from __future__ import annotations
 
+from datetime import UTC
+
 from tests.helpers import auth, register
 
 
@@ -58,7 +60,7 @@ def test_revoked_token_stops_working_immediately(db_client):
 
 
 def test_expired_token_is_rejected(db_client, db_engine):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from sqlalchemy import text
 
@@ -69,7 +71,7 @@ def test_expired_token_is_rejected(db_client, db_engine):
     with db_engine.begin() as connection:
         connection.execute(
             text("update api_tokens set expires_at = :when where id = :id"),
-            {"when": datetime.now(timezone.utc) - timedelta(minutes=1), "id": created["id"]},
+            {"when": datetime.now(UTC) - timedelta(minutes=1), "id": created["id"]},
         )
     assert db_client.get("/api/v1/workspaces", headers=auth(created["token"])).status_code == 401
 

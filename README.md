@@ -46,6 +46,8 @@ Tags, plugins, canvas, themes, sync between devices, attachments and images from
 npm install
 npm run dev        # http://localhost:3000
 npm run build      # static export in ./out
+npm run test       # unit tests (vitest + jsdom + fake-indexeddb)
+npm run lint       # eslint
 ```
 
 For a sub-path deployment such as GitHub Pages: `NEXT_PUBLIC_BASE_PATH=/MindCraft npm run build`.
