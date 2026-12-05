@@ -160,36 +160,29 @@ export function sanitizeNotesWithReport(
       skips.push({ index, reason: "content too large", title, size: content.length });
       return;
     }
-    let noteId = id;
-    let noteTitle = title;
     const repeated = seen.has(id);
     if (repeated) {
       if (!opts.keepDuplicateIds) {
         skips.push({ index, reason: "duplicate id" });
         return;
       }
-      // the file lists this id twice: the second note becomes a copy, never a silent loss
-      do { noteId = uid(); } while (seen.has(noteId));
-      noteTitle = uniqueTitle(notes, `${title} (${IMPORTED_COPY_MARK})`);
-      keptCopies.push({ title: noteTitle });
+      // The file lists this id twice. The record is kept exactly as the file wrote it and reported, so
+      // the import decides the copy's id and title against the device. Minting them here was wrong: a
+      // fresh random id on every parse looked like a new note to the next import, so each import of the
+      // same file added another copy, and a title made unique only within the file collided on the device.
+      keptCopies.push({ title });
     }
-    seen.add(noteId);
+    seen.add(id);
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Date.now());
     const deletedAt = typeof o.deletedAt === "number" && Number.isFinite(o.deletedAt) && o.deletedAt > 0 ? o.deletedAt : undefined;
     // never slice: a note read from storage comes back whole, so a load cannot shorten what is stored
     // importedFrom records which note in a backup this row is a kept copy of, so importing the same
     // file again does not add a second copy of it
-    const importedFrom = repeated
-      ? id
-      : typeof o.importedFrom === "string" && IMPORTED_FROM_RE.test(o.importedFrom) ? o.importedFrom : undefined;
-    const importedHash = repeated
-      ? contentHash(content)
-      : typeof o.importedHash === "string" && CONTENT_HASH_RE.test(o.importedHash) ? o.importedHash : undefined;
-    const importedLength = repeated
-      ? content.length
-      : typeof o.importedLength === "number" && Number.isInteger(o.importedLength) && o.importedLength >= 0 ? o.importedLength : undefined;
+    const importedFrom = typeof o.importedFrom === "string" && IMPORTED_FROM_RE.test(o.importedFrom) ? o.importedFrom : undefined;
+    const importedHash = typeof o.importedHash === "string" && CONTENT_HASH_RE.test(o.importedHash) ? o.importedHash : undefined;
+    const importedLength = typeof o.importedLength === "number" && Number.isInteger(o.importedLength) && o.importedLength >= 0 ? o.importedLength : undefined;
     notes.push({
-      id: noteId, title: noteTitle, folder: cleanFolder(o.folder), content, created: n(o.created), updated: n(o.updated),
+      id, title, folder: cleanFolder(o.folder), content, created: n(o.created), updated: n(o.updated),
       ...(deletedAt ? { deletedAt } : {}), ...(importedFrom ? { importedFrom } : {}),
       ...(importedHash ? { importedHash } : {}), ...(importedLength !== undefined ? { importedLength } : {}),
     });
@@ -279,37 +272,56 @@ export function contentHash(text: string) {
 
 export type ImportAdoption = { added: Note[]; keptBoth: Note[]; alreadyImported: number };
 
-/** A backup note whose id is already here is never dropped and never replaces the local note. The local
- *  note keeps its id, title and content; the incoming note joins as a second copy under a fresh id whose
- *  title carries IMPORTED_COPY_MARK, so both rows are visible in the note list and the user can compare
- *  them and delete whichever they do not want. Notes whose id is new are adopted unchanged. */
+/** The id a copy gets: derived from the note it came from, its text hash and its length, so the same
+ *  incoming version always lands on the same id instead of a new random one on every parse. */
+function copyId(sourceId: string, hash: string, length: number, taken: Map<string, Note>) {
+  const base = contentHash(`${sourceId}:${hash}:${length}`).slice(0, 12);
+  let id = base;
+  let i = 2;
+  while (taken.has(id)) id = `${base.slice(0, 10)}${(i++).toString(36).padStart(2, "0")}`;
+  return id;
+}
+
+/** Works out what an import does with each note in a file, without touching the device.
+ *
+ *  Three outcomes, checked in this order:
+ *  1. A copy of this exact incoming version is already here (same source id, same text hash, same
+ *     length), so there is nothing to add. This runs first, before any id is looked at, so a file
+ *     imported twice, three times or ten times settles at the same notes.
+ *  2. The id is free on the device: the note is adopted unchanged.
+ *  3. The device already has a note under that id. If that note is identical, there is nothing to add;
+ *     otherwise the local note keeps its id, title and content and the incoming one is added as a copy
+ *     under a derived id, with a title carrying IMPORTED_COPY_MARK made unique against the device.
+ */
 export function adoptIncoming(local: Note[], incoming: Note[], now: number): ImportAdoption {
-  const taken = new Set(local.map((n) => n.id));
   const all = [...local];
+  const taken = new Map(all.map((n) => [n.id, n] as const));
   const added: Note[] = [];
   const keptBoth: Note[] = [];
   let alreadyImported = 0;
   for (const rec of incoming) {
-    if (!taken.has(rec.id)) {
-      taken.add(rec.id);
+    const hash = contentHash(rec.content);
+    const length = rec.content.length;
+    const kept = all.find((n) => n.importedFrom === rec.id && n.importedHash === hash && n.importedLength === length);
+    if (kept) { alreadyImported++; continue; }
+    const same = taken.get(rec.id);
+    if (!same) {
       all.push(rec);
+      taken.set(rec.id, rec);
       added.push(rec);
       continue;
     }
-    // importing the same file a second time must not multiply copies: this exact incoming version was
-    // already kept, so there is nothing to add - the hash is of the incoming text, so it does not care
-    // what the person did to the copy afterwards
-    const hash = contentHash(rec.content);
-    const already = all.find((n) => n.importedFrom === rec.id && n.importedHash === hash && n.importedLength === rec.content.length);
-    if (already) { alreadyImported++; continue; }
-    let id = uid();
-    while (taken.has(id)) id = uid();
-    taken.add(id);
+    if (same.title === rec.title && same.content === rec.content && same.folder === rec.folder) {
+      alreadyImported++;
+      continue;
+    }
+    const id = copyId(rec.id, hash, length, taken);
     const copy: Note = {
       ...rec, id, title: uniqueTitle(all, `${rec.title} (${IMPORTED_COPY_MARK})`), updated: now,
-      importedFrom: rec.id, importedHash: hash, importedLength: rec.content.length,
+      importedFrom: rec.id, importedHash: hash, importedLength: length,
     };
     all.push(copy);
+    taken.set(id, copy);
     added.push(copy);
     keptBoth.push(copy);
   }

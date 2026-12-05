@@ -102,9 +102,9 @@ describe("parseBackup", () => {
         { title: "no id" },
       ],
     }));
-    expect(parsed.notes.map((n) => n.title)).toEqual(["keep", "duplicate (imported copy)"]);
-    expect(parsed.notes[1].id).not.toBe("abcd1234");
-    expect(parsed.keptDuplicates).toEqual([{ title: "duplicate (imported copy)" }]);
+    expect(parsed.notes.map((n) => n.title)).toEqual(["keep", "duplicate"]);
+    expect(parsed.notes.map((n) => n.id)).toEqual(["abcd1234", "abcd1234"]);
+    expect(parsed.keptDuplicates).toEqual([{ title: "duplicate" }]);
     expect(parsed.noteSkips.map((x) => x.reason)).toEqual(["bad id", "bad id"]);
   });
 
@@ -252,10 +252,10 @@ describe("a backup that lists the same note id twice", () => {
     const parsed = parseBackup(v1);
     expect(parsed.notes).toHaveLength(2);
     expect(parsed.noteSkips).toHaveLength(0);
-    expect(parsed.notes[0].id).toBe("abcd1234");
-    expect(parsed.notes[1].id).not.toBe("abcd1234");
+    // both records survive the parse under the id the file gave them; the import mints the copy's id and
+    // title against the device, so a repeat import is recognised instead of adding another copy
+    expect(parsed.notes.map((n) => n.id)).toEqual(["abcd1234", "abcd1234"]);
     expect(parsed.notes[1].content).toBe("second");
-    expect(parsed.keptDuplicates).toEqual([{ title: parsed.notes[1].title }]);
-    expect(parsed.keptDuplicates[0].title).toMatch(/imported copy/);
+    expect(parsed.keptDuplicates).toEqual([{ title: "Ideas" }]);
   });
 });

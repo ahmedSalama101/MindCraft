@@ -377,7 +377,7 @@ export default function App() {
       const kept = keptSeparately ? ` (${keptSeparately} files were already here, so the incoming copy was kept under a new id)` : "";
       const dup = parsed.keptDuplicates;
       const dupText = dup.length
-        ? ` (${dup.length} ${dup.length === 1 ? "note appeared" : "notes appeared"} twice in the file, so both copies are kept: ${dup.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${dup.length > 3 ? " and more" : ""})`
+        ? ` (${dup.length} ${dup.length === 1 ? "note in the file shared" : "notes in the file shared"} an id with another: ${dup.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${dup.length > 3 ? " and more" : ""} - the extra ones are kept as copies)`
         : "";
       const bothNotes = keptBoth.length
         ? ` (${keptBoth.length} ${keptBoth.length === 1 ? "note was" : "notes were"} already on this device, so both copies are kept: ${keptBoth.slice(0, 3).map((n) => `"${n.title}"`).join(", ")}${keptBoth.length > 3 ? " and more" : ""})`

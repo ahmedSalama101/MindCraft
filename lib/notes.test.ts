@@ -261,14 +261,39 @@ describe("importing a backup that holds a note this device already has", () => {
   });
 
   it("gives each collided note its own id and a distinct marked title", () => {
-    const local = [mk({ id: "a1", title: "Ideas" })];
-    const incoming = [mk({ id: "a1", title: "Ideas" }), mk({ id: "a1", title: "Ideas", content: "second" })];
+    const local = [mk({ id: "a1", title: "Ideas", content: "on the phone" })];
+    const incoming = [mk({ id: "a1", title: "Ideas", content: "first" }), mk({ id: "a1", title: "Ideas", content: "second" })];
     const { added, keptBoth } = adoptIncoming(local, incoming, 99);
     expect(keptBoth).toHaveLength(2);
     expect(new Set(added.map((n) => n.id)).size).toBe(2);
     expect(added.every((n) => n.id !== "a1")).toBe(true);
     expect(new Set(added.map((n) => n.title)).size).toBe(2);
     expect(added.every((n) => n.title.includes(IMPORTED_COPY_MARK))).toBe(true);
+  });
+
+  it("keeps a file that lists one id twice at two notes however many times it is imported", () => {
+    // the tester's probe, at the level it failed: a file with id X twice, imported three times
+    const file = [mk({ id: "a1", title: "X", content: "one" }), mk({ id: "a1", title: "X", content: "two" })];
+    let device: Note[] = [];
+    const counts: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const { added } = adoptIncoming(device, file, 99 + i);
+      device = [...added, ...device];
+      counts.push(device.length);
+    }
+    expect(counts).toEqual([2, 2, 2]);
+    expect(device.filter((n) => n.title === "X (imported copy)")).toHaveLength(1);
+    expect(new Set(device.map((n) => n.id)).size).toBe(2);
+  });
+
+  it("names a new copy against the device, not only against the file", () => {
+    const local = [
+      mk({ id: "a1", title: "X", content: "on the phone" }),
+      mk({ id: "b2", title: "X (imported copy)", content: "an older copy the person kept" }),
+    ];
+    const { added } = adoptIncoming(local, [mk({ id: "a1", title: "X", content: "from the file" })], 99);
+    expect(added).toHaveLength(1);
+    expect(added[0].title).toBe("X (imported copy) 2");
   });
 
   it("importing the same file twice does not add a second copy", () => {
@@ -352,14 +377,13 @@ describe("a repeated id inside one file", () => {
     expect(load.keptCopies).toHaveLength(0);
 
     const imported = sanitizeNotesWithReport(raw, { keepDuplicateIds: true });
+    // the parse keeps the record exactly as the file wrote it and reports it; the import decides the
+    // copy's id and title against the device, because a fresh id here made every re-import a new note
     expect(imported.notes).toHaveLength(2);
     expect(imported.skips).toHaveLength(0);
-    expect(imported.notes[0].id).toBe("note1");
-    expect(imported.notes[1].id).not.toBe("note1");
+    expect(imported.notes.map((n) => n.id)).toEqual(["note1", "note1"]);
     expect(imported.notes[1].content).toBe("second");
-    expect(imported.notes[1].title).toContain(IMPORTED_COPY_MARK);
-    expect(imported.notes[1].importedFrom).toBe("note1");
-    expect(imported.notes[1].importedHash).toBe(contentHash("second"));
-    expect(imported.keptCopies).toEqual([{ title: imported.notes[1].title }]);
+    expect(imported.notes[1].title).toBe("Ideas");
+    expect(imported.keptCopies).toEqual([{ title: "Ideas" }]);
   });
 });
