@@ -43,14 +43,16 @@ Limits that motivate the next phase:
 
 ```
 apps/web            static PWA, unchanged behaviour without a server     [EXISTS]
-services/api        FastAPI application, domain modules                 [PLANNED]
-  api/core          config, auth, errors, logging, health
-  api/domain        notes, workspaces, tags, links, search, memory,
-                    entities, relationships, tasks, attachments
-  api/ai            provider abstraction, embeddings, extraction, retrieval
-  api/workers       ingestion and embedding jobs
-infrastructure/
-  docker            Dockerfile for api, compose with postgres+pgvector  [PLANNED]
+services/api        FastAPI application, deployed on Render            [BACKEND ONLY]
+  api/core          config, auth, errors, logging, health               [EXISTS]
+  api/routers       notes, workspaces, tags, search, attachments,
+                    backup, audit, collections, tokens, auth            [EXISTS]
+  api/services      domain logic behind those routers                    [EXISTS]
+  api/db            models and session handling                          [EXISTS]
+  api/schemas       request and response bodies                          [EXISTS]
+  api/ai            provider abstraction, embeddings, extraction, retrieval  [PLANNED]
+  api/workers       ingestion and embedding jobs                         [PLANNED]
+  Dockerfile, docker-compose.yml, migrations/                           [EXISTS]
 docs/               product, architecture, ADRs, contracts
 ```
 
@@ -116,7 +118,7 @@ Server: token auth, per-workspace authorization on every query, input validation
 ## 8. Deployment
 
 - Now: static build to GitHub Pages. **[EXISTS]**
-- Phase 1: `docker compose up` brings up api plus postgres, runs migrations on start, exposes a health endpoint. Documented in DEPLOYMENT.md. **[PLANNED]**
+- Phase 1: `docker compose up` brings up api plus postgres, runs migrations on start, exposes a health endpoint. Documented in DEPLOYMENT.md. **[EXISTS]**: the `compose` job in CI runs the real stack on every push, and the API itself is deployed at `https://mindcraft-api.onrender.com`, where `/api/v1/health` answers `{status: ok, database: true, migration: 0008_tag_corrections}`.
 - The API image is the same for local and server use; configuration is environment only.
 
 ## 9. Decisions recorded
