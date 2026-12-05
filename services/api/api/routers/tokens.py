@@ -27,7 +27,7 @@ def create_token(
 ) -> ApiTokenCreated:
     if principal.kind == "token":
         # A token can hand on only what it holds, otherwise a read token mints an admin one.
-        excess = sorted(set(body.scopes) - set(principal.scopes))
+        excess = sorted(scope for scope in body.scopes if not has_scope(principal, scope))
         if excess:
             raise Forbidden(f"This token cannot create a token with the {', '.join(excess)} scope")
     plaintext, hashed = new_api_token()
@@ -90,7 +90,7 @@ def revoke_token(
     session: Session = Depends(get_session),
 ) -> Response:
     if not has_scope(principal, "write"):
-        raise Forbidden("This token does not have the write scope")
+        raise Forbidden("The write scope is required")
     row = session.get(ApiToken, token_id)
     if row is None or row.user_id != principal.user.id:
         raise NotFound("Token not found")

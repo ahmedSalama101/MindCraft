@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.core.audit import record
-from api.core.deps import Principal, WorkspaceAccess, get_principal, require_workspace
+from api.core.deps import Principal, WorkspaceAccess, get_principal, has_scope, require_workspace
 from api.core.errors import Conflict, Forbidden, NotFound
 from api.db.base import get_session
 from api.db.models import Attachment, Membership, Note, Tag, User, Workspace
@@ -55,8 +55,8 @@ def create_workspace(
     principal: Principal = Depends(get_principal),
     session: Session = Depends(get_session),
 ) -> WorkspaceOut:
-    if principal.kind == "token" and "write" not in principal.scopes:
-        raise Forbidden("This token does not have the write scope")
+    if not has_scope(principal, "write"):
+        raise Forbidden("The write scope is required")
     workspace = Workspace(name=body.name, owner_id=principal.user.id)
     session.add(workspace)
     session.flush()

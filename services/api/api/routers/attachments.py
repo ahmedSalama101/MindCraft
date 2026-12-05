@@ -64,9 +64,9 @@ def _attachment_for(
     # The download route needs read scope like every other read route. This check used to hang
     # off min_role != "viewer", which meant a token with no scope at all could download bytes.
     if not has_scope(principal, "read"):
-        raise Forbidden("This token does not have the read scope")
+        raise Forbidden("The read scope is required")
     if principal.kind == "token" and min_role != "viewer" and not has_scope(principal, "write"):
-        raise Forbidden("This token does not have the write scope")
+        raise Forbidden("The write scope is required")
     return row
 
 

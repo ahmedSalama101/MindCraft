@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from api.core.audit import record
-from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, WorkspaceAccess, get_principal, require_workspace
+from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, WorkspaceAccess, get_principal, has_scope, require_workspace
 from api.core.errors import Conflict, Forbidden, Invalid, NotFound
 from api.db.base import get_session
 from api.db.models import Collection, Membership, Note, NoteCollection, Workspace
@@ -45,8 +45,8 @@ def _collection_for(session: Session, principal: Principal, collection_id: uuid.
         raise Forbidden("You do not have access to this collection")
     if ROLE_RANK.get(membership.role, 0) < ROLE_RANK[min_role]:
         raise Forbidden(f"This action needs the {min_role} role")
-    if principal.kind == "token" and ROLE_SCOPE[min_role] not in principal.scopes:
-        raise Forbidden(f"This token does not have the {ROLE_SCOPE[min_role]} scope")
+    if not has_scope(principal, ROLE_SCOPE[min_role]):
+        raise Forbidden(f"The {ROLE_SCOPE[min_role]} scope is required")
     return collection
 
 
