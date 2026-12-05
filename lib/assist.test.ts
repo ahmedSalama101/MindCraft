@@ -45,19 +45,27 @@ describe("the write itself refuses a note that moved while the AI was working", 
     // then the note changes while that write is in flight
     const writeVersion = async () => { stored = ws({ ...mk(), content: "typed while waiting", updated: 6 }); };
     await writeVersion();
-    const apply = () => editIfUnchanged(stored, "a1", 5, (n) => ({ ...n, content: "AI result" }), 100);
+    const apply = () => editIfUnchanged(stored, "a1", seenOf(mk()), (n) => ({ ...n, content: "AI result" }), 100);
     expect(apply).toThrow(EditConflict);
     expect(stored.notes[0].content).toBe("typed while waiting");
   });
 
   it("applies the change and stamps the write when nothing moved", () => {
-    const next = editIfUnchanged(ws(mk()), "a1", 5, (n) => ({ ...n, content: "AI result" }), 100);
+    const next = editIfUnchanged(ws(mk()), "a1", seenOf(mk()), (n) => ({ ...n, content: "AI result" }), 100);
     expect(next.notes[0].content).toBe("AI result");
     expect(next.notes[0].updated).toBe(100);
     expect(next.notes[0].created).toBe(1);
   });
 
+  it("refuses when the stored text differs even though the timestamp matches", () => {
+    // two writes can land in the same millisecond, and then the timestamp says nothing at all
+    const seen = seenOf(mk());
+    const sameMillisecond = { ...mk(), content: "somebody else's text", updated: 5 };
+    expect(() => editIfUnchanged(ws(sameMillisecond), "a1", seen, (n) => ({ ...n, content: "AI result" }), 100)).toThrow(EditConflict);
+    expect(ws(sameMillisecond).notes[0].content).toBe("somebody else's text");
+  });
+
   it("refuses a note that is no longer in the workspace", () => {
-    expect(() => editIfUnchanged({ notes: [], folders: [] }, "a1", 5, (n) => n, 100)).toThrow(EditConflict);
+    expect(() => editIfUnchanged({ notes: [], folders: [] }, "a1", seenOf(mk()), (n) => n, 100)).toThrow(EditConflict);
   });
 });

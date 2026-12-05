@@ -14,7 +14,7 @@ type Props = {
   onRestoreVersion: (at: number) => void;
   onChange: (patch: Partial<Note>) => void;
   /** Applies an edit only if the stored note is still the revision the caller saw. */
-  onApplyEdit: (id: string, expectedUpdated: number, change: (note: Note) => Note) => Promise<{ ok: boolean; reason?: string }>;
+  onApplyEdit: (id: string, seen: AssistSeen, change: (note: Note) => Note) => Promise<{ ok: boolean; reason?: string }>;
   onRename: (title: string) => void;
   onOpenTitle: (title: string) => void;
   onOpen: (id: string) => void;
@@ -86,7 +86,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
       return { ok: false as const, reason: "A version of this note could not be saved, so nothing was applied. Try again in a moment." };
     }
     // the write itself refuses if the note moved while the version was being written
-    return onApplyEdit(note.id, seen.updated, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
+    return onApplyEdit(note.id, seen, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
   };
 
   const download = () => {

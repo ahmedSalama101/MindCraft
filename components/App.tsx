@@ -8,7 +8,7 @@ import { SaveState, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, r
 import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, Note, WELCOME, LINK_RE, activeNotes, adoptIncoming, extractLinks, findByTitle, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
-import { EditConflict, editIfUnchanged } from "@/lib/assist";
+import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { Theme, applyTheme, loadTheme } from "@/lib/theme";
@@ -238,10 +238,10 @@ export default function App() {
   /** Writes an edit only if the stored note is still the revision the caller saw. The comparison and the
    *  write happen inside one transaction, so a change that lands while a version is being written is
    *  refused here instead of being overwritten. */
-  const applyEdit = useCallback(async (id: string, expectedUpdated: number, change: (n: Note) => Note) => {
+  const applyEdit = useCallback(async (id: string, seen: AssistSeen, change: (n: Note) => Note) => {
     try {
       const next = await updateDoc<Workspace>(WORKSPACE_KEY, (cur) =>
-        editIfUnchanged(cur ?? { notes, folders }, id, expectedUpdated, change),
+        editIfUnchanged(cur ?? { notes, folders }, id, seen, change),
       );
       setNotes(next.notes);
       setSave({ state: "saved", at: Date.now() });

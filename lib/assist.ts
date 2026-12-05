@@ -35,13 +35,16 @@ export class EditConflict extends Error {}
 export function editIfUnchanged(
   ws: Workspace,
   id: string,
-  expectedUpdated: number,
+  seen: AssistSeen,
   change: (note: Note) => Note,
   now = Date.now(),
 ): Workspace {
   const at = ws.notes.findIndex((n) => n.id === id);
   if (at < 0) throw new EditConflict("This note is no longer here, so nothing was applied.");
-  if (ws.notes[at].updated !== expectedUpdated) {
+  // The timestamp alone is not enough: two writes can land in the same millisecond, and then the guard
+  // would pass while the text underneath is somebody else's. Comparing the text as well closes that at no
+  // cost, and it is the same comparison assistRefusal already makes.
+  if (ws.notes[at].updated !== seen.updated || ws.notes[at].content !== seen.content) {
     throw new EditConflict("This note changed while the AI was working, so nothing was applied. Ask again and it will use the text as it is now.");
   }
   const notes = ws.notes.slice();
