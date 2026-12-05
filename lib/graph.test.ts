@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { GRAPH_DEFAULTS, type GraphModel, type GraphNode, buildGraph, labelledNodes, stepSimulation } from "./graph";
+import {
+  GRAPH_DEFAULTS,
+  type GraphModel,
+  type GraphNode,
+  buildGraph,
+  cacheLayout,
+  forgetLayout,
+  labelledNodes,
+  layoutKey,
+  restoreLayout,
+  stepSimulation,
+} from "./graph";
 import type { Note } from "./notes";
 
 const note = (id: string, title: string, content = ""): Note => ({
@@ -57,7 +68,9 @@ describe("one frame of the simulation", () => {
     // dx = -50 and d² carries the 0.01 the code adds so a stack of nodes cannot divide by zero, so the
     // left node is pushed left by 50 × 1800 / 2500.01^1.5 = 0.719996, the same number the old inline
     // loop produced.
-    expect(model.nodes[0].vx).toBeCloseTo((-50 * 1800) / 2500.01 ** 1.5, 9);
+    // The layout is at full heat on the first frame (alpha 0.96 of it), so the force is that fraction of
+    // the raw one. Cooling is what makes a large graph stop instead of oscillating.
+    expect(model.nodes[0].vx).toBeCloseTo((-50 * 1800) / 2500.01 ** 1.5 * 0.96, 9);
     expect(model.nodes[0].vx).toBeCloseTo(-model.nodes[1].vx, 9);
   });
 
@@ -86,13 +99,57 @@ describe("one frame of the simulation", () => {
     let steps = 0;
     let speed = Infinity;
     while (steps < 2000 && speed > GRAPH_DEFAULTS.settleSpeed) {
-      speed = stepSimulation(model).maxSpeed;
+      speed = stepSimulation(model).meanSpeed;
       steps++;
     }
     expect(speed, "a 60-node layout has to settle rather than animate forever").toBeLessThanOrEqual(
       GRAPH_DEFAULTS.settleSpeed,
     );
     expect(steps, "and it has to settle quickly enough to be worth stopping").toBeLessThan(600);
+  });
+
+  it("settles before the frame cap at the size the notebook is allowed to reach", () => {
+    // The cap is a backstop, not the mechanism: at 400 and 2,000 nodes the layout has to report itself
+    // still well inside it, or "it settles" is a claim about a timer rather than about the picture.
+    for (const count of [400, 2000]) {
+      const model = ring(count, 80);
+      model.edges = model.nodes.map((n, i) => [n, model.nodes[(i + 1) % count]] as [GraphNode, GraphNode]);
+      let steps = 0;
+      let speed = Infinity;
+      while (steps < GRAPH_DEFAULTS.maxFrames && speed > GRAPH_DEFAULTS.settleSpeed) {
+        speed = stepSimulation(model).meanSpeed;
+        steps++;
+      }
+      expect(speed, `${count} nodes must settle, not be stopped by the cap`).toBeLessThanOrEqual(GRAPH_DEFAULTS.settleSpeed);
+      expect(steps).toBeLessThan(GRAPH_DEFAULTS.maxFrames);
+    }
+  });
+
+  it("gives a dragged node no forces at all, so letting go of it does not throw it", () => {
+    // Two nodes on top of each other: unpinned, the repulsion between them is enormous.
+    const model: GraphModel = { nodes: [at(0, 0), at(1, 0)], edges: [] };
+    const held = model.nodes[0];
+    stepSimulation(model, {}, held);
+    expect(held.vx, "a held node accumulates nothing while it is held").toBe(0);
+    expect(held.vy).toBe(0);
+    expect({ x: held.x, y: held.y }).toEqual({ x: 0, y: 0 });
+
+    // Released: it starts from rest, so one frame moves it by at most the speed limit and not by the
+    // force it would have collected during the drag.
+    const released = stepSimulation(model).maxSpeed;
+    expect(released).toBeLessThanOrEqual(GRAPH_DEFAULTS.speedLimit);
+    expect(Math.hypot(held.x, held.y), "the released node has not jumped").toBeLessThanOrEqual(
+      GRAPH_DEFAULTS.speedLimit * 2,
+    );
+  });
+
+  it("cools a large layout instead of letting it oscillate forever", () => {
+    const model = ring(400, 80);
+    const first = stepSimulation(model).meanSpeed;
+    for (let i = 0; i < 60; i++) stepSimulation(model);
+    const later = stepSimulation(model).meanSpeed;
+    expect(later, "the layout has to be calmer after a second of frames than on its first").toBeLessThan(first);
+    expect(model.alpha ?? 1).toBeLessThan(1);
   });
 });
 
@@ -155,5 +212,40 @@ describe("which nodes get a label", () => {
     expect(labelled.has("n500"), "a leaf loses it").toBe(false);
     expect(labelled.has("n1999"), "the note the person is looking at always keeps it").toBe(true);
     expect(labelled.size).toBeLessThanOrEqual(11);
+  });
+});
+
+describe("the layout that survives the tab", () => {
+  it("comes back exactly where it was, and settled, for the same graph", () => {
+    forgetLayout();
+    const notes = [note("a", "A", "[[B]]"), note("b", "B", "")];
+    const first = buildGraph(notes);
+    first.nodes[0].x = 111;
+    first.nodes[0].y = -222;
+    for (let i = 0; i < 5; i++) stepSimulation(first);
+    cacheLayout(first);
+    const settled = first.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y }));
+
+    // A fresh mount builds the graph again from the same notes.
+    const second = buildGraph(notes);
+    expect(restoreLayout(second), "the same graph has to get its layout back").toBe(true);
+    expect(second.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y }))).toEqual(settled);
+    expect(second.alpha, "a restored layout is already settled, so the loop must not run").toBe(0);
+    expect(second.nodes.every((n) => n.vx === 0 && n.vy === 0)).toBe(true);
+  });
+
+  it("is thrown away when the notes or the links change", () => {
+    forgetLayout();
+    const notes = [note("a", "A", "[[B]]"), note("b", "B", "")];
+    const first = buildGraph(notes);
+    cacheLayout(first);
+    expect(restoreLayout(buildGraph(notes))).toBe(true);
+
+    const withAnother = [...notes, note("c", "C", "")];
+    expect(restoreLayout(buildGraph(withAnother)), "a new note means a new layout").toBe(false);
+
+    // Same notes, one more link between them: the shape changed, so the positions are not reused.
+    const relinked = [note("a", "A", "[[B]]"), note("b", "B", "[[A]]")];
+    expect(layoutKey(buildGraph(relinked))).not.toBe(layoutKey(buildGraph(notes)));
   });
 });

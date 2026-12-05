@@ -1,7 +1,16 @@
 "use client";
 import { useEffect, useMemo, useRef } from "react";
 import { Note } from "@/lib/notes";
-import { GRAPH_DEFAULTS, type GraphModel, type GraphNode, buildGraph, labelledNodes, stepSimulation } from "@/lib/graph";
+import {
+  GRAPH_DEFAULTS,
+  type GraphNode,
+  buildGraph,
+  cacheLayout,
+  labelledNodes,
+  reheat,
+  restoreLayout,
+  stepSimulation,
+} from "@/lib/graph";
 
 /** The graph view.
  *
@@ -22,7 +31,14 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
   /** Set by the effect below, called when only the selection changed. */
   const repaint = useRef<(() => void) | null>(null);
 
-  const model = useMemo(() => buildGraph(notes), [notes]);
+  const model = useMemo(() => {
+    const built = buildGraph(notes);
+    // The layout from last time, when this is the same graph: leaving the tab and coming back must show
+    // the picture that was there, not the starting ring settled all over again. `restoreLayout` leaves
+    // the heat at 0, which is how the effect below knows it can draw once and not simulate.
+    restoreLayout(built);
+    return built;
+  }, [notes]);
   const labelled = useMemo(() => labelledNodes(model.nodes, null), [model]);
 
   // The selection is a repaint, not a rebuild: the layout stays where it is and only the colours and
@@ -120,10 +136,12 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
 
     const frame = () => {
       if (!alive) return;
-      const { maxSpeed } = stepSimulation(model, GRAPH_DEFAULTS, drag);
+      const { meanSpeed } = stepSimulation(model, GRAPH_DEFAULTS, drag);
       draw();
       drawn++;
-      still = maxSpeed <= GRAPH_DEFAULTS.settleSpeed ? still + 1 : 0;
+      // The average node's speed, not the fastest one: one hot node in a corner is not a picture that is
+      // still travelling, and waiting for the fastest one meant the frame cap did all the stopping.
+      still = meanSpeed <= GRAPH_DEFAULTS.settleSpeed ? still + 1 : 0;
       if (still >= GRAPH_DEFAULTS.settleFrames || drawn >= GRAPH_DEFAULTS.maxFrames) {
         // The layout has stopped moving: the last frame is drawn, so nothing more is asked for until
         // something that can move it happens.
@@ -141,7 +159,19 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
     };
     repaint.current = draw;
 
-    const onDown = (e: PointerEvent) => { const p = pos(e); drag = hit(p); moved = false; down = p; if (drag) canvas.setPointerCapture(e.pointerId); start(); };
+    const onDown = (e: PointerEvent) => {
+      const p = pos(e);
+      drag = hit(p);
+      moved = false;
+      down = p;
+      if (drag) {
+        // A drag is something the person did, so the layout gets its heat back: the rest of the graph
+        // makes room for the node being moved.
+        reheat(model);
+        canvas.setPointerCapture(e.pointerId);
+      }
+      start();
+    };
     const onMove = (e: PointerEvent) => {
       if (!drag) return;
       const p = pos(e);
@@ -149,14 +179,27 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
       drag.x = p.x; drag.y = p.y; drag.vx = 0; drag.vy = 0;
       start();
     };
-    const onUp = () => { if (drag && !moved) onOpen(drag.id); drag = null; start(); };
+    const onUp = () => {
+      if (drag && !moved) onOpen(drag.id);
+      // Let go where the finger left it: no force went into it while it was held, and what is left of its
+      // velocity goes too, so it does not shoot off the moment it is released.
+      if (drag) {
+        drag.vx = 0;
+        drag.vy = 0;
+      }
+      drag = null;
+      start();
+    };
     canvas.addEventListener("pointerdown", onDown); canvas.addEventListener("pointermove", onMove); canvas.addEventListener("pointerup", onUp);
     const ro = new ResizeObserver(resize); ro.observe(canvas);
     resize();
-    start();
+    // A layout restored from the last visit is already settled: draw it and leave the loop alone.
+    if (model.alpha === 0) draw();
+    else start();
 
     return () => {
       alive = false;
+      cacheLayout(model);
       cancelAnimationFrame(raf);
       ro.disconnect();
       repaint.current = null;

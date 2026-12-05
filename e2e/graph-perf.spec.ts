@@ -18,11 +18,12 @@ import { goToSection, openApp, reloadApp, waitForWorkspace } from "./helpers";
  *     complaint.
  */
 const NOTES = Number(process.env.E2E_GRAPH_NOTES ?? 2000);
-// Loose on purpose, like the search budget: a shared runner is noisy, and headless Chrome rasterises
-// without a GPU, so most of the frame here is software drawing rather than the simulation. The number is
-// therefore a floor, not the phone's number, and the simulation's own bound lives in lib/graph.test.ts.
-// The all-pairs version measured 15.3 frames/s on the same machine; this one 24.7.
-const MIN_FPS = 20;
+// No frame-rate floor here on purpose. A frame rate on a shared runner is a machine measurement, not a
+// behaviour: it moved between 19 and 39 across two of our own machines on the same commit, so a floor
+// either fails honest work or says nothing. What is asserted is what the graph promises: it draws, it
+// spends a bounded number of frames, and then it stops. The cost of one simulation frame is bounded in
+// lib/graph.test.ts, where the machine noise can be stated and the number is reported.
+const MAX_FRAMES = 300; // the app's own cap is 240; the margin covers frames asked for before it opens
 const SETTLE_MS = 8000;
 
 test.describe("graph speed", () => {
@@ -95,7 +96,10 @@ test.describe("graph speed", () => {
     const fps = (end - start) / 1.5;
     test.info().annotations.push({ type: "graph-fps", description: `${fps.toFixed(1)} frames/s at ${NOTES} notes` });
     console.log(`graph: ${fps.toFixed(1)} frames/s at ${NOTES} notes while settling`);
-    expect(fps, `the graph drew ${fps.toFixed(1)} frames/s at ${NOTES} notes`).toBeGreaterThan(MIN_FPS);
+    // It has to have drawn, and it has to have stopped by itself: a loop that died on the first frame and
+    // a loop that never stops both look like "no frames" from here without both halves of this.
+    expect(end - start, "the graph has to draw at 2000 notes").toBeGreaterThan(20);
+    expect(end - start, "and it must stop inside its own frame budget, not run on").toBeLessThanOrEqual(MAX_FRAMES);
 
     // Now let it settle, then watch a window with nothing happening: the count must not move.
     await page.waitForTimeout(SETTLE_MS);
@@ -106,5 +110,16 @@ test.describe("graph speed", () => {
       quietEnd - quietStart,
       "a settled graph must stop asking for frames instead of animating a still picture",
     ).toBe(0);
+
+    // Leaving the tab unmounts the graph. Coming back must show the picture that was there, not the
+    // starting ring settled all over again: that is a second full settle every time he looks at his
+    // notes, and the layout he left is the layout he expects to find.
+    await goToSection(page, "Notes");
+    const away = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
+    await goToSection(page, "Graph");
+    await expect(page.locator("canvas")).toBeVisible();
+    await page.waitForTimeout(1000);
+    const back = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
+    expect(back - away, "returning to the graph must not settle the layout again").toBe(0);
   });
 });

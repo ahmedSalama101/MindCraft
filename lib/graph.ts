@@ -24,7 +24,18 @@ import { type Note, findByTitle } from "./notes";
 
 export type GraphNode = { id: string; title: string; x: number; y: number; vx: number; vy: number; deg: number };
 export type GraphEdge = [GraphNode, GraphNode];
-export type GraphModel = { nodes: GraphNode[]; edges: GraphEdge[] };
+export type GraphModel = {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  /** How hot the layout is. 1 is a fresh layout; it decays to `alphaMin` and the caller sets it back to 1
+   *  when something that should move the picture happens (a drag, a new set of notes, a filter change). */
+  alpha?: number;
+};
+
+/** Puts the heat back into a layout that has cooled. */
+export function reheat(model: GraphModel): void {
+  model.alpha = 1;
+}
 
 export type GraphOptions = {
   /** The repulsion constant: force between two nodes is `repulsion / d²`. */
@@ -43,6 +54,17 @@ export type GraphOptions = {
   settleSpeed: number;
   /** How many still frames in a row count as settled. */
   settleFrames: number;
+  /** The fastest a node may move in one frame. Without a ceiling a pile of 2,000 nodes on the first
+   *  frame of a notebook computes a repulsion that launches them, and the layout then oscillates for
+   *  hundreds of frames instead of finding a place. */
+  speedLimit: number;
+  /** How fast the layout cools: every frame the forces are multiplied by a factor that decays towards
+   *  `alphaMin`. This is what makes a large graph stop: the repulsion between 48 neighbours at close
+   *  range is far stronger than any spring, so with a constant force the picture oscillates forever and
+   *  never reports itself settled. Cooling is the standard answer (d3-force does the same) and it is
+   *  reset whenever something the person did should move the layout again. */
+  alphaDecay: number;
+  alphaMin: number;
   /** The most frames one run of the layout may spend. A large graph can jitter just above the settle
    *  speed forever; a picture that is close enough is worth more than a frame budget spent polishing it,
    *  and a drag or a filter change starts the run again. */
@@ -58,8 +80,11 @@ export const GRAPH_DEFAULTS: GraphOptions = {
   springStrength: 0.02,
   damping: 0.82,
   centrePull: 0.004,
-  settleSpeed: 0.08,
-  settleFrames: 4,
+  settleSpeed: 0.3,
+  settleFrames: 6,
+  speedLimit: 12,
+  alphaDecay: 0.96,
+  alphaMin: 0.02,
   maxFrames: 240,
 };
 
@@ -88,8 +113,11 @@ export function buildGraph(notes: Note[]): GraphModel {
 }
 
 export type StepStats = {
-  /** The fastest node after this step, which is how the caller knows the layout has stopped moving. */
+  /** The fastest node after this step. */
   maxSpeed: number;
+  /** The average node's speed after this step, which is what "the picture has stopped moving" means:
+   *  one hot node in a corner is not a layout that is still travelling. */
+  meanSpeed: number;
   /** Candidate nodes looked at for repulsion, summed over every node. */
   scanned: number;
   /** Repellers actually applied, summed over every node. */
@@ -113,6 +141,8 @@ export function stepSimulation(
 ): StepStats {
   const o = { ...GRAPH_DEFAULTS, ...options };
   const { nodes, edges } = model;
+  const alpha = Math.max(o.alphaMin, (model.alpha ?? 1) * o.alphaDecay);
+  model.alpha = alpha;
   const size = o.cutoff;
   const cutoff2 = o.cutoff * o.cutoff;
 
@@ -130,8 +160,12 @@ export function stepSimulation(
   let applied = 0;
   for (let i = 0; i < nodes.length; i++) {
     const a = nodes[i];
-    a.vx -= a.x * o.centrePull;
-    a.vy -= a.y * o.centrePull;
+    // The node under the pointer takes no forces at all, not just no movement: forces it never spends
+    // would still be in its velocity when the drag ends, and the node would shoot off the moment it was
+    // released.
+    if (a === pinned) continue;
+    a.vx -= a.x * o.centrePull * alpha;
+    a.vy -= a.y * o.centrePull * alpha;
     const cx = cellIndex(a.x, size);
     const cy = cellIndex(a.y, size);
     let felt = 0;
@@ -150,7 +184,7 @@ export function stepSimulation(
           const d2 = dx * dx + dy * dy;
           if (d2 > cutoff2) continue;
           const d = Math.sqrt(d2 + 0.01);
-          const f = o.repulsion / (d2 + 0.01);
+          const f = (o.repulsion / (d2 + 0.01)) * alpha;
           a.vx += (dx / d) * f;
           a.vy += (dy / d) * f;
           applied++;
@@ -164,24 +198,32 @@ export function stepSimulation(
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const d = Math.sqrt(dx * dx + dy * dy) || 1;
-    const f = (d - o.springLength) * o.springStrength;
-    a.vx += (dx / d) * f;
-    a.vy += (dy / d) * f;
-    b.vx -= (dx / d) * f;
-    b.vy -= (dy / d) * f;
+    const f = (d - o.springLength) * o.springStrength * alpha;
+    if (a !== pinned) { a.vx += (dx / d) * f; a.vy += (dy / d) * f; }
+    if (b !== pinned) { b.vx -= (dx / d) * f; b.vy -= (dy / d) * f; }
   }
 
   let maxSpeed = 0;
+  let total = 0;
+  let counted = 0;
   for (const n of nodes) {
     if (n === pinned) continue;
     n.vx *= o.damping;
     n.vy *= o.damping;
+    let speed = Math.hypot(n.vx, n.vy);
+    if (speed > o.speedLimit) {
+      const k = o.speedLimit / speed;
+      n.vx *= k;
+      n.vy *= k;
+      speed = o.speedLimit;
+    }
     n.x += n.vx;
     n.y += n.vy;
-    const speed = Math.hypot(n.vx, n.vy);
     if (speed > maxSpeed) maxSpeed = speed;
+    total += speed;
+    counted++;
   }
-  return { maxSpeed, scanned, applied };
+  return { maxSpeed, meanSpeed: counted ? total / counted : 0, scanned, applied };
 }
 
 /** Which nodes get a text label drawn. A label is the expensive part of a frame, and at 2,000 notes most
@@ -202,4 +244,64 @@ export function labelledNodes(nodes: readonly GraphNode[], activeId: string | nu
   }
   if (activeId) out.add(activeId);
   return out;
+}
+
+/** Where the nodes ended up last time.
+ *
+ *  The graph is unmounted whenever the person leaves the tab, so without this every return rebuilt the
+ *  ring from the notes and settled it again: the picture you left was never the picture you came back
+ *  to. One cache, keyed by the graph itself, is enough - there is one graph.
+ */
+type CachedLayout = { key: string; positions: Map<string, { x: number; y: number }> };
+let cachedLayout: CachedLayout | null = null;
+
+/** A cheap, stable signature of the graph: which notes are in it and which of them are linked. Anything
+ *  that changes the layout's answer changes the signature, and the cached positions are not used. */
+export function layoutKey(model: GraphModel): string {
+  let hash = 2166136261;
+  const mix = (v: number) => {
+    hash ^= v;
+    hash = Math.imul(hash, 16777619);
+  };
+  const ids = model.nodes.map((n) => n.id).sort();
+  for (const id of ids) {
+    for (let i = 0; i < id.length; i++) mix(id.charCodeAt(i));
+    mix(0);
+  }
+  for (const [a, b] of model.edges) {
+    for (let i = 0; i < a.id.length; i++) mix(a.id.charCodeAt(i));
+    mix(0);
+    for (let i = 0; i < b.id.length; i++) mix(b.id.charCodeAt(i));
+    mix(0);
+  }
+  return `${model.nodes.length}:${model.edges.length}:${hash >>> 0}`;
+}
+
+/** Remembers where every node is, for the next mount. */
+export function cacheLayout(model: GraphModel): void {
+  cachedLayout = { key: layoutKey(model), positions: new Map(model.nodes.map((n) => [n.id, { x: n.x, y: n.y }])) };
+}
+
+/** Puts the last layout back when this is the same graph. Returns true when every node came back, which
+ *  means the picture is already settled and the caller can draw it once instead of simulating it again. */
+export function restoreLayout(model: GraphModel): boolean {
+  const cached = cachedLayout;
+  if (!cached || cached.key !== layoutKey(model)) return false;
+  let restored = 0;
+  for (const n of model.nodes) {
+    const p = cached.positions.get(n.id);
+    if (!p) continue;
+    n.x = p.x;
+    n.y = p.y;
+    n.vx = 0;
+    n.vy = 0;
+    restored++;
+  }
+  model.alpha = 0;
+  return restored === model.nodes.length;
+}
+
+/** For tests and for a device that is starting over. */
+export function forgetLayout(): void {
+  cachedLayout = null;
 }
