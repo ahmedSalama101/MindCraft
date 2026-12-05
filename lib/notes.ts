@@ -27,6 +27,15 @@ export function uniqueTitle(notes: Note[], base: string) {
   return t;
 }
 
+const DEFAULT_TITLE = /^Untitled(?: \d+)?$/;
+
+/** A brand-new note is stored as "Untitled" (or "Untitled 2") with the heading seeded from that title. That
+ *  name is a placeholder, not something the user wrote: the editor opens with an empty field so typing a
+ *  title replaces it instead of appending to it, and blurring an empty field keeps the stored name. */
+export function editableTitle(title: string, content: string): string {
+  return DEFAULT_TITLE.test(title) && content === `# ${title}\n\n` ? "" : title;
+}
+
 export function snippet(content: string, q: string, len = 90) {
   const i = content.toLowerCase().indexOf(q.toLowerCase());
   const start = Math.max(0, i - 25);

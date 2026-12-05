@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  backlinks, extractLinks, findByTitle, migrateBrand, safeFileName, sanitizeFolders, sanitizeNotes, snippet, uid, uniqueTitle,
+  backlinks, editableTitle, extractLinks, findByTitle, migrateBrand, safeFileName, sanitizeFolders, sanitizeNotes, snippet, uid, uniqueTitle,
   type Note,
 } from "./notes";
 
@@ -179,5 +179,17 @@ describe("migrateBrand", () => {
   it("does nothing when there is no old note", () => {
     const notes = [mk({ id: "aaaa1111", title: "Ideas" })];
     expect(migrateBrand(notes)).toBe(notes);
+  });
+});
+
+describe("new note title", () => {
+  it("opens a fresh note with an empty field, so a typed title replaces the placeholder", () => {
+    expect(editableTitle("Untitled", "# Untitled\n\n")).toBe("");
+    expect(editableTitle("Untitled 2", "# Untitled 2\n\n")).toBe("");
+  });
+
+  it("keeps a title the user actually wrote", () => {
+    expect(editableTitle("Shopping", "# Shopping\n\n")).toBe("Shopping");
+    expect(editableTitle("Untitled", "# Untitled\n\nfirst line the user typed")).toBe("Untitled");
   });
 });
