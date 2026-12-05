@@ -723,15 +723,17 @@ export default function App() {
       </nav>
 
       <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:border-r md:border-line ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
-        <div className="safe-t flex items-center justify-between px-4 pb-2 pt-4">
-          <div className="flex items-baseline gap-2">
-            <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent-ink">Craft</span></h1>
-            <SaveStatus state={save} />
-          </div>
-          <div className="flex gap-1">
-            <button onClick={() => setPalette(true)} aria-label="Command palette" className="rounded-md border border-line-strong bg-panel px-3 py-2 text-sm active:bg-line">⌘K</button>
-            <button onClick={newFolder} aria-label="New folder" className="rounded-md border border-line-strong bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
-            <button onClick={() => create()} aria-label="New note" className="rounded-md border border-on-accent bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
+        <div className="safe-t flex items-center justify-between gap-3 px-4 pb-2 pt-4">
+          {/* The lockup is the delivered 127x26 artwork, drawn at 24px high (117 wide). The wordmark is
+              outlined in the file, so it is an image, not text: the heading stays as an sr-only h1 and the
+              images are decorative. Two files, one per theme, because the mark's hue is not a token. */}
+          <h1 className="sr-only">MindCraft</h1>
+          <img src={`${base}/brand/mindcraft-logo-dark.svg`} alt="" width={117} height={24} className="brand-dark h-6 w-auto" />
+          <img src={`${base}/brand/mindcraft-logo-light.svg`} alt="" width={117} height={24} className="brand-light h-6 w-auto" />
+          <div className="flex shrink-0 gap-1.5">
+            <button onClick={() => setPalette(true)} aria-label="Command palette" title="Command palette (⌘K)" className="hdr-btn ghost text-dim"><span aria-hidden="true" className="text-sm leading-none">⌘</span></button>
+            <button onClick={newFolder} aria-label="New folder" title="New folder" className="hdr-btn ghost text-dim"><Icon name="folder" size={18} /></button>
+            <button onClick={() => create()} aria-label="New note" title="New note" className="hdr-btn filled text-black"><Icon name="plus" size={18} /></button>
           </div>
         </div>
         {tab === "search" ? searchPane : <div className="flex min-h-0 flex-1 flex-col">{filteredTree}{tagsPane}</div>}
@@ -761,7 +763,7 @@ export default function App() {
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
           <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
-            onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
+            onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)} save={save}
             onRun={runCommand} onReplaceAcross={replaceAcross}
             cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(f) => attachTo(active.id, f)} />
         ) : (

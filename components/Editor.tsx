@@ -11,6 +11,8 @@ import { recordRevision } from "@/lib/revisions";
 import FindBar from "./FindBar";
 import { resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
+import { SaveStatus } from "./SaveStatus";
+import type { SaveState } from "@/lib/store";
 
 type Props = {
   note: Note; notes: Note[]; folders: string[];
@@ -34,6 +36,8 @@ type Props = {
   /** Runs a command through the command layer, for the find bar's replaces. Optional for the same reason
    *  the one above is: without it the bar still works, and it says so by not offering the command path. */
   onRun?: (call: CommandCall) => void;
+  /** The save state lives next to the title it describes, not in the sidebar header. */
+  save: SaveState;
 };
 
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
@@ -44,7 +48,7 @@ function Btn({ children, onClick, label }: { children: React.ReactNode; onClick:
   );
 }
 
-export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun }: Props) {
+export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, save }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
@@ -164,6 +168,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
           className="min-w-[6rem] flex-1 bg-transparent px-2 text-lg font-semibold outline-none"
         />
+        <SaveStatus state={save} />
         <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="min-h-11 shrink-0 rounded-md border border-line-strong bg-panel px-2 py-2 text-sm active:bg-line md:px-3">{mode === "edit" ? "Read" : "Edit"}</button>
         <button onClick={() => setAi(true)} aria-label="AI" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-line-strong bg-panel px-2 py-2 text-sm text-accent-ink active:bg-line md:px-3"><Icon name="ai" size={20} /></button>
         <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`min-h-11 shrink-0 rounded-md border border-line-strong px-2 py-2 text-sm active:bg-line md:px-3 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>

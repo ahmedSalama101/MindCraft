@@ -211,3 +211,22 @@ body :focus-visible {
 .prose-md th, .prose-md td { border: 1px solid rgb(var(--hair)); padding: .35rem .6rem; }
 .prose-md img { max-width: 100%; border-radius: 6px; }
 .prose-md .tag { color: rgb(var(--accent-ink)); font-weight: 500; }
+
+/* ---- App header: the lockup and its three actions (brand §8, §10) ----------------------------
+   The lockup files carry the mark's own hue (lime on dark, olive on light), which is not a token,
+   so the two delivered files swap by theme here rather than by inlining colour into a component. */
+.brand-light { display: none; }
+.light .brand-dark { display: none; }
+.light .brand-light { display: block; }
+
+/* 32px on a fine pointer, 44px where the pointer is coarse: WCAG 2.2's floor is 24x24 (2.5.8) and
+   the 44px figure is the touch floor (2.5.5 AAA, Apple's HIG), not the mouse one. */
+.hdr-btn { display: inline-flex; align-items: center; justify-content: center; inline-size: 32px; block-size: 32px; border-radius: 6px; border: 1px solid transparent; }
+@media (pointer: coarse) { .hdr-btn { inline-size: 44px; block-size: 44px; } }
+/* A control's edge comes from a line, not a fill (§4 rule 7); ghost means no fill, not no edge. */
+.hdr-btn.ghost { background: transparent; border-color: rgb(var(--line-strong)); }
+/* A filled control is its own edge: the border is the label's colour, so the lime keeps a boundary
+   against the light page where the fill alone measures 1.50. */
+.hdr-btn.filled { background: rgb(var(--accent)); border-color: rgb(var(--on-accent)); color: rgb(var(--on-accent)); }
+.hdr-btn:active { background: rgb(var(--line)); }
+.hdr-btn.filled:active { background: rgb(var(--accent)); filter: brightness(.94); }
