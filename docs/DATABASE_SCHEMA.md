@@ -1,6 +1,6 @@
 # MindCraft Data Model
 
-Status: draft v0.1 (2026-12-04). Phase 1 schema, Postgres 16 with pgvector. **[PLANNED]** unless marked **[EXISTS]**, which refers to the browser schema in section 1.
+Status: draft v0.2 (2026-12-05). Section 1 is the browser schema and **[EXISTS]**. The Postgres schema in the rest of this file is written as eight Alembic migrations (`services/api/migrations/versions/0001`-`0008`) and applied by the API tests, by the compose job in CI, and by the deployed service, whose health endpoint reports migration `0008_tag_corrections`. **[PLANNED]** marks what no migration creates: the pgvector image is in use, but there is no `vector` column and no extension created yet.
 
 Rules applied throughout:
 - Every table has `id uuid primary key default gen_random_uuid()`.
