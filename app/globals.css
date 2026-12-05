@@ -69,8 +69,42 @@
   --hair: 222 217 204;
 }
 
+/* Type. The families are named here so the day the woff2 files land, the only change is the @font-face
+   block: Manrope for Latin, IBM Plex Sans Arabic for Arabic, and today's system stack still underneath
+   both. Nothing is downloaded from a third party; CSP stays font-src 'self'. */
+:root {
+  --font-latin: Manrope, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-arabic: "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+
+  /* The scale, as tokens rather than arbitrary values. Sizes only: a component that needs a line height
+     says which one, so Arabic can take 1.8 while Latin body takes 1.6. */
+  --text-micro: 11.5px;
+  --text-caption: 12px;
+  --text-ui: 13px;
+  --text-body: 16px;
+  --text-title: 19px;
+  --text-h2: 24px;
+  --text-h1: 29px;
+  --leading-body: 1.6;
+  --leading-arabic: 1.8;
+
+  /* The approved Arabic step: +1px at body sizes, so 17px Arabic reads at the same size as 16px Latin.
+     Applied by the rule below, never per component. */
+  --arabic-step: 1px;
+}
+
+/* Arabic text takes the Arabic face and one documented step. It keys on lang="ar" (or the lang-ar
+   class for a block that cannot carry the attribute), and nothing in the app sets either yet: this is
+   the hook the component pass will use, and until then it matches nothing. A nested Arabic block must
+   not compound the step, so the rule is one level deep. */
+:lang(ar):not(:lang(ar) :lang(ar)), .lang-ar:not(.lang-ar .lang-ar) {
+  font-family: var(--font-arabic), var(--font-latin);
+  font-size: calc(1em + var(--arabic-step));
+  line-height: var(--leading-arabic);
+}
+
 html, body { height: 100%; background: rgb(var(--bg)); color: rgb(var(--ink)); overscroll-behavior: none; }
-body { -webkit-tap-highlight-color: transparent; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { -webkit-tap-highlight-color: transparent; font-family: var(--font-latin); }
 .safe-b { padding-bottom: env(safe-area-inset-bottom); }
 .safe-t { padding-top: env(safe-area-inset-top); }
 button { touch-action: manipulation; }
