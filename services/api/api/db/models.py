@@ -106,6 +106,24 @@ class Tag(Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class TagCorrection(Base):
+    """A rename (old -> new) or a deletion (new is null), applied after derivation and before note_tags.
+
+    Without this a body edit re-derives the old hashtag and the tag comes back, so a rename or
+    delete only lasted until the next save.
+    """
+
+    __tablename__ = "tag_corrections"
+    __table_args__ = (UniqueConstraint("workspace_id", "old_name", name="tag_corrections_ws_old_key"),)
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    old_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    new_name: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class OrphanedFile(Base):
     """Bytes whose rows are gone but whose delete failed. A sweeper retries these; nothing reads them."""
 

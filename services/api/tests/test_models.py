@@ -17,6 +17,7 @@ EXPECTED_TABLES = {
     "collections",
     "note_collections",
     "orphaned_files",
+    "tag_corrections",
 }
 
 

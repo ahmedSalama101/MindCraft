@@ -10,7 +10,7 @@ import uuid
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from api.db.models import Link, Note, NoteTag, Tag
+from api.db.models import Link, Note, NoteTag, Tag, TagCorrection
 from api.services.markup import clean_explicit_tags, extract_links, extract_tags
 
 
@@ -24,9 +24,37 @@ def _tag_id(session: Session, workspace_id: uuid.UUID, name: str) -> uuid.UUID:
     return tag.id
 
 
+def apply_tag_corrections(session: Session, workspace_id: uuid.UUID, names: list[str]) -> list[str]:
+    """A rename or delete recorded in tag_corrections wins over what the body says, every time."""
+    rows = session.scalars(select(TagCorrection).where(TagCorrection.workspace_id == workspace_id)).all()
+    if not rows:
+        return names
+    rename = {row.old_name: row.new_name for row in rows}
+    corrected: list[str] = []
+    for original in names:
+        current: str | None = original
+        seen = 0
+        while current in rename and seen < 10:
+            current = rename[current]
+            seen += 1
+            if current is None:
+                break
+        if current is None:
+            continue
+        corrected.append(current)
+    return list(dict.fromkeys(corrected))
+
+
 def sync_tags(session: Session, note: Note) -> list[str]:
-    """note_tags becomes derived-from-body plus explicitly assigned tags. Nothing else changes."""
-    desired = list(dict.fromkeys(extract_tags(note.body) + clean_explicit_tags(note.tags)))
+    """note_tags becomes derived-from-body plus explicitly assigned tags, then corrections apply."""
+    explicit = clean_explicit_tags(note.tags)
+    derived = list(dict.fromkeys(extract_tags(note.body) + explicit))
+    desired = apply_tag_corrections(session, note.workspace_id, derived)
+    # notes.tags stays the explicit list: writing derived tags back would make a body-only tag
+    # impossible to remove by editing the body. Corrections apply to it, so a rename sticks.
+    corrected_explicit = apply_tag_corrections(session, note.workspace_id, explicit)
+    if corrected_explicit != list(note.tags or []):
+        note.tags = corrected_explicit
     current = set(session.scalars(select(Tag.name).join(NoteTag, NoteTag.tag_id == Tag.id).where(NoteTag.note_id == note.id)))
     wanted = set(desired)
 
