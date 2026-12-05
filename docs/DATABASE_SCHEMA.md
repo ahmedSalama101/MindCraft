@@ -16,7 +16,8 @@ Rules applied throughout:
 
 | Store | Key | Shape |
 | --- | --- | --- |
-| IndexedDB | `mindcraft` / `docs`, key `workspace` | `{ notes: Note[], folders: string[] }`, `Note = { id, title, folder, content, created, updated }` |
+| IndexedDB | `mindcraft` / `docs`, key `workspace` | `{ notes: Note[], folders: string[] }`, `Note = { id, title, folder, content, created, updated, deletedAt?, importedFrom?, importedHash?, importedLength? }`. A trashed note stays in this array with `deletedAt` set |
+| IndexedDB | `mindcraft` / `docs`, key `revisions:<note id>` | one note's version history: `{schemaVersion, noteId, revisions: [{at, title, content, folder}]}`, newest 20 kept |
 | IndexedDB | `mindcraft` / `docs`, key `ai` | `{ provider, model, apiKey, baseUrl }`, device only |
 | sessionStorage | `mindcraft:ai:v1` | the same config when "remember" is off, this session only |
 | localStorage | `mindcraft:theme` | `light` or `dark`, read before the first paint |
@@ -337,7 +338,7 @@ create index audit_ws_time on audit_logs (workspace_id, created_at desc);
 - Migrations: Alembic, one revision per change, forward-only in production, every revision tested against an empty database and against the previous revision's data.
 - Seeds: a `seed` script creates one user, one workspace and three notes for development only, never on start in production.
 - Backup: `pg_dump --format=custom` plus the attachment storage directory. Restore is documented and tested in DEPLOYMENT.md.
-- Retention: soft-deleted rows purge after 30 days by a scheduled job; audit logs keep 180 days.
+- Retention: nothing is pruned automatically today. A soft-deleted note stays in the browser record until the trash is emptied in the app, which is a separate action behind two confirmations. On the server there is no scheduled job and no worker, so soft-deleted rows are never purged, and `audit_logs` rows are never pruned either (see `services/api/docs/AUDIT.md`). A retention window is a decision nobody has made yet, so this document states none.
 
 ## 10. Deliberate omissions
 

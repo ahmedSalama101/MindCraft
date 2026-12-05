@@ -17,6 +17,8 @@ identifiers, roles and field names only: no note bodies, file bytes, passwords o
 | `attachment.upload`, `attachment.delete`, `attachment.purge` | Files leaving the workspace; filename and size identify the file without keeping its bytes. |
 | `workspace.import` | One request that can create many notes and attachments; counts are recorded. |
 | `tag.create`, `tag.rename`, `tag.delete` | A rename or delete rewrites every note carrying the tag, so one entry explains a wide diff. |
+| `collection.create`, `collection.update`, `collection.delete` | A grouping that holds notes and child collections. Deleting one removes the grouping and its children, never the notes. |
+| `collection.note_add`, `collection.note_remove` | Membership changes: what a person sees inside a collection, with the note itself untouched. |
 
 ## What is deliberately not recorded
 
