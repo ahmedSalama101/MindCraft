@@ -1,0 +1,59 @@
+{
+  "app": "mindcraft",
+  "version": 3,
+  "exported": "2026-12-05T10:00:00.000Z",
+  "notes": [
+    {
+      "id": "abc12345",
+      "title": "Groceries",
+      "folder": "home",
+      "content": "milk #errand and a photo\n![](attach:file0001)\n",
+      "created": 1764892800000,
+      "updated": 1764896400000
+    },
+    {
+      "id": "def45678",
+      "title": "Reading list",
+      "folder": "",
+      "content": "# Reading list\n\n- [[Groceries]]\n",
+      "created": 1764800000000,
+      "updated": 1764800000000
+    }
+  ],
+  "folders": [
+    "home"
+  ],
+  "files": [
+    {
+      "id": "file0001",
+      "name": "photo.png",
+      "type": "image/png",
+      "size": 72,
+      "data": "iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  ],
+  "revisions": {
+    "abc12345": [
+      {
+        "at": 1764893000000,
+        "title": "Groceries",
+        "content": "milk\n",
+        "folder": "home"
+      },
+      {
+        "at": 1764894000000,
+        "title": "Groceries",
+        "content": "milk #errand\n",
+        "folder": "home"
+      }
+    ],
+    "def45678": [
+      {
+        "at": 1764700000000,
+        "title": "Reading list",
+        "content": "# Reading list\n",
+        "folder": ""
+      }
+    ]
+  }
+}

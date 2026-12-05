@@ -1,9 +1,15 @@
 """The PWA backup format, read and written by the server.
 
-The app's own export (lib/backup.ts) is the contract: `{app: "mindcraft", version: 2, exported,
-notes, folders, files}`, where a note is `{id, title, folder, content, created, updated}` in epoch
+The app's own export (lib/backup.ts) is the contract: `{app: "mindcraft", version, exported, notes,
+folders, files}`, where a note is `{id, title, folder, content, created, updated}` in epoch
 milliseconds and a file is `{id, name, type, size, data}` with base64 bytes. A note body refers to
 an attachment as `attach:<file id>`, so file ids survive the round trip.
+
+The app writes version 4 today: version 3 added `revisions` (the device's local version history, keyed
+by note id) and version 4 added `settings` (the device's preferences). This server stores neither yet -
+storing them is a product decision, not a parsing one - so an import reads them only far enough to say
+what it did not keep, in `revisions_not_imported`, `settings_not_imported` and `not_imported`. A field
+this server does not store must never be dropped silently.
 
 Import is idempotent by note id: the PWA id is kept as `external_id`, so importing the same backup
 twice updates notes instead of duplicating them.
@@ -25,7 +31,9 @@ from api.services.storage import StorageError, put_bytes, read_bytes, sha256_of
 
 BACKUP_APP = "mindcraft"
 BACKUP_VERSION = 2
-SUPPORTED_VERSIONS = (1, 2)
+# Versions 3 and 4 carry two fields this server does not store yet (see the module docstring). They are
+# accepted so a backup taken on a phone imports here at all; the import says what it left behind.
+SUPPORTED_VERSIONS = (1, 2, 3, 4)
 MAX_IMPORT_BYTES = 300 * 1024 * 1024
 MAX_NOTES = 20_000
 MAX_FILES = 5_000
@@ -157,6 +165,31 @@ def _decode_file(raw: object, index: int) -> tuple[str, str, str, bytes] | None:
     return file_id.strip()[:200], clean_filename(name), detected, decoded
 
 
+def not_imported_report(payload: dict) -> dict:
+    """What the file carried that this server does not store, said in the import's own response.
+
+    Counted from the payload rather than assumed from the version number: a version 4 file written by a
+    device with no history and default preferences carries both fields and nothing in them, and reporting
+    "version history" there would be a claim about a file that has none. A field that is present but not
+    the shape this server expects is still counted as something not kept, never as something kept.
+    """
+    revisions = payload.get("revisions")
+    revisions_not_imported = 0
+    if isinstance(revisions, dict):
+        revisions_not_imported = sum(len(entries) for entries in revisions.values() if isinstance(entries, list))
+    settings_not_imported = isinstance(payload.get("settings"), dict)
+    not_imported: list[str] = []
+    if revisions_not_imported:
+        not_imported.append("version history")
+    if settings_not_imported:
+        not_imported.append("preferences")
+    return {
+        "revisions_not_imported": revisions_not_imported,
+        "settings_not_imported": settings_not_imported,
+        "not_imported": not_imported,
+    }
+
+
 def import_backup(session: Session, workspace: Workspace, payload: object) -> dict:
     if not isinstance(payload, dict):
         raise Invalid("The backup is not a JSON object")
@@ -259,6 +292,8 @@ def import_backup(session: Session, workspace: Workspace, payload: object) -> di
             )
         )
         stats["attachments_created"] += 1
+
+    stats.update(not_imported_report(payload))
 
     session.commit()
     return stats
