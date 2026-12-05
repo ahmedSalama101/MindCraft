@@ -15,14 +15,27 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseQuery } from "./search";
+import { parseQuery, runSearch } from "./search";
+import type { Note } from "./notes";
 
 type ParseCase = { id: string; query: string; expect: { text: string; tags: string[]; paths: string[] } };
-type Corpus = { parseCases: ParseCase[] };
+type Doc = { id: string; title: string; content: string; folder: string };
+type MatchCase = { id: string; query: string; expectIds: string[] };
+type Corpus = { parseCases: ParseCase[]; matchCases: MatchCase[]; documents: Doc[] };
 
 // Read from the project root rather than import.meta.url: the tests run in jsdom, where import.meta.url
 // is not a file URL. Vitest runs with the project root as the working directory.
 const corpus = JSON.parse(readFileSync(join(process.cwd(), "docs", "query-corpus.json"), "utf8")) as Corpus;
+/** The corpus documents, as notes the search can run over. The corpus ids are the note ids, so a failing
+ *  assertion reads the way the corpus reads. */
+const notes: Note[] = corpus.documents.map((d) => ({
+  id: d.id, title: d.title, content: d.content, folder: d.folder, created: 1, updated: 1,
+}));
+const matchCase = (id: string): MatchCase => {
+  const found = corpus.matchCases.find((c) => c.id === id);
+  if (!found) throw new Error(`the corpus has no match case called "${id}"`);
+  return found;
+};
 const parseCase = (id: string): ParseCase => {
   const found = corpus.parseCases.find((c) => c.id === id);
   if (!found) throw new Error(`the corpus has no parse case called "${id}"`);
@@ -44,5 +57,12 @@ describe("query corpus: parse cases", () => {
     expect(p.paths).toEqual(c.expect.paths);
     expect(p.words).toEqual([]);
     expect(p.tags).toEqual([]);
+  });
+});
+
+describe("query corpus: match cases", () => {
+  it("plural-query-matches-singular: a plural query finds the singular word", () => {
+    const c = matchCase("plural-query-matches-singular");
+    expect(runSearch(notes, c.query).map((n) => n.id).sort()).toEqual([...c.expectIds].sort());
   });
 });

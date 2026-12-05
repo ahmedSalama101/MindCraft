@@ -33,6 +33,20 @@ export function parseQuery(q: string): Query {
   return { words, exact, tags, paths };
 }
 
+/** The words a piece of text is made of, so a query word is compared to whole words instead of to any
+ *  run of characters inside them. Splitting on everything that is not a letter or a digit keeps Arabic,
+ *  accents and `#tag` usable without a table of separators. */
+const wordTokens = (text: string) => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** The one English rule the client carries: a trailing plural `s` does not make a different word.
+ *
+ *  This is not a stemmer and does not pretend to be one. It is here because the query corpus pins one
+ *  plural case (`plural-query-matches-singular`: "meetings" must find "meeting"), and because the two
+ *  rules that matter for that case are "strip one trailing s" and "leave `ss` alone", which is a rule a
+ *  reader can check. A real stemmer lives in the API, which is the engine the corpus was measured on;
+ *  `stem-query-matches` ("meet" finds "meeting") still fails here, and the test file says so. */
+const pluralStem = (word: string) => (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word);
+
 export function runSearch(notes: Note[], q: string): Note[] {
   const p = parseQuery(q);
   if (!p.words.length && !p.exact.length && !p.tags.length && !p.paths.length) return [];
@@ -46,7 +60,13 @@ export function runSearch(notes: Note[], q: string): Note[] {
       const path = f.toLowerCase();
       return folder === path || folder.startsWith(path + "/");
     })) return false;
-    for (const w of p.words) if (!title.includes(w) && !body.includes(w) && !folder.includes(w)) return false;
+    const bodyWords = wordTokens(body);
+    for (const w of p.words) {
+      // A query word matches a whole body word, or the same body word with the plural s on either side.
+      const stem = pluralStem(w);
+      const hit = title.includes(w) || folder.includes(w) || bodyWords.some((t) => pluralStem(t) === stem);
+      if (!hit) return false;
+    }
     for (const e of p.exact) if (!title.includes(e) && !body.includes(e)) return false;
     return true;
   });
