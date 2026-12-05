@@ -21,8 +21,10 @@ phone browser
   +-- Next.js static export (app/, components/, lib/)          [EXISTS]
         +-- IndexedDB     mindcraft/docs/workspace  notes and folders
         +-- IndexedDB     mindcraft/docs/ai         provider + key (never leaves the device)
+        +-- IndexedDB     mindcraft/settings/prefs  the device's preferences, one record, rev-checked
         +-- IndexedDB     mindcraft-files           attachment bytes
-        +-- localStorage  mindcraft:theme           light or dark, read before the first paint
+        +-- localStorage  mindcraft:prefs           paint-critical preferences, read before the first paint
+        +-- localStorage  mindcraft:theme           what older builds wrote; only a fallback now
         +-- sessionStorage mindcraft:ai:v1          a key kept for this session only
         +-- service worker public/sw.js    offline app shell
         +-- direct HTTPS to the model provider the user chose
