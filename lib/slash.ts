@@ -1,0 +1,101 @@
+/** The `/` menu: the toolbar's own actions, reachable by typing instead of hunting a row of buttons on a
+ *  phone. The registry behind the command palette is not the source here: those commands act on notes and
+ *  folders, while these act on the text at the caret, and a menu that offered "Move to Trash" beside
+ *  "Heading" would be a menu nobody trusts. What it shares with the toolbar is the insertion itself.
+ *
+ *  Nothing in here touches the DOM or React: what counts as a command being typed, and which commands match
+ *  a query, are pure functions so a test can pin them without a browser.
+ */
+
+export type SlashQuery = {
+  /** Where the `/` sits: the start of the caret's line. Everything from here to the caret is the query. */
+  start: number;
+  /** What has been typed after the `/`. */
+  query: string;
+};
+
+/** The command being typed at the caret, or null.
+ *
+ *  Only at the start of a line: a `/` inside a sentence is a date, a fraction or a path, and taking that
+ *  over would be the menu interrupting. Only one `/`: a second one means the person is typing something
+ *  else, and the menu closes rather than swallowing it.
+ */
+export function slashAt(text: string, caret: number): SlashQuery | null {
+  const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
+  const head = text.slice(lineStart, caret);
+  if (!head.startsWith("/")) return null;
+  const rest = head.slice(1);
+  if (rest.includes("/")) return null;
+  return { start: lineStart, query: rest };
+}
+
+export type SlashInsert =
+  /** A prefix on the caret's own line, the way the toolbar's Heading and List buttons work. */
+  | { kind: "line"; prefix: string }
+  /** Text wrapped around the selection, with the caret left inside it. */
+  | { kind: "wrap"; left: string; right: string; placeholder?: string }
+  /** A block of text that replaces the query, with the caret left at `caretOffset` into it. */
+  | { kind: "block"; text: string; caretOffset: number };
+
+export type SlashItem = {
+  id: string;
+  /** What the row says. */
+  label: string;
+  /** What it will insert, shown beside the label, because "Heading" alone does not say `##`. */
+  hint: string;
+  /** Extra words the query may match, so `/ul` finds the bullet list. */
+  keywords: string;
+  insert: SlashInsert;
+};
+
+export const SLASH_ITEMS: SlashItem[] = [
+  { id: "heading", label: "Heading", hint: "## ", keywords: "h2 title section", insert: { kind: "line", prefix: "## " } },
+  { id: "subheading", label: "Subheading", hint: "### ", keywords: "h3 section", insert: { kind: "line", prefix: "### " } },
+  { id: "bullet", label: "Bullet list", hint: "- ", keywords: "ul unordered point", insert: { kind: "line", prefix: "- " } },
+  { id: "number", label: "Numbered list", hint: "1. ", keywords: "ol ordered step", insert: { kind: "line", prefix: "1. " } },
+  { id: "task", label: "Task", hint: "- [ ] ", keywords: "todo checkbox check", insert: { kind: "line", prefix: "- [ ] " } },
+  { id: "quote", label: "Quote", hint: "> ", keywords: "blockquote cite", insert: { kind: "line", prefix: "> " } },
+  { id: "code", label: "Code block", hint: "```", keywords: "fence snippet", insert: { kind: "block", text: "```\n\n```", caretOffset: 4 } },
+  { id: "table", label: "Table", hint: "2 x 2", keywords: "grid rows columns", insert: { kind: "block", text: "| | |\n| --- | --- |\n| | |", caretOffset: 2 } },
+  { id: "divider", label: "Divider", hint: "---", keywords: "rule line horizontal", insert: { kind: "block", text: "---", caretOffset: 3 } },
+  { id: "link", label: "Link to a note", hint: "[[ ]]", keywords: "wiki internal", insert: { kind: "wrap", left: "[[", right: "]]" } },
+  { id: "bold", label: "Bold", hint: "** **", keywords: "strong", insert: { kind: "wrap", left: "**", right: "**", placeholder: "bold" } },
+  { id: "italic", label: "Italic", hint: "* *", keywords: "em", insert: { kind: "wrap", left: "*", right: "*", placeholder: "italic" } },
+];
+
+/** The rows a query matches, in the order above. An empty query matches everything: `/` alone is how the
+ *  person asks to see the list. */
+export function slashItems(query: string, items: readonly SlashItem[] = SLASH_ITEMS): SlashItem[] {
+  // Word prefixes, and a substring only from three characters on: `/ul` has to find the bullet list and not
+  // the divider, whose keywords contain "rule", while `/head` still has to find the subheading. Every word
+  // of the query has to find a word of its own, so `/code block` works too.
+  const words = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length) return [...items];
+  return items.filter((item) => {
+    const own = (item.label + " " + item.keywords).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    return words.every((w) => own.some((o) => o.startsWith(w) || (w.length >= 3 && o.includes(w))));
+  });
+}
+
+/** The text and caret that replacing `slash` with `item` produces. Pure, so the awkward part - what happens
+ *  to the query the person typed - is a value a test can check rather than a DOM assertion. */
+export function applySlash(
+  text: string,
+  caret: number,
+  slash: SlashQuery,
+  item: SlashItem,
+): { text: string; caret: number } {
+  const before = text.slice(0, slash.start);
+  const after = text.slice(caret);
+  if (item.insert.kind === "line") {
+    const { prefix } = item.insert;
+    // The line's own prefix replaces the query: `##` typed at the start of a line leaves `## `, not `## /`.
+    return { text: before + prefix + after, caret: slash.start + prefix.length };
+  }
+  if (item.insert.kind === "wrap") {
+    const { left, right, placeholder = "" } = item.insert;
+    return { text: before + left + placeholder + right + after, caret: slash.start + left.length + placeholder.length };
+  }
+  const { text: block, caretOffset } = item.insert;
+  return { text: before + block + after, caret: slash.start + caretOffset };
+}

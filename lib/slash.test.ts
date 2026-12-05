@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "./slash";
+
+const heading = SLASH_ITEMS.find((i) => i.id === "heading")!;
+const task = SLASH_ITEMS.find((i) => i.id === "task")!;
+const code = SLASH_ITEMS.find((i) => i.id === "code")!;
+const link = SLASH_ITEMS.find((i) => i.id === "link")!;
+
+describe("when the slash menu is open", () => {
+  it("opens on a slash at the start of a line", () => {
+    expect(slashAt("/", 1)).toEqual({ start: 0, query: "" });
+    expect(slashAt("text\n/head", 10)).toEqual({ start: 5, query: "head" });
+  });
+
+  it("stays shut inside a sentence, where a slash is a date, a fraction or a path", () => {
+    expect(slashAt("12/12/2026", 10)).toBeNull();
+    expect(slashAt("and/or", 7)).toBeNull();
+    expect(slashAt("  /indented", 11)).toBeNull();
+  });
+
+  it("shuts again on a second slash, so typing a path is not swallowed", () => {
+    expect(slashAt("//", 2)).toBeNull();
+    expect(slashAt("/a/b", 4)).toBeNull();
+  });
+});
+
+describe("which commands a query offers", () => {
+  it("offers everything for a bare slash, in one stable order", () => {
+    expect(slashItems("").map((i) => i.id)).toEqual(SLASH_ITEMS.map((i) => i.id));
+  });
+
+  it("filters on the label and on the words people actually type", () => {
+    expect(slashItems("head").map((i) => i.id)).toEqual(["heading", "subheading"]);
+    expect(slashItems("todo").map((i) => i.id)).toEqual(["task"]);
+    expect(slashItems("ul").map((i) => i.id)).toEqual(["bullet"]);
+    expect(slashItems("zzz")).toEqual([]);
+  });
+});
+
+describe("what choosing a command does to the text", () => {
+  it("replaces the query with a line prefix, not with itself plus the prefix", () => {
+    // `/head` then Heading must leave `## `, not `## /head`.
+    const text = "a\n/head";
+    const result = applySlash(text, 7, slashAt(text, 7)!, heading);
+    expect(result.text).toBe("a\n## ");
+    expect(result.caret).toBe(5);
+  });
+
+  it("leaves the rest of the note alone", () => {
+    const text = "/task\nbelow";
+    const result = applySlash(text, 5, slashAt(text, 5)!, task);
+    expect(result.text).toBe("- [ ] \nbelow");
+    expect(result.caret).toBe(6);
+  });
+
+  it("puts the caret inside a block, so the person types where they meant to", () => {
+    const text = "/code";
+    const result = applySlash(text, 5, slashAt(text, 5)!, code);
+    expect(result.text).toBe("```\n\n```");
+    // Between the fences, on the blank line.
+    expect(result.text.slice(0, result.caret)).toBe("```\n");
+  });
+
+  it("wraps with the caret between the brackets", () => {
+    const text = "/link";
+    const result = applySlash(text, 5, slashAt(text, 5)!, link);
+    expect(result.text).toBe("[[]]");
+    expect(result.caret).toBe(2);
+  });
+});

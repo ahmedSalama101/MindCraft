@@ -1,0 +1,71 @@
+import { expect, test } from "@playwright/test";
+import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace } from "./helpers";
+
+/**
+ * The `/` menu is how the toolbar's actions are reachable on a phone without scrolling a row of buttons.
+ *
+ * The two things it must never do: open in the middle of a sentence, where a slash is a date or a path, and
+ * leave the query it was opened with in the note. Both are asserted here, because both are invisible in a
+ * unit test of the filter alone.
+ */
+test.describe("the slash menu", () => {
+  test("typing a slash at the start of a line offers the toolbar, and inserts what was chosen", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Slash menu");
+    await newNote(page, title, `# ${title}\n\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.keyboard.press("Control+End");
+    await body.type("/head");
+
+    // Filtered to the headings, with what each one inserts beside it.
+    const menu = page.getByRole("listbox", { name: "Insert" });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("option")).toHaveCount(2);
+    await expect(menu.getByRole("option").first()).toContainText("Heading");
+    await expect(menu.getByRole("option").first()).toContainText("## ");
+
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveCount(0);
+    // The query is gone, the prefix is in its place, and the caret is after it.
+    await expect(body).toHaveValue(/## $/);
+    await waitForWorkspace(
+      page,
+      (workspace) => workspace.notes.some((note) => note.title === title && note.content.endsWith("## ")),
+      "the heading prefix in the note",
+    );
+    expect((await readWorkspace(page)).notes.find((n) => n.title === title)?.content, "no /head left behind").not.toContain("/head");
+  });
+
+  test("a slash inside a sentence is left alone", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Slash in a sentence");
+    await newNote(page, title, `# ${title}\n\ndate: `);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.keyboard.press("Control+End");
+    await body.type("12/12");
+    await expect(page.getByRole("listbox", { name: "Insert" })).toHaveCount(0);
+    await expect(body).toHaveValue(/date: 12\/12$/);
+  });
+
+  test("Escape closes the menu and leaves the text as typed", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Slash escape");
+    await newNote(page, title, `# ${title}\n\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.keyboard.press("Control+End");
+    await body.type("/");
+    await expect(page.getByRole("listbox", { name: "Insert" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox", { name: "Insert" })).toHaveCount(0);
+    await expect(body).toHaveValue(/\/$/);
+  });
+});
