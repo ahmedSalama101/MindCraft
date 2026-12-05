@@ -475,7 +475,15 @@ export default function App() {
     try {
       if (f.name.endsWith(".md") || f.name.endsWith(".txt")) {
         const text = await f.text();
-        create(f.name.replace(/\.(md|txt)$/, "").slice(0, 200), "", text.slice(0, NOTE_CONTENT_LIMIT));
+        const title = f.name.replace(/\.(md|txt)$/, "").slice(0, 200);
+        // A file bigger than a note can hold used to be cut at the limit with nothing said, so the end of
+        // the document disappeared and the person was left believing the whole file had come in.
+        if (text.length > NOTE_CONTENT_LIMIT) {
+          setToast(`"${f.name}" is ${text.length.toLocaleString()} characters and a note holds ${NOTE_CONTENT_LIMIT.toLocaleString()}, so the note was imported with the end cut off.`);
+          create(title, "", text.slice(0, NOTE_CONTENT_LIMIT));
+          return;
+        }
+        create(title, "", text);
         return;
       }
       if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }
