@@ -1,15 +1,29 @@
 # MindCraft System Architecture
 
-Status: draft v0.1 (2026-12-04). Companion to PRD.md, DATABASE_SCHEMA.md, API_REFERENCE.md. **[EXISTS]** and **[PLANNED]** mark what is real today.
+Status: draft v0.2 (2026-12-05). Companion to PRD.md, DATABASE_SCHEMA.md, API_REFERENCE.md. **[EXISTS]**, **[BACKEND ONLY]** and **[PLANNED]** mark what is real today.
+
+Where each piece stands:
+
+| Piece | State |
+| --- | --- |
+| Static PWA on GitHub Pages, offline after first load | [EXISTS] |
+| Notes, folders, links, tags, search, graph, backup, AI chat | [EXISTS] in the PWA |
+| Unit tests, XSS corpus, lint, dependency audit | [EXISTS] in CI |
+| FastAPI service, Postgres schema, migrations, auth, notes, tags, search, export/import, attachments | [BACKEND ONLY] - tested in CI, called by nothing in the app |
+| The PWA using the API: accounts, sync, server retrieval | [PLANNED] - ADR-0007; Vercel for the frontend, Neon for Postgres |
+| Embeddings, memory, agents, MCP | [PLANNED] |
+| Notes in IndexedDB instead of localStorage | In review (PR #3) |
 
 ## 1. Today: a static local-first app
 
 ```
 phone browser
   +-- Next.js static export (app/, components/, lib/)          [EXISTS]
-        +-- localStorage  mindcraft:v1     notes, folders, settings
-        +-- localStorage  mindcraft:ai:v1  provider + key (never leaves the device)
-        +-- IndexedDB     mindcraft-files  attachment bytes
+        +-- IndexedDB     mindcraft/docs/workspace  notes and folders
+        +-- IndexedDB     mindcraft/docs/ai         provider + key (never leaves the device)
+        +-- IndexedDB     mindcraft-files           attachment bytes
+        +-- localStorage  mindcraft:theme           light or dark, read before the first paint
+        +-- sessionStorage mindcraft:ai:v1          a key kept for this session only
         +-- service worker public/sw.js    offline app shell
         +-- direct HTTPS to the model provider the user chose
 GitHub Pages serves out/ from the gh-pages branch. No backend.   [EXISTS]

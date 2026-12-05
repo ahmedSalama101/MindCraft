@@ -30,6 +30,17 @@ All notable changes to this project. Format follows Keep a Changelog; versions f
 ### Changed
 - `pyjwt` 2.15.0 and `python-multipart` 0.0.31 in the API. `starlette` stays pinned by FastAPI 0.115.6; the advisories that need a Starlette 1.x jump are listed explicitly in the CI audit step and are the next dependency task.
 
+## 0.8.0
+
+### Changed
+- Notes, folders and a remembered AI key now live in IndexedDB instead of localStorage. localStorage holds about 5 MB and the app swallowed its quota error, so a large note could look saved and be gone after a reload. A write now counts only once IndexedDB has committed.
+- First load after the upgrade moves an existing notebook across: the old keys are read, written to IndexedDB, read back and compared, and only then removed. If any step fails the old copy stays where it is and the app says so, so an upgrade cannot lose notes.
+
+### Added
+- A failed write is visible. The app shows "Saving…" while a write is in flight, "Saved" only after it committed, and a red banner with a Retry button when it did not. A note is never shown as saved when it was not.
+- The AI key save path reports the same way: if the device refuses the key, the settings screen says the key was not saved instead of confirming.
+- 20 storage tests (`npm run test`, vitest against fake-indexeddb) covering the document store, the error messages, the migration order, a failed migration keeping the old copy, and a notebook already migrated. They run in CI with the web job.
+
 
 ## API 0.2.0 (services/api)
 
