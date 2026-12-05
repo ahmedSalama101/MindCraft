@@ -33,5 +33,5 @@ export const describeDelete = (title: string) => `Delete "${title}"`;
 export function undoDelete(notes: Note[], entry: UndoEntry, at = Date.now()): { notes: Note[]; restored: boolean } {
   const target = notes.find((n) => n.id === entry.id);
   if (!target || target.deletedAt === undefined) return { notes, restored: false };
-  return { notes: restoreNote(notes, entry.id, at).notes, restored: true };
+  return { notes: restoreNote(notes, entry.id).notes, restored: true };
 }

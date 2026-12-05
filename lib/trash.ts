@@ -13,7 +13,7 @@ export function softDelete(notes: Note[], id: string, at = Date.now()): Note[] {
  *  Titles are how wiki links resolve, so two live notes may never share one: if another live note took
  *  the title while this one was in the trash, the restored note is renamed (and its heading updated to
  *  match) instead of creating an ambiguity that would quietly point every [[link]] at the wrong note. */
-export function restoreNote(notes: Note[], id: string, at = Date.now()): { notes: Note[]; title: string; renamed: boolean } {
+export function restoreNote(notes: Note[], id: string): { notes: Note[]; title: string; renamed: boolean } {
   const target = notes.find((n) => n.id === id);
   if (!target || target.deletedAt === undefined) {
     return { notes, title: target?.title ?? "", renamed: false };
@@ -24,7 +24,10 @@ export function restoreNote(notes: Note[], id: string, at = Date.now()): { notes
   const content = taken ? renameHeading(target.content, target.title, title) : target.content;
   const { deletedAt: _gone, ...kept } = target;
   return {
-    notes: notes.map((n) => (n.id === id ? { ...kept, title, content, updated: at } : n)),
+    // `updated` stays as it was: coming back from the trash is not an edit. Stamping the restore time
+    // made a note jump to the top of an updated-ordered list, which reads as an edit nobody made - and it
+    // is the same for a person restoring from the Trash and for an undo of the move to it.
+    notes: notes.map((n) => (n.id === id ? { ...kept, title, content } : n)),
     title,
     renamed: taken,
   };

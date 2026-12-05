@@ -444,7 +444,7 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
         return null;
       },
       apply(state, args) {
-        const outcome = restoreTrashed(state.notes, str(args, "noteId"), num(args, "at"));
+        const outcome = restoreTrashed(state.notes, str(args, "noteId"));
         return withNotes(state, outcome.notes);
       },
       // A snapshot, not a second delete: undoing a restore has to put the note back in the trash exactly

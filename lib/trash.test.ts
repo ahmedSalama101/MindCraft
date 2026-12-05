@@ -33,11 +33,15 @@ describe("restoring a note", () => {
   const deleted = softDelete([mk({ content: "keep #work and [[Reading list]]", folder: "Work/Ideas" })], "a1", 1000);
 
   it("returns the note to its folder with its content intact", () => {
-    const [back] = restoreNote(deleted, "a1", 2000).notes;
+    const [back] = restoreNote(deleted, "a1").notes;
     expect(back.folder).toBe("Work/Ideas");
     expect(back.content).toBe("keep #work and [[Reading list]]");
     expect(back.deletedAt).toBeUndefined();
-    expect(back.updated).toBe(2000);
+  });
+
+  it("keeps the note's own updated time, so a restore is not an edit", () => {
+    const [back] = restoreNote([mk({ created: 42, updated: 43, deletedAt: 50 })], "a1").notes;
+    expect(back.updated, "the restore must not restamp the note as edited now").toBe(43);
   });
 
   it("brings back the tags and links that the text carries", () => {
@@ -48,11 +52,11 @@ describe("restoring a note", () => {
 
   it("is a no-op on a note that was not deleted", () => {
     const live = [mk()];
-    expect(restoreNote(live, "a1", 9).notes).toEqual(live);
+    expect(restoreNote(live, "a1").notes).toEqual(live);
   });
 
   it("keeps the original created time, so the note is not a new note", () => {
-    const [back] = restoreNote([mk({ created: 42, updated: 43, deletedAt: 50 })], "a1", 60).notes;
+    const [back] = restoreNote([mk({ created: 42, updated: 43, deletedAt: 50 })], "a1").notes;
     expect(back.created).toBe(42);
   });
 });
@@ -79,7 +83,7 @@ describe("restoring keeps every field", () => {
     const other = mk({ id: "bbbb2222", title: "Other", content: "other" });
     const trashed = softDelete([original, other], original.id, 500);
     expect(trashed).toHaveLength(2);
-    const back = restoreNote(trashed, original.id, 900).notes;
+    const back = restoreNote(trashed, original.id).notes;
     expect(back).toHaveLength(2);
     expect(new Set(back.map((n) => n.id)).size).toBe(2);
     const restored = back.find((n) => n.id === original.id)!;
@@ -94,7 +98,7 @@ describe("restoring keeps every field", () => {
   it("keeps the exact bytes of the text through a storage round trip", () => {
     const stored = { id: "abc12345", title: "خطة", folder: "عمل", content: "# خطة\n\nسطر عربي و english\n\n- [x] تم\n", created: 5, updated: 6 };
     const loaded = sanitizeNotes([stored]);
-    const back = restoreNote(sanitizeNotes(softDelete(loaded, "abc12345", 10)), "abc12345", 20).notes;
+    const back = restoreNote(sanitizeNotes(softDelete(loaded, "abc12345", 10)), "abc12345").notes;
     expect(back).toHaveLength(1);
     expect(back[0].content).toBe(stored.content);
     expect(back[0].title).toBe(stored.title);
@@ -108,7 +112,7 @@ describe("a title taken while the note was in the trash", () => {
     const notes = [mk({ id: "a1", title: "Ideas", content: "# Ideas\n\nold" })];
     const afterDelete = softDelete(notes, "a1", 10);
     const withReplacement = [...afterDelete, mk({ id: "b2", title: "Ideas", content: "# Ideas\n\nnew" })];
-    const outcome = restoreNote(withReplacement, "a1", 20);
+    const outcome = restoreNote(withReplacement, "a1");
     expect(outcome.renamed).toBe(true);
     expect(outcome.title).toBe("Ideas 2");
     const live = outcome.notes.filter((n) => n.deletedAt === undefined);
@@ -117,7 +121,7 @@ describe("a title taken while the note was in the trash", () => {
   });
 
   it("keeps the title when nothing else took it", () => {
-    const outcome = restoreNote(softDelete([mk({ id: "a1", title: "Ideas" })], "a1", 10), "a1", 20);
+    const outcome = restoreNote(softDelete([mk({ id: "a1", title: "Ideas" })], "a1", 10), "a1");
     expect(outcome.renamed).toBe(false);
     expect(outcome.title).toBe("Ideas");
   });
