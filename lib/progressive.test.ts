@@ -1,6 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderChunks } from "./markdown";
 import { scheduleOnIdle, useProgressiveChunks } from "./progressive";
 
 declare global {
@@ -83,6 +84,29 @@ describe("a long note renders itself, with no click", () => {
     const button = host.querySelector("button");
     act(() => { button?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(shownIn(host.querySelector("span"))).toBe(4);
+    act(() => root.unmount());
+    host.remove();
+  });
+});
+
+describe("a long note is not gated behind a button", () => {
+  beforeEach(() => { vi.useFakeTimers(); globalThis.IS_REACT_ACT_ENVIRONMENT = true; });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("renders a real long note, in its real chunk count, without any interaction", () => {
+    // 600k characters of ordinary prose: the size that used to be sliced, and the size that now arrives
+    // in several parts. The parts must appear by themselves, or chunking has turned into a reading gate.
+    const content = ("A paragraph of ordinary prose, the kind a person actually writes.\n\n").repeat(10_000);
+    const chunks = renderChunks(content);
+    expect(chunks.length).toBeGreaterThan(1);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => root.render(createElement(Probe, { total: chunks.length, note: "long" })));
+    const shown = () => Number(host.querySelector("span")?.getAttribute("data-shown"));
+    expect(shown()).toBe(1);
+    for (let i = 0; i < chunks.length; i++) act(() => { vi.runAllTimers(); });
+    expect(shown()).toBe(chunks.length);
     act(() => root.unmount());
     host.remove();
   });
