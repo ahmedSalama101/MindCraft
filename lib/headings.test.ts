@@ -23,6 +23,26 @@ describe("the outline's headings", () => {
     expect(headingsIn(content).map((h) => h.text)).toEqual(["Real", "After"]);
   });
 
+  it("lists h5 and h6 as well, so a deep outline is not cut off at four", () => {
+    const content = "##### Five\n\n###### Six\n";
+    expect(headingsIn(content)).toEqual([
+      { text: "Five", level: 5, offset: 0 },
+      { text: "Six", level: 6, offset: 12 },
+    ]);
+  });
+
+  it("drops the closing run of hashes, which is punctuation and not the heading's name", () => {
+    const content = "## Title ##\n\n# Two ###\n\n####### seven is not a heading\n";
+    expect(headingsIn(content).map((h) => [h.text, h.level])).toEqual([
+      ["Title", 2],
+      ["Two", 1],
+    ]);
+  });
+
+  it("keeps a hash that is part of the words", () => {
+    expect(headingsIn("# C#\n\n# Issue #12\n").map((h) => h.text)).toEqual(["C#", "Issue #12"]);
+  });
+
   it("does not list a heading inside an HTML comment either", () => {
     expect(headingsIn("# Shown\n<!--\n# hidden\n-->\n").map((h) => h.text)).toEqual(["Shown"]);
   });
