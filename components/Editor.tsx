@@ -135,7 +135,10 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   const pick = (item: LinkSuggestion) => {
     const start = sel - m![1].length;
     const next = note.content.slice(0, start) + item.insert + "]]" + note.content.slice(sel);
-    setContent(next, start + item.insert.length - (item.caretBack ?? 0));
+    // Past the closing brackets, so the next character is after the link and not inside it. The alias row is
+    // the one exception: there the caret belongs where the visible text goes, before `]]`.
+    const caret = start + item.insert.length + (item.caretBeforeClose ? 0 : 2);
+    setContent(next, caret);
   };
   /** Applies an AI result as an edit to this note, never as a replacement of it. The note has to be the
    *  one the person asked about, the current text is written as a version first so there is a way back,
@@ -353,11 +356,12 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           )}
           {suggestions.length > 0 && (
             // Named, because a suggestion pill and a sidebar note row can carry the same title and a reader
-            // (or a test) has to be able to tell which one it is. No aria-selected: these rows have no
-            // keyboard cursor yet, and claiming a state nothing moves would be a lie to a screen reader.
-            <div role="listbox" aria-label="Link to a note" className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
+            // (or a test) has to be able to tell which one it is. A group of buttons, not a listbox: these
+            // rows have no keyboard cursor yet, so there is no selection state to report. Keyboard
+            // navigation of this menu is queued as a follow-up.
+            <div role="group" aria-label="Link to a note" className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
               {suggestions.map((s) => (
-                <button key={s.key} role="option" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s)} title={s.hint} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent">{s.label}</button>
+                <button key={s.key} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s)} title={s.hint} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent">{s.label}</button>
               ))}
             </div>
           )}

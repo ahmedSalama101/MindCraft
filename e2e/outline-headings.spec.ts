@@ -37,15 +37,41 @@ test.describe("headings", () => {
     await body.type(`[[${target}#`);
 
     // The heading inside the fence is not offered; the real one is.
-    await expect(page.getByRole("button", { name: "Methods", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "code only", exact: true })).toHaveCount(0);
+    const rows = page.getByRole("group", { name: "Link to a note" });
+    await expect(rows.getByRole("button", { name: "Methods", exact: true })).toBeVisible();
+    await expect(rows.getByRole("button", { name: "code only", exact: true })).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Methods", exact: true }).click();
+    await rows.getByRole("button", { name: "Methods", exact: true }).click();
     await expect(body).toHaveValue(new RegExp(`\\[\\[${target}#Methods\\]\\]$`));
     await waitForWorkspace(
       page,
       (workspace) => workspace.notes.some((note) => note.title === source && note.content.includes(`[[${target}#Methods]]`)),
       "the heading link in the note",
+    );
+  });
+
+  test("picking a plain title leaves the caret after the link, so typing does not corrupt it", async ({ page }) => {
+    // The regression QA caught: the caret landed two characters early, inside the brackets, so the next
+    // word typed became part of the link target and Read mode showed a broken link.
+    scriptDialogs(page);
+    await openApp(page);
+    const target = uniqueTitle("Plain target");
+    await newNote(page, target, `# ${target}\n\n`);
+    const source = uniqueTitle("Plain source");
+    await newNote(page, source, `# ${source}\n\nsee `);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.keyboard.press("Control+End");
+    await body.type(`[[${target.slice(0, 10)}`);
+    await page.getByRole("group", { name: "Link to a note" }).getByRole("button", { name: target, exact: true }).click();
+    await expect(body).toHaveValue(new RegExp(`\\[\\[${target}\\]\\]$`));
+    await body.type(" and more");
+    await expect(body).toHaveValue(new RegExp(`\\[\\[${target}\\]\\] and more$`));
+    await waitForWorkspace(
+      page,
+      (workspace) => workspace.notes.some((note) => note.title === source && note.content.includes(`[[${target}]] and more`)),
+      "the link closed before the typed text",
     );
   });
 
@@ -61,7 +87,7 @@ test.describe("headings", () => {
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target.slice(0, 8)}`);
-    await page.getByRole("button", { name: /with different text/ }).first().click();
+    await page.getByRole("group", { name: "Link to a note" }).getByRole("button", { name: /with different text/ }).click();
     await expect(body).toHaveValue(new RegExp(`\\[\\[${target}\\|\\]\\]$`));
     // Typed text lands before the closing brackets, which is the point of the alias row.
     await body.type("shown");

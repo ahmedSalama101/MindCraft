@@ -50,9 +50,15 @@ describe("what the [[ autocomplete offers", () => {
     expect(linkSuggestions(withCode, "b", "Code#").map((r) => r.insert)).toEqual(["Code#real"]);
   });
 
-  it("leaves the caret inside the brackets for the alias form", () => {
-    const alias = linkSuggestions(notes, "b", "Alpha").find((r) => r.key.endsWith("|alias"))!;
+  it("marks only the alias row as caret-before-the-brackets", () => {
+    const rows = linkSuggestions(notes, "b", "Alpha");
+    const alias = rows.find((r) => r.key.endsWith("|alias"))!;
     expect(alias.insert).toBe("Alpha|");
+    expect(alias.caretBeforeClose).toBe(true);
+    // Every other row ends the link: typing after it must not land inside the brackets.
+    for (const row of rows.filter((r) => !r.key.endsWith("|alias"))) {
+      expect(row.caretBeforeClose, row.key).toBeFalsy();
+    }
   });
 
   it("offers nothing when the query matches nothing", () => {

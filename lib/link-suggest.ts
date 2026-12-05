@@ -9,8 +9,10 @@ export type LinkSuggestion = {
   hint: string;
   /** What replaces the typed query. `]]` is added by the caller. */
   insert: string;
-  /** Characters to leave between the caret and the closing brackets: an alias is typed where it goes. */
-  caretBack?: number;
+  /** Leave the caret before the closing brackets instead of after them. True for the alias row, whose whole
+   *  point is that the visible text is typed there; every other row ends the link and the caret goes past
+   *  `]]`, so typing after a link does not end up inside it. */
+  caretBeforeClose?: boolean;
 };
 
 const MAX_ROWS = 6;
@@ -56,6 +58,6 @@ export function linkSuggestions(notes: readonly Note[], currentId: string, query
   const first = matches[0];
   return [
     ...matches,
-    { key: `${first.key}|alias`, label: `${first.label} with different text`, hint: "[[note|shown]]", insert: `${first.insert}|` },
+    { key: `${first.key}|alias`, label: `${first.label} with different text`, hint: "[[note|shown]]", insert: `${first.insert}|`, caretBeforeClose: true },
   ];
 }
