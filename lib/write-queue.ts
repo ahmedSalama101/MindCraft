@@ -19,8 +19,3 @@ export function createSerialQueue(): <T>(operation: () => Promise<T>) => Promise
     return run;
   };
 }
-
-export function createWriteQueue<T>(write: (value: T) => Promise<void>): (value: T) => Promise<void> {
-  const queue = createSerialQueue();
-  return (value: T) => queue(() => write(value));
-}

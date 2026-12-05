@@ -825,10 +825,14 @@ export default function App() {
     // landing, and let the writes already asked for finish: otherwise a timer armed a moment before this
     // purge fires afterwards and writes the notes straight back. The store refuses writes while it lasts,
     // which is the same refusal mechanism a failed start uses, so no writer can slip through it.
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    // The barrier is the queue, drained before the flag goes up. Waiting on a write here would be a write
+    // the flag has already refused (StorePurging), and the catch around it would swallow that refusal: the
+    // purge would then clear the device while an autosave was still in flight. Draining first means every
+    // write already asked for has committed, and the flag then stops anything new.
+    try { await serial(async () => undefined); } catch { /* a failed write has already been reported */ }
     purging.current = true;
     setPurgeInProgress(true);
-    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
-    try { await writeWorkspace({ notes, folders }); } catch { /* the purge below is what matters */ }
     // Every step used to be swallowed, and the page reloaded whatever happened. A purge that half worked
     // then looked exactly like one that worked: the app came back with some of the notes still there, or
     // with the offline copy still able to restore them, and nothing said so.
@@ -851,6 +855,13 @@ export default function App() {
       remaining = doc;
       if (doc && (doc.notes.length || doc.folders.length)) left.push(`${doc.notes.length} ${doc.notes.length === 1 ? "note" : "notes"}`);
     } catch { left.push("notes that could not be read back"); }
+    // Version history lives in the same store as the notes, one `revisions:<id>` record per note, and it
+    // holds the note's text. A purge that cleared the workspace record but not those records has not
+    // erased the notes: it has erased the list they were in.
+    try {
+      const versions = (await docKeys()).filter((k) => k.startsWith("revisions:")).length;
+      if (versions) left.push(`${versions} saved ${versions === 1 ? "version" : "versions"} of notes`);
+    } catch { /* nothing readable to report */ }
     try { const files = await listFiles(); if (files.length) left.push(`${files.length} attached ${files.length === 1 ? "file" : "files"}`); } catch { /* nothing readable to report */ }
     try { if (Object.keys(localStorage).some((k) => k.startsWith("mindcraft:") || k.startsWith("mdcraft:"))) left.push("saved settings"); } catch { /* nothing readable to report */ }
     try { if (await readRecord(SETTINGS_STORE, SETTINGS_KEY)) left.push("saved preferences"); } catch { left.push("preferences that could not be read back"); }
@@ -868,7 +879,8 @@ export default function App() {
       setPurgeInProgress(false);
       // No reload: the person has to see this and be able to try again, and a reload would wipe the only
       // report of what is still on the device.
-      alert(`Not everything could be erased. Still on this device: ${left.join(", ")}. Nothing was reloaded, so you can try again.`);
+      const failedText = failures.length ? ` The step that failed: ${failures.join(", ")}.` : "";
+      alert(`Not everything could be erased. Still on this device: ${left.join(", ")}.${failedText} Nothing was reloaded, so you can try again.`);
       return;
     }
     location.reload();

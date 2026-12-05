@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSerialQueue, createWriteQueue } from "./write-queue";
+import { createSerialQueue } from "./write-queue";
 
 /** A write that takes as long as it is told to, so an earlier call can finish after a later one would. */
 function slowStore(delays: number[]) {
@@ -13,10 +13,11 @@ function slowStore(delays: number[]) {
   return { written, write };
 }
 
-describe("createWriteQueue", () => {
+describe("the workspace write queue", () => {
   it("lands the last value asked for last, even when an earlier write is slower", async () => {
     const store = slowStore([40, 0]);
-    const write = createWriteQueue(store.write);
+    const queue = createSerialQueue();
+    const write = (value: string) => queue(() => store.write(value));
     const first = write("autosave of the notes before the purge");
     const second = write("the purge");
     await Promise.all([first, second]);
@@ -26,7 +27,8 @@ describe("createWriteQueue", () => {
 
   it("keeps going after a failed write, and the caller still sees the failure", async () => {
     const written: string[] = [];
-    const write = createWriteQueue(async (value: string) => {
+    const queue = createSerialQueue();
+    const write = (value: string) => queue(async () => {
       if (value === "fails") throw new Error("quota");
       written.push(value);
     });
@@ -36,16 +38,18 @@ describe("createWriteQueue", () => {
   });
 });
 
-describe("createWriteQueue, a purge behind an autosave", () => {
+describe("a purge behind an autosave", () => {
   it("runs a delete only after the write that was already asked for", async () => {
     const ops: string[] = [];
-    const queue = createWriteQueue<string>(async (op) => {
+    const queue = createSerialQueue();
+    const autosave = queue(async () => {
       // the write takes a while; the delete is instant. Without one queue the delete would overtake it.
-      if (op.startsWith("write")) await new Promise((r) => setTimeout(r, 40));
-      ops.push(op);
+      await new Promise((r) => setTimeout(r, 40));
+      ops.push("write: the notes as they were");
     });
-    const autosave = queue("write: the notes as they were");
-    const purge = queue("delete: everything");
+    const purge = queue(async () => {
+      ops.push("delete: everything");
+    });
     await Promise.all([autosave, purge]);
     expect(ops).toEqual(["write: the notes as they were", "delete: everything"]);
   });
