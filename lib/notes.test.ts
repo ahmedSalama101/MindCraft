@@ -393,13 +393,31 @@ describe("what an import says about a note the file listed twice", () => {
     const file = [mk({ id: "a1", title: "Ideas", content: "same" }), mk({ id: "a1", title: "Ideas", content: "same" })];
     const first = adoptIncoming([], file, 99);
     expect(first.added).toHaveLength(1);
-    expect(first.repeatedInFile).toBe(1);
+    expect(first.repeatedInFile).toEqual([{ id: "a1", title: "Ideas", times: 2 }]);
     expect(first.alreadyImported).toBe(0);
 
     const again = adoptIncoming(first.added, file, 100);
     expect(again.added).toHaveLength(0);
-    expect(again.repeatedInFile).toBe(0);
+    expect(again.repeatedInFile).toEqual([]);
     expect(again.alreadyImported).toBe(1);
+  });
+});
+
+describe("a note the file listed three times", () => {
+  it("says the one note was listed three times, not that three notes were", () => {
+    const one = mk({ id: "a1", title: "Ideas", content: "same" });
+    const out = adoptIncoming([], [one, one, one], 99);
+    expect(out.added).toHaveLength(1);
+    expect(out.repeatedInFile).toEqual([{ id: "a1", title: "Ideas", times: 3 }]);
+    expect(out.alreadyImported).toBe(0);
+  });
+
+  it("counts each note separately when the file repeats two different notes", () => {
+    const a = mk({ id: "a1", title: "Ideas", content: "a" });
+    const b = mk({ id: "b2", title: "Plans", content: "b" });
+    const out = adoptIncoming([], [a, b, a, b], 99);
+    expect(out.added).toHaveLength(2);
+    expect(out.repeatedInFile).toEqual([{ id: "a1", title: "Ideas", times: 2 }, { id: "b2", title: "Plans", times: 2 }]);
   });
 });
 

@@ -423,9 +423,11 @@ export default function App() {
       ].join(", ");
       const skippedNotes = parsed.noteSkips.length ? ` (${parsed.noteSkips.length} of ${parsed.noteCount} notes not imported: ${skipText})` : "";
       const alreadyText = alreadyImported ? ` (${alreadyImported} already imported, so not added again)` : "";
-      const repeatText = repeatedInFile
-        ? ` (the file listed ${repeatedInFile} ${repeatedInFile === 1 ? "note" : "notes"} more than once, so ${repeatedInFile === 1 ? "it was" : "they were"} added once)`
-        : "";
+      const repeatText = repeatedInFile.length === 1
+        ? ` (the file listed "${repeatedInFile[0].title}" ${repeatedInFile[0].times} times, so it was added once)`
+        : repeatedInFile.length > 1
+          ? ` (${repeatedInFile.length} notes were listed more than once, so each was added once: ${repeatedInFile.slice(0, 3).map((r) => `"${r.title}"`).join(", ")}${repeatedInFile.length > 3 ? " and more" : ""})`
+          : "";
       const nNote = (n: number) => `${n} ${n === 1 ? "note" : "notes"}`;
       const nFile = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
       alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}`);

@@ -286,8 +286,9 @@ export type ImportAdoption = {
   restored: Note[];
   /** Notes this file already put here, which add nothing. */
   alreadyImported: number;
-  /** Notes the file itself listed more than once, which were added once. Nothing was imported before. */
-  repeatedInFile: number;
+  /** Notes the file itself listed more than once, and how many times it listed each. Nothing was
+   *  imported before; these were added once. */
+  repeatedInFile: { id: string; title: string; times: number }[];
 };
 
 /** The id a copy gets: derived from the note it came from, its text hash and its length, so the same
@@ -323,7 +324,7 @@ export function adoptIncoming(local: Note[], incoming: Note[], now: number): Imp
   const addedHere = new Set<string>();
   const countedAlready = new Set<string>();
   let alreadyImported = 0;
-  let repeatedInFile = 0;
+  const repeatedInFile: { id: string; title: string; times: number }[] = [];
 
   const backFromTrash = (note: Note) => {
     const back: Note = { ...note, deletedAt: undefined, updated: now };
@@ -357,7 +358,12 @@ export function adoptIncoming(local: Note[], incoming: Note[], now: number): Imp
       : same.title === rec.title && same.content === rec.content && same.folder === rec.folder;
     if (sameNote) {
       if (same.deletedAt !== undefined) backFromTrash(same);
-      else if (addedHere.has(same.id)) repeatedInFile++;
+      else if (addedHere.has(same.id)) {
+        // the file listed this note again: say how many times it listed it, not how many notes it listed
+        const seen = repeatedInFile.find((r) => r.id === same.id);
+        if (seen) seen.times++;
+        else repeatedInFile.push({ id: same.id, title: same.title, times: 2 });
+      }
       // one note already here is one note, however many times the file lists it
       else if (!countedAlready.has(same.id)) { countedAlready.add(same.id); alreadyImported++; }
       continue;
