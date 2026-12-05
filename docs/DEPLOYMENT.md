@@ -1,6 +1,6 @@
 # Deployment
 
-Status: draft v0.1 (2026-12-04). The static app path is live. The server path is planned.
+Status: draft v0.2 (2026-12-05). The static app is live on Vercel. The server path is live too: the API runs on Render's free plan in Frankfurt, on Neon Postgres, with attachments on an S3-compatible bucket (see "Render (the live API)").
 
 ## 1. Static PWA (live today)
 

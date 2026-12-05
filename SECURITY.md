@@ -16,8 +16,9 @@ Expect an initial reply within a few days. This is a small project maintained by
 
 | Asset | Where it lives | Who could reach it |
 | --- | --- | --- |
-| Your notes | `localStorage` key `mindcraft:v1` in this browser | Any script running on this origin, and anyone with access to this browser profile or device |
-| Your AI provider key | `localStorage` / `sessionStorage` key `mindcraft:ai:v1` | Same as above |
+| Your notes and folders | IndexedDB database `mindcraft` (object store `docs`) in this browser | Any script running on this origin, and anyone with access to this browser profile or device |
+| Your attachments | IndexedDB database `mindcraft-files` in this browser | Same as above |
+| Your AI provider key | IndexedDB with the notes when you ask for it to be remembered, or `sessionStorage` key `mindcraft:ai:v1` when it is session-only | Same as above |
 | Note content sent to an AI provider | The provider's servers | The provider you configured, under their terms |
 
 MindCraft itself has no way to read your data from elsewhere: there is no server to leak.
@@ -82,6 +83,6 @@ Every rendered markdown path — note read view, AI answers, AI drafts, the assi
 ## Known limitations
 
 - **Shared origin.** On `*.github.io` every project of the same account shares one origin, so `localStorage` is shared between them. Any other site published under the same account could read the key and notes. Use the session-only key option, or serve MindCraft from its own origin (a custom domain or a separate host) if that matters to you. This cannot be fixed inside the app.
-- **No encryption at rest.** Notes are plain `localStorage` strings.
+- **No encryption at rest.** Notes are plain IndexedDB records and attachments plain blobs in a second database. Anyone who can read the browser profile can read them.
 - **Meta CSP is weaker than a header.** Anything the meta tag cannot express (notably `frame-ancestors`) is absent.
 - The provider allowlist is fixed. A self-hosted or unusual OpenAI-compatible endpoint will be refused by design; adding one means editing `lib/allowed-hosts.json` and rebuilding.

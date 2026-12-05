@@ -1,6 +1,6 @@
 # Security Model and Threat Model
 
-Status: draft v0.1 (2026-12-04). Browser controls **[EXISTS]**. Server controls **[PLANNED]**.
+Status: draft v0.2 (2026-12-05). Browser controls **[EXISTS]**. Server controls **[BACKEND ONLY]**: they ship in `services/api` and are tested in CI, and the PWA does not call them yet.
 
 ## Assets
 

@@ -26,7 +26,7 @@ Secondary: developers and researchers who want a self-hosted knowledge base with
 5. AI is bring-your-own-key. No provider is hard-coded into core logic. **[EXISTS for chat; PLANNED for embeddings]**
 6. No feature ships as a mockup. A button that does nothing is a defect.
 
-## 4. What exists today (v0.7.1, verified live)
+## 4. What exists today (v0.9.0)
 
 - Markdown notes with folders, tags, wiki links, backlinks, outline pane. **[EXISTS]**
 - Search with operators (`tag:`, `path:`, exact phrase) and a command palette. **[EXISTS]**
@@ -42,7 +42,7 @@ Secondary: developers and researchers who want a self-hosted knowledge base with
 
 Grouped by the prompt's own phases. Detail in ROADMAP.md and PLAN_PHASE1.md.
 
-- Phase 1 core foundation: server API, authentication, workspaces, Postgres schema, migrations, Docker Compose, automated test suites. **[PLANNED]**
+- Phase 1 core foundation: server API, authentication, workspaces, Postgres schema, migrations, Docker Compose, automated test suites. **[BACKEND ONLY]**: built in `services/api` and tested in CI, and the PWA does not call it yet.
 - Phase 2 intelligence: embeddings, chunking, hybrid retrieval, RAG with citations, classification, entity extraction. **[PLANNED]**
 - Phase 3 memory and graph: persistent memory with temporal validity, consolidation, entity resolution, relationship extraction, graph queries. **[PLANNED]**
 - Phase 4 productivity and integrations: tasks, projects, calendar, research workspace, learning, importers, automation. **[PLANNED]**
@@ -62,7 +62,7 @@ Each module lists the smallest version worth building, then the full ambition fr
 - Later: block references, comments, version history, trash with recovery, table, gallery, kanban, calendar and canvas views.
 
 ### 6.3 AI knowledge engine
-- MVP: provider abstraction, chat over selected notes with citations to note titles and lines. Chat **[EXISTS]**, citations and retrieval **[PLANNED]**.
+- MVP: provider abstraction, chat over selected notes with citations to note titles and lines. **[EXISTS]**: the app sends up to six notes picked by local search and shows which ones were sent.
 - Later: extraction of people, organizations, projects, dates, tasks and decisions; automatic tagging and classification; contradiction and staleness detection; synthesis across documents with evidence separated from inference.
 
 ### 6.4 Memory engine
