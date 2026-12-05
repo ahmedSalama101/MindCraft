@@ -4,6 +4,7 @@ import type {
   HistoryEntry, Inverse, NotesState,
 } from "./types";
 import { confirmRedo, confirmUndo, peekRedo, peekUndo, type History } from "./history";
+import { changedIds } from "./diff";
 
 /** The dispatcher. ADR-0014: the only code allowed to change note or document state.
  *
@@ -151,16 +152,30 @@ export function createRegistry<S extends NotesState>(defs: CommandDef<S>[]): Reg
         // with an undo entry that would restore nothing.
         return { ok: false, reason: `${def.label} cannot be undone, so it was not applied.` };
       }
+      // Which notes this call touched. Two things read it: the snapshot needs it, and the persistence
+      // adapter needs it because it cannot tell one note from another in a whole-workspace replace. A
+      // command that declares an exact inverse and no `affected` is diffed instead - and that diff
+      // serializes every note in the workspace twice, which measured 2.61 ms per keystroke at 200 notes
+      // and 23.22 ms at 2000. With no adapter attached nobody ever reads the ids, so they are worked out
+      // when they are asked for, not when the command commits.
+      let affectedIds: string[] | null = null;
+      const idsOf = (): string[] => {
+        if (affectedIds) return affectedIds;
+        affectedIds = def.affected
+          ? def.affected(state, call.args, applied.state)
+          : inverse && inverse.kind === "snapshot"
+            ? inverse.notes.map((n) => n.id)
+            : changedIds(state, applied.state);
+        return affectedIds;
+      };
       if (!inverse) {
-        let ids: string[] = [];
-        if (def.affected) {
-          try {
-            ids = def.affected(state, call.args, applied.state);
-          } catch (err) {
-            return { ok: false, reason: `${def.label} could not be undone, so it was not applied: ${message(err)}` };
-          }
+        // No exact inverse, so the snapshot is built from these ids: they are needed now, and a command
+        // whose `affected` throws still refuses instead of committing a state it cannot reverse.
+        try {
+          inverse = snapshotOf(state, applied.state, idsOf());
+        } catch (err) {
+          return { ok: false, reason: `${def.label} could not be undone, so it was not applied: ${message(err)}` };
         }
-        inverse = snapshotOf(state, applied.state, ids);
       }
 
       const entry: HistoryEntry = {
@@ -175,14 +190,24 @@ export function createRegistry<S extends NotesState>(defs: CommandDef<S>[]): Reg
       let hookError: string | undefined;
       if (hooks?.afterCommit) {
         try {
-          hooks.afterCommit(call, applied.state);
+          hooks.afterCommit(call, applied.state, idsOf());
         } catch (err) {
           // The command is already committed. A queue failure must not un-apply it, and it must not be
           // swallowed either: the caller gets the reason so it can be shown.
           hookError = message(err);
         }
       }
-      return hookError ? { ok: true, state: applied.state, entry, hookError } : { ok: true, state: applied.state, entry };
+      // A getter, not a value: reading `affectedIds` is what decides whether the diff runs at all.
+      const out: DispatchResult<S> = {
+        ok: true,
+        state: applied.state,
+        entry,
+        get affectedIds(): string[] {
+          return idsOf();
+        },
+        ...(hookError === undefined ? {} : { hookError }),
+      };
+      return out;
     },
   };
 }

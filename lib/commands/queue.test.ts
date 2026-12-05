@@ -18,41 +18,57 @@ const fixedRevision = (call: CommandCall) => call.id.length;
 
 describe("noopQueue", () => {
   it("accepts an operation and does nothing with it", () => {
-    expect(() => noopQueue.enqueue({ call: textEdit({ noteId: "a1", content: "x", at: 1 }), revision: 1, at: 1 })).not.toThrow();
+    expect(() => noopQueue.enqueue({ call: textEdit({ noteId: "a1", content: "x", at: 1 }), revision: 1, at: 1, affectedIds: ["a1"], kind: "commit" })).not.toThrow();
   });
 });
 
 describe("MemoryQueue", () => {
   it("keeps operations in the order they were enqueued", () => {
     const queue = new MemoryQueue();
-    queue.enqueue({ call: textEdit({ noteId: "a1", content: "x", at: 1 }), revision: 1, at: 1 });
-    queue.enqueue({ call: textEdit({ noteId: "a1", content: "y", at: 2 }), revision: 2, at: 2 });
+    queue.enqueue({ call: textEdit({ noteId: "a1", content: "x", at: 1 }), revision: 1, at: 1, affectedIds: ["a1"], kind: "commit" });
+    queue.enqueue({ call: textEdit({ noteId: "a1", content: "y", at: 2 }), revision: 2, at: 2, affectedIds: ["a1"], kind: "commit" });
     expect(queue.length).toBe(2);
     expect(queue.operations.map((o) => o.revision)).toEqual([1, 2]);
   });
 
   it("can be cleared", () => {
     const queue = new MemoryQueue();
-    queue.enqueue({ call: textEdit({ noteId: "a1", content: "x", at: 1 }), revision: 1, at: 1 });
+    queue.enqueue({ call: textEdit({ noteId: "a1", content: "x", at: 1 }), revision: 1, at: 1, affectedIds: ["a1"], kind: "commit" });
     queue.clear();
     expect(queue.length).toBe(0);
   });
 });
 
 describe("queueHook", () => {
-  it("enqueues the call with the revision and the time it was given", () => {
+  it("enqueues the call with the revision, the time and the notes it changed", () => {
     const queue = new MemoryQueue();
     const hook = queueHook(queue, fixedRevision, () => 4242);
     const call = textEdit({ noteId: "a1", content: "x", at: 1 });
-    hook(call);
-    expect(queue.operations).toEqual([{ call, revision: fixedRevision(call), at: 4242 }]);
+    hook(call, undefined, ["a1"]);
+    expect(queue.operations).toEqual([{ call, kind: "commit", revision: fixedRevision(call), at: 4242, affectedIds: ["a1"] }]);
+  });
+
+  it("stamps the kind it was built for, so undo and redo are not mistaken for commits", () => {
+    const queue = new MemoryQueue();
+    const hook = queueHook(queue, fixedRevision, () => 1, "undo");
+    hook(textEdit({ noteId: "a1", content: "x", at: 1 }), undefined, ["a1"]);
+    expect(queue.operations[0].kind).toBe("undo");
+  });
+
+  it("carries the notes the call touched, which is what a per-note writer needs", () => {
+    // A whole-workspace replace tells a per-note writer nothing; without these ids a revision counter
+    // cannot tell which note a write is about, so the payload carries them from the command layer.
+    const queue = new MemoryQueue();
+    const hook = queueHook(queue, fixedRevision, () => 1);
+    hook(textEdit({ noteId: "a1", content: "x", at: 1 }), undefined, ["a1", "b2"]);
+    expect(queue.operations[0].affectedIds).toEqual(["a1", "b2"]);
   });
 
   it("asks the adapter for the revision instead of inventing one", () => {
     const queue = new MemoryQueue();
     const asked: string[] = [];
     const hook = queueHook(queue, (call) => { asked.push(call.id); return 7; }, () => 1);
-    hook(textEdit({ noteId: "a1", content: "x", at: 1 }));
+    hook(textEdit({ noteId: "a1", content: "x", at: 1 }), undefined, ["a1"]);
     expect(asked).toEqual(["text.edit"]);
     expect(queue.operations[0].revision).toBe(7);
   });

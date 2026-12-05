@@ -2,7 +2,8 @@ import type { CommandCall, NotesState } from "./types";
 import { canRedo, canUndo, createHistory, record, redoLabel, undoLabel, type History } from "./history";
 import { createRegistry, redoLast, undoLast, type Registry } from "./registry";
 import { noteCommands, type NoteCommandDeps } from "./note-commands";
-import { noopQueue, queueHook, type OperationQueue } from "./queue";
+import { noopQueue, queueHook, type OperationKind, type OperationQueue } from "./queue";
+import { changedIds } from "./diff";
 
 /** The object a screen holds: a registry, a history and the wiring between them and the app's state.
  *
@@ -31,9 +32,11 @@ export type SessionOptions<S extends NotesState> = {
   /** Where committed operations go. Defaults to the no-op queue, so wiring the session does not depend
    *  on ADR-0013 landing. */
   queue?: OperationQueue;
-  /** The revision the persistence adapter issued for a committed call. Only meaningful with a real
-   *  queue; the default exists so the no-op queue does not have to know about it. */
-  revisionOf?: (call: CommandCall) => number;
+  /** The revision the persistence adapter issued for a write. Only meaningful with a real queue; the
+   *  default exists so the no-op queue does not have to know about it. The adapter is told which kind of
+   *  write it is stamping: an undo carries the forward call, but it is a new write and needs a revision
+   *  of its own, not the one that call was committed with. */
+  revisionOf?: (call: CommandCall, kind: OperationKind) => number;
   /** The clock, for the `at` a command needs. Passed in so a test can fix it. */
   now?: () => number;
   /** Called after a commit, an undo or a redo, so a view can re-render and a menu can relabel. */
@@ -67,6 +70,10 @@ export function createSession<S extends NotesState>(options: SessionOptions<S>):
   const now = options.now ?? (() => Date.now());
   const queue = options.queue ?? noopQueue;
   const revisionOf = options.revisionOf ?? (() => 0);
+  // A queue that enqueues nothing never reads the notes a call changed, and working those out is the
+  // expensive part of a commit (a diff of the whole workspace, once per keystroke). So the hook is only
+  // attached when there is somewhere for it to go.
+  const queued = options.queue !== undefined && options.queue !== noopQueue;
 
   const defs = noteCommands<S>({ renameLinks: options.renameLinks ?? ((content) => content), isLive: options.isLive }).filter(
     // Without a link rule, `note.rename` is not offered. Registering it with an identity rule would look
@@ -77,7 +84,11 @@ export function createSession<S extends NotesState>(options: SessionOptions<S>):
   const registry = createRegistry<S>(defs);
 
   let history = createHistory(options.cap);
-  const afterCommit = queueHook(queue, revisionOf, now);
+  const afterCommit = queued ? queueHook(queue, revisionOf, now, "commit") : null;
+  // Undo and redo are writes like any other: a tab that only hears about commits would miss an undo
+  // entirely, which is the same lost note as a missed commit, one keystroke later.
+  const afterUndo = queued ? queueHook(queue, revisionOf, now, "undo") : null;
+  const afterRedo = queued ? queueHook(queue, revisionOf, now, "redo") : null;
 
   const announce = (reason: SessionChange) => options.onChange?.(reason);
 
@@ -88,7 +99,7 @@ export function createSession<S extends NotesState>(options: SessionOptions<S>):
       const state = options.getState();
       const withTime: CommandCall =
         call.args.at === undefined ? { id: call.id, args: { ...call.args, at: now() } } : call;
-      const outcome = registry.dispatch(state, withTime, { afterCommit });
+      const outcome = registry.dispatch(state, withTime, afterCommit ? { afterCommit } : undefined);
       if (!outcome.ok) return { ok: false, reason: outcome.reason };
       // The workspace is committed first and the history second: a state the user can see but cannot
       // undo is a smaller lie than an undo entry for a change that never reached the screen.
@@ -99,19 +110,23 @@ export function createSession<S extends NotesState>(options: SessionOptions<S>):
     },
 
     undo() {
-      const outcome = undoLast(registry, history, options.getState());
+      const before = options.getState();
+      const outcome = undoLast(registry, history, before);
       if (!outcome.ok) return { ok: false, reason: outcome.reason };
       options.commit(outcome.state);
       history = outcome.history;
+      if (afterUndo) afterUndo(outcome.entry.forward, outcome.state, changedIds(before, outcome.state));
       announce("undo");
       return { ok: true, label: outcome.entry.label };
     },
 
     redo() {
-      const outcome = redoLast(registry, history, options.getState());
+      const before = options.getState();
+      const outcome = redoLast(registry, history, before);
       if (!outcome.ok) return { ok: false, reason: outcome.reason };
       options.commit(outcome.state);
       history = outcome.history;
+      if (afterRedo) afterRedo(outcome.entry.forward, outcome.state, changedIds(before, outcome.state));
       announce("redo");
       return { ok: true, label: outcome.entry.label };
     },

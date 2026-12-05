@@ -293,4 +293,40 @@ test.describe("backup", () => {
       `attach:${localId}`,
     );
   });
+
+  test("a backup whose file cannot be read writes no notes, and says which file", async ({ page }, testInfo) => {
+    // Policy: an import stops before writing notes if any file a note needs failed. Writing the note
+    // anyway leaves it pointing at bytes that are not on the device, and the report said nothing about it.
+    const dialogs = scriptDialogs(page);
+    await openApp(page);
+    // The first run seeds the welcome notes on a 250ms debounce, so the baseline is taken once the device
+    // holds them; otherwise the seed itself looks like an import that wrote something.
+    await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the first-run notes");
+    const before = await readWorkspace(page);
+
+    const fixture = {
+      app: "mindcraft",
+      version: 3,
+      exported: new Date().toISOString(),
+      notes: [
+        { id: "needfile01", title: "Needs a file", folder: "", content: "# Needs a file\n\nsee attach:badfile01\n", created: 1, updated: 1 },
+        { id: "plainnote01", title: "No file needed", folder: "", content: "# No file needed\n\nnothing attached\n", created: 2, updated: 2 },
+      ],
+      folders: [],
+      // not base64: reading the bytes throws, which is what a truncated backup looks like
+      files: [{ id: "badfile01", name: "damaged.pdf", type: "application/pdf", data: "!!!not base64!!!" }],
+    };
+    const fixturePath = testInfo.outputPath("broken-file-fixture.json");
+    await writeFile(fixturePath, JSON.stringify(fixture));
+
+    const report = await importBackup(page, dialogs, fixturePath);
+    await page.waitForTimeout(1000);
+    const after = await readWorkspace(page);
+
+    expect(after.notes.map((n) => n.id), "nothing may be written when a referenced file failed").toEqual(
+      before.notes.map((n) => n.id),
+    );
+    expect(report, `the report must name the file that could not be read: ${report}`).toContain("damaged.pdf");
+    expect(report).toMatch(/Nothing was imported/i);
+  });
 });

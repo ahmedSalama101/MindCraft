@@ -44,8 +44,30 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
     const onUp = () => { if (drag && !moved) onOpen(drag.id); drag = null; };
     canvas.addEventListener("pointerdown", onDown); canvas.addEventListener("pointermove", onMove); canvas.addEventListener("pointerup", onUp);
 
+    // The canvas cannot take a Tailwind class, so it reads the same tokens the rest of the app reads,
+    // once per theme change rather than once per frame. Hard-coded hex here was a second palette: it did
+    // not move when the theme did, and the violet it painted is not in the brand system at all.
+    let themed: string | null = null;
+    let colours = { edge: "", node: "", leaf: "", active: "", label: "" };
+    const palette = () => {
+      const key = document.documentElement.className;
+      if (key === themed) return colours;
+      themed = key;
+      const cs = getComputedStyle(document.documentElement);
+      const rgb = (name: string) => `rgb(${cs.getPropertyValue(name).trim().split(/\s+/).join(", ")})`;
+      colours = {
+        edge: rgb("--line-strong"),
+        node: rgb("--accent-2"),
+        leaf: rgb("--dim"),
+        active: rgb("--accent"),
+        label: rgb("--ink"),
+      };
+      return colours;
+    };
+
     const tick = () => {
       if (!alive) return;
+      const c = palette();
       for (const a of nodes) {
         a.vx -= a.x * 0.004; a.vy -= a.y * 0.004;
         for (const b of nodes) {
@@ -63,14 +85,14 @@ export default function Graph({ notes, activeId, onOpen }: { notes: Note[]; acti
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
       ctx.translate(W / 2, H / 2);
-      ctx.strokeStyle = "#4a4a4a"; ctx.lineWidth = 1;
+      ctx.strokeStyle = c.edge; ctx.lineWidth = 1;
       for (const [a, b] of edges) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
       ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
       for (const n of nodes) {
         const r = 6 + Math.min(8, n.deg * 1.5);
         ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = n.id === activeId ? "#a78bfa" : n.deg ? "#7c6bd6" : "#666"; ctx.fill();
-        ctx.fillStyle = "#cfcfcf"; ctx.fillText(n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title, n.x, n.y + r + 13);
+        ctx.fillStyle = n.id === activeId ? c.active : n.deg ? c.node : c.leaf; ctx.fill();
+        ctx.fillStyle = c.label; ctx.fillText(n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title, n.x, n.y + r + 13);
       }
       raf = requestAnimationFrame(tick);
     };
