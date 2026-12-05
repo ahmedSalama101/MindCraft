@@ -26,7 +26,7 @@ phone browser
         +-- sessionStorage mindcraft:ai:v1          a key kept for this session only
         +-- service worker public/sw.js    offline app shell
         +-- direct HTTPS to the model provider the user chose
-Vercel serves out/ at the domain root with real HTTP security headers and is the production host; GitHub Pages serves the same export under /MindCraft/ as the preview and test host. No backend.   [EXISTS]
+Vercel serves out/ at the domain root with the six static security headers, and is the production host; GitHub Pages serves the same export under /MindCraft/ as the preview and test host. The CSP is a meta tag on both. No backend.   [EXISTS]
 ```
 
 Consequences, deliberate:
