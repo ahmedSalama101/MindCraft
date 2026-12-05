@@ -17,7 +17,7 @@ FastAPI service for the server deployment described in `docs/ARCHITECTURE.md`. T
 - Export and import of a PWA backup. `api/routers/backup.py`
 - Audit trail written in the same transaction as the change, readable by the workspace owner. `api/core/audit.py`, `api/routers/audit.py`
 - Rate limits on register, login and refresh, plus per-token quotas, and CORS plus security headers. `api/core/rate_limit.py`, `api/core/http_security.py`
-- SQLAlchemy 2.0 models for the Phase 1 tables, and Alembic migrations 0001 to 0005. `api/db/models.py`, `migrations/versions/`
+- SQLAlchemy 2.0 models for the Phase 1 tables, and Alembic migrations 0001 to 0008. `api/db/models.py`, `migrations/versions/`
 - Docker image, entrypoint that waits for Postgres then applies migrations, and a compose file with Postgres 16 plus pgvector. `Dockerfile`, `docker-compose.yml`, `scripts/entrypoint.sh`
 - Tests: 212 test functions in 34 files under `tests/`, run with `python -m pytest -q`. Health and readiness, auth and token scopes, notes and concurrency, tags and links, search, attachments and storage backends, backup round trip, audit, rate limits, CORS and headers, and offline migration SQL generation.
 
@@ -68,6 +68,6 @@ api/core/storage.py    local-disk and S3-compatible attachment storage
 api/routers/           auth, tokens, workspaces, notes, tags, collections, search,
                        attachments, backup, audit, health
 api/schemas/           Pydantic request and response models
-migrations/            Alembic environment and five revisions
+migrations/            Alembic environment and eight revisions
 tests/                 pytest suite, 212 test functions
 ```

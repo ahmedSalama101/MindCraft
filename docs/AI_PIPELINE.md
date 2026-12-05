@@ -43,7 +43,7 @@ Output is JSON validated against a Pydantic model. A response that fails validat
 
 Every model call writes an `ai_runs` row: purpose, provider, model, prompt hash, input note ids, output, latency, accepted. Memory, entity and relationship rows keep `extracted_by` and confidence. The UI shows "AI suggested" until a human accepts.
 
-This is the target, not what runs today. The browser client is the only path that runs: `lib/ai.ts` posts straight to the provider and keeps no record of the call, and no migration creates an `ai_runs` table (`services/api/migrations/versions/` has five revisions and none of them has the table), so nothing writes the row.
+This is the target, not what runs today. The browser client is the only path that runs: `lib/ai.ts` posts straight to the provider and keeps no record of the call, and no migration creates an `ai_runs` table (`services/api/migrations/versions/` has eight revisions and none of them creates the table), so nothing writes the row.
 
 ## Failure handling
 
