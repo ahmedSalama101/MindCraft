@@ -422,3 +422,28 @@ def test_t4_5_a_session_holds_every_scope():
 
     principal = Principal(user=User(id=uuid.uuid4()), scopes=frozenset({"read", "write", "admin"}), kind="session", quota_key="s")
     assert has_scope(principal, "admin") is True
+
+
+def test_t4_6_has_scope_checks_a_sessions_scopes():
+    """A session principal answers from its scopes like a token does: a session holding only
+    read does not hold write or admin."""
+    from api.core.deps import Principal, has_scope
+    from api.db.models import User
+
+    principal = Principal(user=User(id=uuid.uuid4()), scopes=frozenset({"read"}), kind="session", quota_key="s")
+    assert has_scope(principal, "read") is True
+    assert has_scope(principal, "write") is False
+    assert has_scope(principal, "admin") is False
+
+
+def test_t4_7_a_session_token_claiming_read_cannot_revoke_a_token(db_client):
+    """The security repro: a session JWT carrying scopes=["read"] must not revoke a token,
+    because revoke needs write."""
+    from api.core.security import create_access_token
+
+    world = World(db_client)
+    owner_id = db_client.get("/api/v1/auth/me", headers=auth(world.owner["access_token"])).json()["id"]
+    read_session = create_access_token(uuid.UUID(owner_id), scopes=["read"])
+    child = world.child_token()
+    revoked = db_client.delete(f"/api/v1/tokens/{child}", headers=auth(read_session))
+    assert revoked.status_code == 403, revoked.text

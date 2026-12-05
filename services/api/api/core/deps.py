@@ -86,10 +86,9 @@ def _api_token_principal(session: Session, token: str) -> Principal:
 
 
 def has_scope(principal: Principal, scope: str) -> bool:
-    """The one question a route asks about scope. A session holds everything; a token holds
+    """The one question a route asks about scope. Every principal answers from its scopes: a
+    session holds what its claim gave it (everything when nothing was claimed), a token holds
     whatever the ladder gave it."""
-    if principal.kind == "session":
-        return True
     return scope in principal.scopes
 
 
