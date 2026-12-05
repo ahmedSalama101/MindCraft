@@ -16,6 +16,7 @@ EXPECTED_TABLES = {
     "audit_logs",
     "collections",
     "note_collections",
+    "orphaned_files",
 }
 
 

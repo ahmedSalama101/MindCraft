@@ -31,7 +31,7 @@ from api.schemas.notes import (
 )
 from api.services.markup import clean_explicit_tags
 from api.services.notes_sync import resolve_title, retitle_links, sync_links, sync_tags
-from api.services.storage import delete_bytes
+from api.services.purge import delete_bytes_after_commit
 
 router = APIRouter(tags=["notes"])
 
@@ -313,18 +313,19 @@ def delete_note(
     purge: bool = Query(default=False),
 ) -> Response:
     note = access.note
+    keys: set[str] = set()
     if purge:
         # The note's files go with it. FK SET NULL would orphan the rows and their bytes.
         owned = session.scalars(select(Attachment).where(Attachment.note_id == note.id)).all()
-        keys = {row.storage_key for row in owned}
+        candidates = {row.storage_key for row in owned}
         for row in owned:
             session.delete(row)
         session.delete(note)
         session.flush()
-        for key in keys:
+        for key in candidates:
             # Bytes are shared by content hash across attachments; keep them while any row uses them.
             if session.scalar(select(Attachment.id).where(Attachment.storage_key == key).limit(1)) is None:
-                delete_bytes(key)
+                keys.add(key)
     else:
         now = datetime.now(UTC)
         note.deleted_at = now
@@ -338,7 +339,11 @@ def delete_note(
         target_type="note",
         target_id=note.id,
     )
+    workspace_id = note.workspace_id
     session.commit()
+    if keys:
+        # Bytes go only after the rows are gone for good, so no committed row can point at nothing.
+        delete_bytes_after_commit(session, keys, workspace_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

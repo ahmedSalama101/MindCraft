@@ -21,7 +21,8 @@ from api.db.base import get_session
 from api.db.models import Attachment, Membership, Workspace
 from api.schemas.attachments import AttachmentMeta
 from api.services.filetypes import clean_filename, is_inline_safe, sniff
-from api.services.storage import StorageError, delete_bytes, put_bytes, read_bytes, sha256_of
+from api.services.purge import delete_bytes_after_commit
+from api.services.storage import StorageError, put_bytes, read_bytes, sha256_of
 
 router = APIRouter(tags=["attachments"])
 
@@ -159,18 +160,21 @@ def delete_attachment(
         session.commit()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     key = row.storage_key
+    workspace_id = row.workspace_id
+    attachment_id = row.id
     session.delete(row)
     session.flush()
     still_used = session.scalar(select(Attachment.id).where(Attachment.storage_key == key).limit(1))
-    if still_used is None:
-        delete_bytes(key)
     record(
         session,
         "attachment.purge",
         principal=principal,
-        workspace_id=row.workspace_id,
+        workspace_id=workspace_id,
         target_type="attachment",
-        target_id=row.id,
+        target_id=attachment_id,
     )
     session.commit()
+    if still_used is None:
+        # Rows are committed; only now may the bytes go.
+        delete_bytes_after_commit(session, {key}, workspace_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
