@@ -1,6 +1,5 @@
 """Application factory. Routers are mounted under /api/v1 as the contract requires."""
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
 
 from api.core.config import get_settings
 from api.core.errors import install_error_handlers

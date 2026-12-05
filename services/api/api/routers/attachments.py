@@ -6,7 +6,7 @@ as they are attached. Downloads always arrive as a file, never as a rendered pag
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
@@ -136,7 +136,7 @@ def delete_attachment(
 ) -> Response:
     row = _attachment_for(session, principal, attachment_id, min_role="editor", allow_deleted=purge)
     if not purge:
-        row.deleted_at = datetime.now(timezone.utc)
+        row.deleted_at = datetime.now(UTC)
         session.commit()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     key = row.storage_key

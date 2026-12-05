@@ -1,7 +1,7 @@
 """Register, login, refresh, logout and me. Access tokens are short lived; refresh tokens rotate."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import select
@@ -23,8 +23,8 @@ from api.db.base import get_session
 from api.db.models import AuditLog, Membership, RefreshToken, User, Workspace
 from api.schemas.auth import (
     LoginRequest,
-    MeOut,
     MembershipOut,
+    MeOut,
     RefreshRequest,
     RegisterRequest,
     TokenPair,
@@ -35,7 +35,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 def _issue_pair(session: Session, user: User) -> TokenPair:
     settings = get_settings()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     plaintext, hashed = new_refresh_token()
     session.add(
         RefreshToken(
@@ -82,7 +82,7 @@ def login(body: LoginRequest, session: Session = Depends(get_session)) -> TokenP
 @router.post("/refresh", response_model=TokenPair)
 def refresh(body: RefreshRequest, session: Session = Depends(get_session)) -> TokenPair:
     settings = get_settings()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     row = session.scalar(select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(body.refresh_token)))
     if row is None or row.revoked_at is not None or row.expires_at <= now:
         raise TokenError("Refresh token is not valid")
@@ -111,7 +111,7 @@ def refresh(body: RefreshRequest, session: Session = Depends(get_session)) -> To
 def logout(body: RefreshRequest, session: Session = Depends(get_session)) -> Response:
     row = session.scalar(select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(body.refresh_token)))
     if row is not None and row.revoked_at is None:
-        row.revoked_at = datetime.now(timezone.utc)
+        row.revoked_at = datetime.now(UTC)
         session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

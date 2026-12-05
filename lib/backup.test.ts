@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import { BACKUP_VERSION, BackupError, buildBackup, parseBackup } from "./backup";
+import { base64ToBlob, blobToBase64, listFiles, putFile, restoreFile, urlFor } from "./attachments";
+import type { Note } from "./notes";
+
+const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
+
+const NOTES: Note[] = [
+  mk({ id: "aaaa1111", title: "Ideas", content: "loose thoughts" }),
+  mk({ id: "bbbb2222", title: "ملاحظة بالعربي", folder: "عمل", content: "نص عربي" }),
+];
+
+describe("base64 round trip", () => {
+  it("gives back the same bytes", async () => {
+    const bytes = new Uint8Array([0, 1, 2, 250, 255, 128]);
+    const blob = new Blob([bytes], { type: "application/octet-stream" });
+    const b64 = await blobToBase64(blob);
+    const back = new Uint8Array(await base64ToBlob(b64, "application/octet-stream").arrayBuffer());
+    expect(Array.from(back)).toEqual(Array.from(bytes));
+  });
+});
+
+describe("buildBackup", () => {
+  it("writes a version 2 file with the notes and folders", async () => {
+    const { blob, fileCount, bytes } = await buildBackup(NOTES, ["عمل"]);
+    expect(BACKUP_VERSION).toBe(2);
+    expect(bytes).toBe(0);
+
+    const parsed = JSON.parse(await blob.text());
+    expect(parsed.app).toBe("mindcraft");
+    expect(parsed.version).toBe(2);
+    expect(parsed.notes).toHaveLength(2);
+    expect(parsed.folders).toEqual(["عمل"]);
+    expect(Array.isArray(parsed.files)).toBe(true);
+    expect(parsed.files).toHaveLength(fileCount);
+  });
+
+  it("records an attachment's name, type and size", async () => {
+    // fake-indexeddb hands a stored Blob back as a plain object, so the bytes themselves are checked in
+    // the browser (see SECURITY.md); here we prove the record a backup is built from.
+    const saved = await putFile(new File([new Uint8Array([9, 8, 7])], "photo.png", { type: "image/png" }));
+    expect(saved.name).toBe("photo.png");
+    expect(saved.type).toBe("image/png");
+    expect(saved.size).toBe(3);
+    const listed = await listFiles();
+    expect(listed.some((f) => f.id === saved.id)).toBe(true);
+  });
+});
+
+describe("parseBackup", () => {
+  it("reads a version 2 backup and keeps the notes, folders and files", () => {
+    const text = JSON.stringify({
+      app: "mindcraft",
+      version: 2,
+      exported: "2026-12-05T00:00:00.000Z",
+      notes: NOTES,
+      folders: ["عمل"],
+      files: [{ id: "file0001", name: "notes.txt", type: "text/plain", data: "AQID" }],
+    });
+    const parsed = parseBackup(text);
+
+    expect(parsed.version).toBe(2);
+    expect(parsed.notes.map((n) => n.title)).toEqual(["Ideas", "ملاحظة بالعربي"]);
+    expect(parsed.folders).toEqual(["عمل"]);
+    expect(parsed.skippedFiles).toBe(0);
+    expect(parsed.files).toHaveLength(1);
+    expect(base64ToBlob(parsed.files[0].data, parsed.files[0].type).size).toBe(3);
+  });
+
+  it("reads an old version 1 backup that has no files at all", () => {
+    const v1 = JSON.stringify({ app: "mindcraft", exported: "2026-01-01T00:00:00.000Z", notes: [{ id: "abcd1234", title: "Old note", content: "hi" }], folders: ["Work"] });
+    const parsed = parseBackup(v1);
+    expect(parsed.version).toBe(1);
+    expect(parsed.notes).toHaveLength(1);
+    expect(parsed.files).toEqual([]);
+    expect(parsed.folders).toEqual(["Work"]);
+  });
+
+  it("accepts the old app name", () => {
+    const parsed = parseBackup(JSON.stringify({ app: "mdcraft", notes: [{ id: "abcd1234", title: "Old", content: "x" }] }));
+    expect(parsed.notes).toHaveLength(1);
+  });
+
+  it("says why a file is not a backup instead of half-importing it", () => {
+    expect(() => parseBackup("{not json")).toThrow(BackupError);
+    expect(() => parseBackup("{not json")).toThrow(/not valid JSON/);
+    expect(() => parseBackup(JSON.stringify({ app: "other", notes: [] }))).toThrow(/not a MindCraft backup/);
+    expect(() => parseBackup(JSON.stringify({ app: "mindcraft" }))).toThrow(/no notes/);
+    expect(() => parseBackup(JSON.stringify([]))).toThrow(BackupError);
+    expect(() => parseBackup("null")).toThrow(BackupError);
+  });
+
+  it("drops notes it cannot trust and de-duplicates ids", () => {
+    const parsed = parseBackup(JSON.stringify({
+      app: "mindcraft",
+      notes: [
+        { id: "abcd1234", title: "keep" },
+        { id: "abcd1234", title: "duplicate" },
+        { id: "bad id", title: "bad id" },
+        { title: "no id" },
+      ],
+    }));
+    expect(parsed.notes.map((n) => n.title)).toEqual(["keep"]);
+  });
+
+  it("counts a broken file and keeps the good ones", () => {
+    const parsed = parseBackup(JSON.stringify({
+      app: "mindcraft",
+      version: 2,
+      notes: [{ id: "abcd1234", title: "keep" }],
+      files: [
+        { id: "goodfile1", name: "a.txt", type: "text/plain", data: "AAAA" },
+        { id: "bad file", name: "b.txt", type: "text/plain", data: "AAAA" },
+        { id: "nodatafile", name: "c.txt", type: "text/plain" },
+        null,
+      ],
+    }));
+    expect(parsed.files).toHaveLength(1);
+    expect(parsed.files[0].name).toBe("a.txt");
+    expect(parsed.skippedFiles).toBe(3);
+  });
+
+  it("ignores files in a version 1 backup", () => {
+    const parsed = parseBackup(JSON.stringify({
+      app: "mindcraft",
+      notes: [{ id: "abcd1234", title: "keep" }],
+      files: [{ id: "goodfile1", data: "AAAA" }],
+    }));
+    expect(parsed.version).toBe(1);
+    expect(parsed.files).toEqual([]);
+  });
+});
+
+describe("restoring a file from a backup", () => {
+  it("puts it back under its original id so attach: references still resolve", async () => {
+    const blob = base64ToBlob("AAAA", "text/plain");
+    await restoreFile({ id: "restored01", name: "a.txt", type: "text/plain", blob });
+    expect(urlFor("restored01")).toMatch(/^blob:/);
+  });
+});
