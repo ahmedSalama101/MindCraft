@@ -1,5 +1,5 @@
 import type { Note } from "./notes";
-import { deleteDoc, readDoc, writeDoc } from "./store";
+import { deleteDoc, readDoc, updateDoc } from "./store";
 
 /** Local version history, kept per note so one note's history never rewrites another's.
  *
@@ -80,12 +80,17 @@ export async function allRevisions(noteIds: string[]): Promise<Record<string, Re
 export async function importRevisions(map: Record<string, Revision[]>): Promise<number> {
   let written = 0;
   for (const [noteId, incoming] of Object.entries(map)) {
-    const existing = await readRevisions(noteId);
-    let merged = existing;
-    for (const r of incoming) merged = pushRevision(merged, r);
-    if (merged.length === existing.length) continue;
-    await writeDoc<RevisionLog>(keyFor(noteId), { schemaVersion: REVISION_SCHEMA_VERSION, noteId, revisions: merged });
-    written++;
+    // read and write in one transaction, so an import here cannot drop a version another tab recorded
+    // in between
+    let changed = false;
+    await updateDoc<RevisionLog>(keyFor(noteId), (log) => {
+      const existing = log && Array.isArray(log.revisions) ? log.revisions.filter(isRevision) : [];
+      let merged = existing;
+      for (const r of incoming) merged = pushRevision(merged, r);
+      changed = merged.length !== existing.length;
+      return { schemaVersion: REVISION_SCHEMA_VERSION, noteId, revisions: merged };
+    });
+    if (changed) written++;
   }
   return written;
 }
@@ -93,10 +98,12 @@ export async function importRevisions(map: Record<string, Revision[]>): Promise<
 /** Records the note's current state before it is edited again. Failure is reported to the caller
  *  rather than swallowed: a note that cannot be versioned is a fact the save banner should show. */
 export async function recordRevision(note: Note, at = Date.now()): Promise<Revision[]> {
-  const existing = await readRevisions(note.id);
-  const revisions = pushRevision(existing, snapshotOf(note, at));
-  await writeDoc<RevisionLog>(keyFor(note.id), { schemaVersion: REVISION_SCHEMA_VERSION, noteId: note.id, revisions });
-  return revisions;
+  // one transaction for the read and the write: two tabs recording at the same moment both land
+  const log = await updateDoc<RevisionLog>(keyFor(note.id), (current) => {
+    const existing = current && Array.isArray(current.revisions) ? current.revisions.filter(isRevision) : [];
+    return { schemaVersion: REVISION_SCHEMA_VERSION, noteId: note.id, revisions: pushRevision(existing, snapshotOf(note, at)) };
+  });
+  return log.revisions;
 }
 
 export async function clearRevisions(noteId: string): Promise<void> {

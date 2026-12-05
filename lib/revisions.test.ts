@@ -157,3 +157,25 @@ describe("history in a backup", () => {
     expect(await readRevisions("a1")).toHaveLength(1);
   });
 });
+
+describe("two edits recorded at the same moment", () => {
+  it("keeps both versions instead of letting the second read overwrite the first", async () => {
+    await Promise.all([
+      recordRevision(mk({ content: "from one tab" }), 10),
+      recordRevision(mk({ content: "from another tab" }), 11),
+    ]);
+    const list = await readRevisions("a1");
+    expect(list.map((r) => r.content).sort()).toEqual(["from another tab", "from one tab"]);
+  });
+
+  it("keeps a version an import brings in beside the one recorded here", async () => {
+    await recordRevision(mk({ content: "mine" }), 10);
+    await Promise.all([
+      importRevisions({ a1: [{ at: 5, title: "Ideas", content: "from a backup", folder: "" }] }),
+      recordRevision(mk({ content: "mine again" }), 12),
+    ]);
+    const list = await readRevisions("a1");
+    expect(list.map((r) => r.content)).toContain("from a backup");
+    expect(list.map((r) => r.content)).toContain("mine again");
+  });
+});

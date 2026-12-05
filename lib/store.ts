@@ -103,6 +103,43 @@ export async function writeDoc<T>(key: string, value: T): Promise<void> {
   await run<IDBValidKey>("readwrite", (store) => store.put({ key, value } satisfies Doc));
 }
 
+/** Reads, changes and writes one document inside a single readwrite transaction, so two tabs cannot both
+ *  read the old value and write over each other's change. Resolves with the value that committed. */
+export function updateDoc<T>(key: string, fn: (current: T | null) => T): Promise<T> {
+  return openDb().then(
+    (db) =>
+      new Promise<T>((resolve, reject) => {
+        let tx: IDBTransaction;
+        try {
+          tx = db.transaction(DOCS, "readwrite");
+        } catch (err) {
+          reject(err);
+          return;
+        }
+        const store = tx.objectStore(DOCS);
+        let next: T;
+        let failure: unknown = null;
+        tx.oncomplete = () => (failure ? reject(failure) : resolve(next));
+        tx.onerror = () => reject(failure ?? tx.error ?? new Error("The write failed."));
+        tx.onabort = () => reject(failure ?? tx.error ?? new Error("The write was aborted."));
+        const get = store.get(key);
+        get.onerror = () => { failure = get.error; };
+        get.onsuccess = () => {
+          const row = get.result as Doc | undefined;
+          try {
+            next = fn(row ? (row.value as T) : null);
+          } catch (err) {
+            failure = err;
+            try { tx.abort(); } catch { /* already aborting */ }
+            return;
+          }
+          const put = store.put({ key, value: next } satisfies Doc);
+          put.onerror = () => { failure = put.error; };
+        };
+      }),
+  );
+}
+
 export async function deleteDoc(key: string): Promise<void> {
   await run<undefined>("readwrite", (store) => store.delete(key) as IDBRequest<undefined>);
 }
