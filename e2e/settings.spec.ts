@@ -63,6 +63,42 @@ test.describe("preferences", () => {
     await expect.poll(() => isLight(page), { message: "the first paint after a reload follows the device too" }).toBe(false);
   });
 
+  test("a device change that lands while the app re-subscribes is not lost", async ({ page }) => {
+    await openApp(page);
+    await waitForWorkspace(page, (w) => w.notes.length > 0, "the seeded notes committed to the device");
+    await goToSection(page, "More");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.getByRole("button", { name: "System", exact: true }).click();
+    await expect.poll(() => isLight(page)).toBe(true);
+    // Let the choice settle, so the record write and its re-render are behind us.
+    await expect.poll(() => page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((res, rej) => { const o = indexedDB.open("mindcraft"); o.onsuccess = () => res(o.result); o.onerror = () => rej(o.error); });
+      const rec = await new Promise<{ value?: { theme?: string } } | undefined>((res, rej) => { const g = db.transaction("settings", "readonly").objectStore("settings").get("prefs"); g.onsuccess = () => res(g.result); g.onerror = () => rej(g.error); });
+      db.close();
+      return rec?.value?.theme;
+    })).toBe("system");
+
+    // The browser tells a media query list about a change at its next rendering update, and a list that is
+    // created after the change starts out already knowing the new answer, so it never reports one. Any
+    // preference change re-renders the app, and the app used to tear its listener down and make a new one
+    // each time. Here the device flips and the app re-renders in the same breath, which is how a change was
+    // lost about one run in a hundred when the settings write finished at the wrong moment.
+    await Promise.all([
+      page.emulateMedia({ colorScheme: "dark" }),
+      page.evaluate(() => {
+        const slider = document.getElementById("accent-hue") as HTMLInputElement;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        for (const v of [10, 20, 30]) {
+          setter.call(slider, String(v));
+          slider.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }),
+    ]);
+    await expect
+      .poll(() => isLight(page), { message: "the device is dark, so the app has to be dark", timeout: 7000 })
+      .toBe(false);
+  });
+
   test("the theme survives a reload, and the first paint is already the right one", async ({ page }) => {
     await openApp(page);
     await waitForWorkspace(page, (w) => w.notes.length > 0, "the seeded notes committed to the device");

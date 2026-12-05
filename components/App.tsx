@@ -546,6 +546,10 @@ export default function App() {
   /** Following the device means following it while the app is open, not only at load: a phone that switches
    *  to dark at sunset should not need a reload. Subscribed only while the choice is "system", so an explicit
    *  Light or Dark is never overridden by the device. */
+  /** The latest preferences, for a listener that must outlive re-renders: it reads this instead of closing
+   *  over a render's copy, so it never has to be torn down and rebuilt when an unrelated preference changes. */
+  const prefsNow = useRef(prefs);
+  prefsNow.current = prefs;
   useEffect(() => {
     if (prefs.theme !== "system") return;
     let query: MediaQueryList;
@@ -555,14 +559,23 @@ export default function App() {
       return;
     }
     const follow = () => {
+      const cur = prefsNow.current;
       const resolved = resolveTheme("system", devicePrefersDark());
       applyTheme(resolved);
-      applyAccent(accentTokens(prefs.accentHue, resolved));
-      writeMirror(toMirror(prefs, devicePrefersDark()));
+      applyAccent(accentTokens(cur.accentHue, resolved));
+      writeMirror(toMirror(cur, devicePrefersDark()));
     };
     query.addEventListener("change", follow);
+    // Two ways a change used to be lost, both closed by this one call. A browser tells a media query list
+    // about a change at its next rendering update, and a list made after the change already knows the new
+    // answer, so it never reports one. The listener used to be rebuilt on every preference change, so a
+    // device flip landing in that window was never seen (about one run in a hundred when a settings write
+    // finished at the wrong moment). And choosing System paints with the answer at the click, before this
+    // effect has run. Reconciling here reads the device as it is now. The subscription itself now depends
+    // only on the mode, so unrelated preference changes no longer rebuild it.
+    follow();
     return () => query.removeEventListener("change", follow);
-  }, [prefs]);
+  }, [prefs.theme]);
 
   /** The slider paints and mirrors on every step, which costs nothing, and the record is written once, when
    *  the person lets go (pointer up, key up, or leaving the control). Dragging across the range is up to 360
