@@ -11,5 +11,10 @@
       "after": 1,
       "sameAsOld": null
     }
-  ]
+  ],
+  "expectIds": [
+    "b1",
+    "b2"
+  ],
+  "nextId": 3
 }

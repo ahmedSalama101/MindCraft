@@ -82,8 +82,10 @@ fresh ids. Identity across an edit is therefore a separate pure function,
 
 1. Parse `newText` into candidate blocks. Compare `raw` of each block, ignoring `lead`.
 2. Exact matches first: the longest common subsequence of old and new blocks by (type, `raw`). Matched
-   pairs keep the old id. If several LCS choices exist, take the one whose matched pairs are earliest in
-   old order, then earliest in new order.
+   pairs keep the old id. If several maximum matchings exist, choose the lexicographically smallest list
+   of matched pairs, comparing old indexes first (pair by pair, from the first pair) and only then new
+   indexes. In plain terms: on a tie the oldest old block wins the match, never the latest, and a tie
+   must not advance the old side past a block that could have matched.
 3. Each gap between matched pairs (and before the first, after the last) holds the unmatched old and new
    blocks. Within a gap, take the longest common subsequence by `type` only. Those pairs are an edit in
    place and keep the old id. Ties: earliest old index, then earliest new index.
@@ -95,6 +97,19 @@ fresh ids. Identity across an edit is therefore a separate pure function,
    others are retired.
 7. Identical duplicate blocks match in order, earliest first.
 8. `parseMarkdown` of a fresh text, with no old document, assigns ids in document order from `nextId`.
+
+Two worked examples, both required fixtures:
+
+- Swap. Old blocks `[b1 "alpha", b2 "beta"]`, new text `"beta", "alpha"`. Step 2 finds one pair, and the
+  smallest old index wins, so b1 matches the block that is now second. The block now first has no match
+  in its gap and gets b3. b2 is retired. By position: `[b3, b1]`. Both ids do not survive a swap.
+- Tie on identical blocks. Old `[a:b1, a:b2]`, new `[b, a]`. Step 2 matches one `a`, and old index 0 is
+  smaller, so b1 keeps the id on the new `a`. b2 is retired and the new `b` is minted. By position:
+  `[fresh, b1]`. A tie that advanced the old side would give b2, which is wrong.
+
+The tie-break is checked exhaustively: `lib/document/reconcile.test.ts` carries an independent reference
+that enumerates every maximum matching and takes the lexicographically smallest one, and compares it with
+the implementation over every sequence pair up to length 4 over a two-letter alphabet (961 pairs).
 
 The fixtures for this live in `fixtures/document/id-continuity/`, one file per case, each carrying the
 old text, the new text and the expected ids by position: type a character in a paragraph, edit a

@@ -2,5 +2,7 @@
   "name": "text to empty",
   "old": "نص\n",
   "new": "",
-  "expect": []
+  "expect": [],
+  "expectIds": [],
+  "nextId": 2
 }

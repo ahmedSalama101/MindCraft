@@ -22,7 +22,7 @@ import type { Block, BlockId, Document } from "./types";
  *  7. Identical duplicate blocks match in order, earliest first.
  *  8. Parsing a fresh text (no old document) assigns ids in document order from the counter.
  */
-function lcs(a: string[], b: string[]): [number, number][] {
+export function lcs(a: string[], b: string[]): [number, number][] {
   const n = a.length;
   const m = b.length;
   const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
@@ -31,20 +31,28 @@ function lcs(a: string[], b: string[]): [number, number][] {
       dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
     }
   }
+  // The ADR's tie-break is the lexicographically smallest list of matched pairs, old index first then
+  // new index. That is not a greedy walk: it means taking the earliest old index that can still be
+  // matched at this length, and then the earliest new index for it. A tie must never advance the old
+  // side past a block that could have matched.
   const pairs: [number, number][] = [];
   let i = 0;
   let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j] && dp[i][j] === dp[i + 1][j + 1] + 1) {
-      pairs.push([i, j]);
-      i++;
-      j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      // advancing the old side first is what makes a tie resolve to the earliest old pair
-      i++;
-    } else {
-      j++;
+  while (i < n && j < m && dp[i][j] > 0) {
+    let found = false;
+    for (let oi = i; oi < n && !found; oi++) {
+      for (let nj = j; nj < m; nj++) {
+        if (a[oi] !== b[nj]) continue;
+        if (dp[oi][nj] !== dp[i][j]) continue;
+        if (dp[oi + 1][nj + 1] !== dp[i][j] - 1) continue;
+        pairs.push([oi, nj]);
+        i = oi + 1;
+        j = nj + 1;
+        found = true;
+        break;
+      }
     }
+    if (!found) break;
   }
   return pairs;
 }

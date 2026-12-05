@@ -1,0 +1,21 @@
+{
+  "name": "tie on identical blocks",
+  "old": "a\n\na\n",
+  "new": "b\n\na\n",
+  "expect": [
+    {
+      "after": 0,
+      "sameAsOld": null
+    },
+    {
+      "after": 1,
+      "sameAsOld": 0
+    }
+  ],
+  "expectIds": [
+    "b3",
+    "b1"
+  ],
+  "nextId": 4,
+  "note": "ADR-0008 worked example: step 2 matches one a, old index 0 is smaller, so b1 keeps the id on the new a; b2 is retired and the new b is minted. A tie that advanced the old side would give b2, which is wrong."
+}

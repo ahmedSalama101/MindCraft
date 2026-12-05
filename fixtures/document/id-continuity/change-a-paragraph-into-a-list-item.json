@@ -7,5 +7,9 @@
       "after": 0,
       "sameAsOld": null
     }
-  ]
+  ],
+  "expectIds": [
+    "b2"
+  ],
+  "nextId": 3
 }
