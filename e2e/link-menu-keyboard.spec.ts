@@ -134,6 +134,39 @@ test.describe("the link menu with a keyboard", () => {
     expect(await body.getAttribute("aria-activedescendant")).toBeNull();
   });
 
+  test("a mouse moving over a row moves the cursor there, and a tap does not", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const first = uniqueTitle("Hover alpha");
+    const second = uniqueTitle("Hover beta");
+    await newNote(page, first, `# ${first}\n\n`);
+    await newNote(page, second, `# ${second}\n\n`);
+    const host = uniqueTitle("Hover host");
+    await newNote(page, host, `# ${host}\n\n`);
+
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    await page.keyboard.press("Control+End");
+    await body.type("[[Hover");
+
+    const menu = page.getByRole("listbox", { name: "Link to a note" });
+    const rows = menu.getByRole("option");
+    await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+
+    // A pointer user reads the highlighted row as the one under the pointer, so moving the mouse moves it.
+    await rows.nth(2).hover();
+    await expect(rows.nth(2)).toHaveAttribute("aria-selected", "true");
+    await expect(rows.first()).toHaveAttribute("aria-selected", "false");
+    // And the text still has the focus: hovering a pill must not pull the caret out of the note.
+    await expect(body).toBeFocused();
+
+    // A finger is not a mouse. The same event with a touch pointer is what a tap fires first, and the
+    // cursor must not follow it, or a phone user would see the selection jump before the click lands.
+    await rows.first().dispatchEvent("pointermove", { pointerType: "touch", bubbles: true });
+    await expect(rows.nth(2)).toHaveAttribute("aria-selected", "true");
+    await expect(rows.first()).toHaveAttribute("aria-selected", "false");
+  });
+
   test("with the menu closed the arrows and Enter are the text's own again", async ({ page }) => {
     scriptDialogs(page);
     await openApp(page);
