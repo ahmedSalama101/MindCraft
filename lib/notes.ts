@@ -1,4 +1,10 @@
-export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number };
+export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number };
+
+/** A note in the trash keeps its row and its content; only this stamp marks it. Notes written before
+ *  the trash existed simply have no `deletedAt`, which reads as "not deleted". */
+export const isDeleted = (n: Note) => n.deletedAt !== undefined;
+export const activeNotes = (notes: Note[]) => notes.filter((n) => n.deletedAt === undefined);
+export const trashedNotes = (notes: Note[]) => notes.filter((n) => n.deletedAt !== undefined).sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0));
 
 export const LINK_RE = /\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/g;
 
@@ -91,7 +97,8 @@ export function sanitizeNotes(raw: unknown): Note[] {
     if (!id || !title || seen.has(id)) continue;
     seen.add(id);
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Date.now());
-    out.push({ id, title, folder: cleanFolder(o.folder), content: str(o.content, 2_000_000), created: n(o.created), updated: n(o.updated) });
+    const deletedAt = typeof o.deletedAt === "number" && Number.isFinite(o.deletedAt) && o.deletedAt > 0 ? o.deletedAt : undefined;
+    out.push({ id, title, folder: cleanFolder(o.folder), content: str(o.content, 2_000_000), created: n(o.created), updated: n(o.updated), ...(deletedAt ? { deletedAt } : {}) });
   }
   return out;
 }

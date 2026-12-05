@@ -7,6 +7,9 @@ import AssistSheet from "./AssistSheet";
 
 type Props = {
   note: Note; notes: Note[]; folders: string[];
+  /** Recorded versions of this note, newest last. */
+  history: { at: number; title: string }[];
+  onRestoreVersion: (at: number) => void;
   onChange: (patch: Partial<Note>) => void;
   onRename: (title: string) => void;
   onOpenTitle: (title: string) => void;
@@ -26,10 +29,11 @@ function Btn({ children, onClick, label }: { children: React.ReactNode; onClick:
   );
 }
 
-export default function Editor({ note, notes, folders, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach }: Props) {
+export default function Editor({ note, notes, folders, history, onRestoreVersion, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
+  const [hist, setHist] = useState(false);
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
   const [outline, setOutline] = useState(false);
@@ -119,10 +123,11 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
                 <option value="">(root)</option>
                 {folders.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
+              <button onClick={() => { setHist(!hist); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Version history ({history.length})</button>
               <button onClick={() => { download(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Download .md</button>
               <button onClick={() => { setOutline(!outline); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line md:hidden">Outline</button>
               <button onClick={() => { filePick.current?.click(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line md:hidden">Attach file</button>
-              <button onClick={() => { if (confirm(`Delete "${note.title}"?`)) onDelete(); }} className="block w-full rounded px-2 py-2 text-start text-sm text-red-400 active:bg-line">Delete note</button>
+              <button onClick={() => { if (confirm(`Move "${note.title}" to Trash? You can restore it from the trash.`)) onDelete(); }} className="block w-full rounded px-2 py-2 text-start text-sm text-red-400 active:bg-line">Move to Trash</button>
             </div>
           )}
         </div>
@@ -138,6 +143,19 @@ export default function Editor({ note, notes, folders, onChange, onRename, onOpe
           <div className="mb-1 text-xs uppercase tracking-wide text-dim">Backlinks</div>
           {back.length === 0 && <div className="text-dim">No notes link here yet. Use [[{note.title}]] in another note.</div>}
           {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent">{b.title}</button>)}
+        </div>
+      )}
+
+      {hist && (
+        <div className="max-h-56 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
+          <div className="mb-1 text-xs uppercase tracking-wide text-dim">Version history</div>
+          {history.length === 0 && <div className="text-dim">No earlier versions yet. A version is saved each time you open this note to edit it.</div>}
+          {history.map((h) => (
+            <div key={h.at} className="flex items-center gap-2 py-1">
+              <span className="min-w-0 flex-1 truncate text-dim" dir="auto">{new Date(h.at).toLocaleString()} · {h.title}</span>
+              <button onClick={() => onRestoreVersion(h.at)} className="shrink-0 rounded-md bg-line px-2.5 py-1 text-xs text-accent">Restore</button>
+            </div>
+          ))}
         </div>
       )}
 
