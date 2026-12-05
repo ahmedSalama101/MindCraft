@@ -50,14 +50,19 @@ export class MemoryQueue implements OperationQueue {
 }
 
 /** Builds the hook the dispatcher takes. `revisionOf` is supplied by the persistence adapter, and
- *  `now` by the caller, so this stays pure enough to test with fixed values. */
+ *  `now` by the caller, so this stays pure enough to test with fixed values.
+ *
+ *  The adapter is told which kind of write it is stamping, because the three are not the same write. An
+ *  undo carries the forward call - that is what makes it an undo - but it is a new write and needs a
+ *  revision of its own. An adapter that answers with the revision it already recorded for that call
+ *  hands back the older write's number, which every consumer reads as a duplicate. */
 export function queueHook(
   queue: OperationQueue,
-  revisionOf: (call: CommandCall) => number,
+  revisionOf: (call: CommandCall, kind: OperationKind) => number,
   now: () => number,
   kind: OperationKind = "commit",
 ): (call: CommandCall, next: unknown, affectedIds: string[]) => void {
   return (call, _next, affectedIds) => {
-    queue.enqueue({ call, kind, revision: revisionOf(call), at: now(), affectedIds });
+    queue.enqueue({ call, kind, revision: revisionOf(call, kind), at: now(), affectedIds });
   };
 }
