@@ -81,11 +81,11 @@ export default function Palette({
                   key={it.key}
                   onMouseEnter={() => setIdx(i)}
                   onClick={() => runItem(it)}
-                  className={`flex w-full items-center gap-2 px-4 py-2.5 text-start text-[15px] ${i === at ? "bg-line text-accent" : ""}`}
+                  className={`flex w-full items-center gap-2 border-s-2 px-4 py-2.5 text-start text-[15px] ${i === at ? "border-s-on-accent-2 bg-accent-2 text-on-accent-2" : "border-s-transparent"}`}
                 >
                   <span className="min-w-0 flex-1 truncate" dir="auto">{it.label}</span>
-                  {it.shortcut && <kbd className="shrink-0 rounded border border-line px-1.5 py-0.5 text-xs text-dim">{it.shortcut}</kbd>}
-                  {it.hint && <span className="shrink-0 text-xs text-dim" dir="auto">{it.hint}</span>}
+                  {it.shortcut && <kbd className={`shrink-0 rounded border border-line px-1.5 py-0.5 text-xs ${i === at ? "text-on-accent-2" : "text-dim"}`}>{it.shortcut}</kbd>}
+                  {it.hint && <span className={`shrink-0 text-xs ${i === at ? "text-on-accent-2" : "text-dim"}`} dir="auto">{it.hint}</span>}
                 </button>
               ))}
             </div>
@@ -104,11 +104,11 @@ export default function Palette({
               rows={4}
               dir="auto"
               placeholder="Write it down…"
-              className="w-full resize-none rounded-lg bg-bg px-3 py-3 text-[15px] outline-none"
+              className="w-full resize-none rounded-lg border border-line-strong bg-bg px-3 py-3 text-[15px] outline-none"
             />
             <div className="mt-2 flex gap-2">
-              <button onClick={saveCapture} disabled={!text.trim()} className="flex-1 rounded-lg bg-accent px-4 py-3 font-medium text-black disabled:opacity-40">Save</button>
-              <button onClick={() => setMode("cmd")} className="rounded-lg bg-line px-4 py-3">Back</button>
+              <button onClick={saveCapture} disabled={!text.trim()} className="flex-1 rounded-lg border border-on-accent bg-accent px-4 py-3 font-medium text-black disabled:opacity-40">Save</button>
+              <button onClick={() => setMode("cmd")} className="rounded-lg border border-line-strong bg-line px-4 py-3">Back</button>
             </div>
           </div>
         )}

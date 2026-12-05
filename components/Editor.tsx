@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
+import { Icon } from "./Icon";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
@@ -10,6 +11,8 @@ import { recordRevision } from "@/lib/revisions";
 import FindBar from "./FindBar";
 import { resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
+import { SaveStatus } from "./SaveStatus";
+import type { SaveState } from "@/lib/store";
 
 type Props = {
   note: Note; notes: Note[]; folders: string[];
@@ -33,17 +36,19 @@ type Props = {
   /** Runs a command through the command layer, for the find bar's replaces. Optional for the same reason
    *  the one above is: without it the bar still works, and it says so by not offering the command path. */
   onRun?: (call: CommandCall) => void;
+  /** The save state lives next to the title it describes, not in the sidebar header. */
+  save: SaveState;
 };
 
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
  *  type on every render instead of a new one. */
 function Btn({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) {
   return (
-    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="min-w-10 shrink-0 rounded-md px-2.5 py-2 text-sm text-ink active:bg-line">{children}</button>
+    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-2 py-2 text-sm text-ink active:bg-line">{children}</button>
   );
 }
 
-export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun }: Props) {
+export default function Editor({ note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, save }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
@@ -155,7 +160,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
   return (
     <div className="flex h-full flex-col bg-bg">
       <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2">
-        <button onClick={onBack} aria-label="Back" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:hidden">←</button>
+        <button onClick={onBack} aria-label="Back" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-2 py-2 active:bg-line md:hidden"><Icon name="back" size={20} /></button>
         <input
           value={title} dir="auto" aria-label="Note title" placeholder="Untitled"
           onChange={(e) => setTitle(e.target.value)}
@@ -163,18 +168,19 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
           className="min-w-[6rem] flex-1 bg-transparent px-2 text-lg font-semibold outline-none"
         />
-        <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:px-3">{mode === "edit" ? "Read" : "Edit"}</button>
-        <button onClick={() => setAi(true)} aria-label="AI" className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm text-accent active:bg-line md:px-3">✦</button>
-        <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:px-3 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
-        <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:inline-block md:px-3 ${outline ? "bg-line" : "bg-panel"}`}>≡</button>
-        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:inline-block md:px-3">📎</button>
+        <SaveStatus state={save} />
+        <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="min-h-11 shrink-0 rounded-md border border-line-strong bg-panel px-2 py-2 text-sm active:bg-line md:px-3">{mode === "edit" ? "Read" : "Edit"}</button>
+        <button onClick={() => setAi(true)} aria-label="AI" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-line-strong bg-panel px-2 py-2 text-sm text-accent-ink active:bg-line md:px-3"><Icon name="ai" size={20} /></button>
+        <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`min-h-11 shrink-0 rounded-md border border-line-strong px-2 py-2 text-sm active:bg-line md:px-3 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
+        <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-line-strong px-2 py-2 text-sm active:bg-line md:inline-flex md:px-3 ${outline ? "bg-line" : "bg-panel"}`}><Icon name="notes" size={20} /></button>
+        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-line-strong bg-panel px-2 py-2 text-sm active:bg-line md:inline-flex md:px-3"><Icon name="attach" size={20} /></button>
         <input ref={filePick} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) onAttach(f); e.target.value = ""; }} />
         <div className="relative">
-          <button onClick={() => setMenu(!menu)} aria-label="More" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:px-3">⋯</button>
+          <button onClick={() => setMenu(!menu)} aria-label="More" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-2 py-2 active:bg-line md:px-3"><Icon name="more" size={20} /></button>
           {menu && (
             <div className="absolute right-0 top-11 z-20 w-56 rounded-lg border border-line bg-panel p-2 shadow-xl">
               <label className="block px-2 py-1 text-xs text-dim">Folder</label>
-              <select value={note.folder} onChange={(e) => { onChange({ folder: e.target.value }); setMenu(false); }} className="mb-1 w-full rounded bg-bg p-2 text-sm">
+              <select value={note.folder} onChange={(e) => { onChange({ folder: e.target.value }); setMenu(false); }} className="mb-1 w-full rounded border border-line-strong bg-bg p-2 text-sm">
                 <option value="">(root)</option>
                 {folders.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
@@ -197,7 +203,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
         <div className="max-h-40 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
           <div className="mb-1 text-xs uppercase tracking-wide text-dim">Backlinks</div>
           {back.length === 0 && <div className="text-dim">No notes link here yet. Use [[{note.title}]] in another note.</div>}
-          {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent">{b.title}</button>)}
+          {back.map((b) => <button key={b.id} onClick={() => onOpen(b.id)} className="block py-1 text-accent-ink"><bdi>{b.title}</bdi></button>)}
         </div>
       )}
 
@@ -208,7 +214,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           {history.map((h) => (
             <div key={h.at} className="flex items-center gap-2 py-1">
               <span className="min-w-0 flex-1 truncate text-dim" dir="auto">{new Date(h.at).toLocaleString()} · {h.title}</span>
-              <button onClick={() => onRestoreVersion(h.at)} className="shrink-0 rounded-md bg-line px-2.5 py-1 text-xs text-accent">Restore</button>
+              <button onClick={() => onRestoreVersion(h.at)} className="shrink-0 rounded-md bg-line px-2.5 py-1 text-xs text-accent-ink">Restore</button>
             </div>
           ))}
         </div>
@@ -253,18 +259,18 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           />
           {suggestions.length > 0 && (
             <div className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
-              {suggestions.map((s) => <button key={s.id} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.title)} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent">{s.title}</button>)}
+              {suggestions.map((s) => <button key={s.id} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(s.title)} className="shrink-0 rounded-full bg-line px-3 py-1.5 text-sm text-accent-ink"><bdi>{s.title}</bdi></button>)}
             </div>
           )}
           <div className="safe-b flex overflow-x-auto border-t border-line bg-panel px-1 py-1">
-            <Btn label="Link" onClick={() => insert("[[", "]]")}>[[ ]]</Btn>
+            <Btn label="Link" onClick={() => insert("[[", "]]")}><Icon name="link" size={16} /></Btn>
             <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><b>B</b></Btn>
             <Btn label="Italic" onClick={() => insert("*", "*", "italic")}><i>I</i></Btn>
             <Btn label="Heading" onClick={() => linePrefix("## ")}>H</Btn>
-            <Btn label="List" onClick={() => linePrefix("- ")}>• List</Btn>
-            <Btn label="Task" onClick={() => linePrefix("- [ ] ")}>☐ Task</Btn>
-            <Btn label="Quote" onClick={() => linePrefix("> ")}>❝</Btn>
-            <Btn label="Code" onClick={() => insert("`", "`", "code")}>{"</>"}</Btn>
+            <Btn label="List" onClick={() => linePrefix("- ")}><Icon name="list" size={16} /> List</Btn>
+            <Btn label="Task" onClick={() => linePrefix("- [ ] ")}><Icon name="checkbox" size={16} /> Task</Btn>
+            <Btn label="Quote" onClick={() => linePrefix("> ")}><Icon name="quote" size={16} /></Btn>
+            <Btn label="Code" onClick={() => insert("`", "`", "code")}><Icon name="code" size={16} /></Btn>
           </div>
         </>
       ) : (
@@ -272,7 +278,7 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
         {chunks.length > shownCount && (
           <div className="flex items-center gap-2 border-b border-line bg-panel px-4 py-2 text-xs text-dim">
             <span className="min-w-0 flex-1">This note is long, so it is drawn in parts: {shownCount} of {chunks.length} so far.</span>
-            <button onClick={() => showAtLeast(chunks.length)} className="shrink-0 rounded-md bg-line px-2 py-1 text-accent">Draw the rest now</button>
+            <button onClick={() => showAtLeast(chunks.length)} className="shrink-0 rounded-md bg-line px-2 py-1 text-accent-ink">Draw the rest now</button>
           </div>
         )}
         <div

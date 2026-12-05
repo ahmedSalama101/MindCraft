@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
@@ -21,6 +21,7 @@ import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions,
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
+import { Icon, type IconName } from "./Icon";
 import { createSession } from "@/lib/commands/session";
 import { appendCapture, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
 import { labelFor, resolve } from "@/lib/commands/keymap";
@@ -80,7 +81,9 @@ export default function App() {
   const [loadFailed, setLoadFailed] = useState(false);
   /** Session-only undo history. Each entry holds the notes array from before the operation, so undo
    *  puts the notebook back exactly rather than re-deriving what it should have been. */
-  const [toast, setToast] = useState<string | null>(null);
+  // A toast is nodes, not a string: a note title inside the sentence has to be isolated with <bdi>,
+  // and a string cannot carry that. Every plain-text message still goes in as a string.
+  const [toast, setToast] = useState<ReactNode | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [revs, setRevs] = useState<{ noteId: string; list: Revision[] }>({ noteId: "", list: [] });
   /** The newest snapshot, so a retry re-sends the latest text and not the text of the failed attempt. */
@@ -271,7 +274,7 @@ export default function App() {
     if (!out.ok) { setToast(out.reason); return; }
     setOpen(false);
     setActiveId(null);
-    setToast(`Moved "${n.title}" to Trash`);
+    setToast(<>Moved {'"'}<bdi>{n.title}</bdi>{'"'} to Trash</>);
   };
   /** Undo reverses the last step, whatever it was, on whichever note it touched. The session owns that
    *  history now: deleting a note is one step like a keystroke, and undoing it goes through the trash's
@@ -279,7 +282,9 @@ export default function App() {
   const undoLast = () => {
     const out = session.undo();
     if (!out.ok) { setToast(out.reason); return; }
-    setToast(`Undid ${out.label}`);
+    // The label itself can carry a title (`Delete "<title>"`), so the whole label is the isolated unit:
+    // it is one string from the command layer, and only its boundary with "Undid" is ours to control.
+    setToast(<>Undid <bdi>{out.label}</bdi></>);
   };
   const restoreNote = (id: string) => {
     const before = notes.find((n) => n.id === id)?.title;
@@ -288,7 +293,9 @@ export default function App() {
     // Read what the restore actually produced instead of predicting it: a note comes back under a new
     // name when a live note took its title, and that is the trash's rule, not a second one here.
     const back = workspace.current.notes.find((n) => n.id === id)?.title;
-    setToast(back && before && back !== before ? `Note restored as "${back}" because another note has that title` : "Note restored");
+    setToast(back && before && back !== before
+      ? <>Note restored as {'"'}<bdi>{back}</bdi>{'"'} because another note has that title</>
+      : "Note restored");
   };
   /** The only path that removes rows in bulk, and it asks twice. */
   const emptyAll = async () => {
@@ -675,7 +682,7 @@ export default function App() {
         return (
           <div key={f} style={{ paddingInlineStart: depth * 12 }}>
             <div className="flex items-center">
-              <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex-1 truncate rounded-md px-3 py-2.5 text-start text-[15px] font-medium text-dim active:bg-line">{isC ? "▸" : "▾"} {f.split("/").pop()} <span className="text-xs">({items.length})</span></button>
+              <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex-1 truncate rounded-md px-3 py-2.5 text-start text-[15px] font-medium text-dim active:bg-line">{isC ? "▸" : "▾"} <bdi>{f.split("/").pop()}</bdi> <span className="text-xs">({items.length})</span></button>
               <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="rounded-md px-3 py-2 text-dim active:bg-line">+</button>
             </div>
             {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} />)}
@@ -693,11 +700,11 @@ export default function App() {
     <div className="border-t border-line px-2 py-2">
       <div className="flex items-center justify-between px-2 pb-1">
         <span className="text-xs uppercase tracking-wide text-dim">Tags</span>
-        {tagFilter && <button onClick={() => setTagFilter(null)} className="text-xs text-accent">clear</button>}
+        {tagFilter && <button onClick={() => setTagFilter(null)} className="text-xs text-accent-ink">clear</button>}
       </div>
       <div className="flex flex-wrap gap-1 px-1">
         {tags.slice(0, 24).map((t) => (
-          <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent text-black" : "bg-panel text-dim"}`}>#{t.tag} <span className="opacity-60">{t.count}</span></button>
+          <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent-2 text-on-accent-2" : "bg-panel text-dim"}`}><bdi>#{t.tag}</bdi> <span className="opacity-60">{t.count}</span></button>
         ))}
       </div>
     </div>
@@ -713,7 +720,7 @@ export default function App() {
 
   const searchPane = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-3 pb-2"><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search notes, or tag:work path:Work/Ideas "exact phrase"' dir="auto" className="w-full rounded-lg bg-panel px-3 py-3 outline-none" /></div>
+      <div className="px-3 pb-2"><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search notes, or tag:work path:Work/Ideas "exact phrase"' dir="auto" className="w-full rounded-lg border border-line-strong bg-panel px-3 py-3 outline-none" /></div>
       <div className="flex-1 overflow-auto px-2 pb-4">
         {q && results.length === 0 && <p className="p-4 text-sm text-dim">Nothing found.</p>}
         {results.map((n) => (
@@ -731,16 +738,16 @@ export default function App() {
       <h2 className="mb-1 text-xl font-semibold">MindCraft</h2>
       <p className="mb-5 text-sm text-dim">{live.length} notes · stored only on this device · open source (Apache-2.0)</p>
       <div className="space-y-3">
-        <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette (Ctrl/⌘ K)</button>
-        <button onClick={toggleTheme} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Switch to {theme === "dark" ? "light" : "dark"} theme</button>
-        {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg bg-accent px-4 py-3 font-medium text-black">Install app</button>}
+        <button onClick={() => setPalette(true)} className="w-full rounded-lg border border-line-strong bg-panel px-4 py-3 text-start active:bg-line">Command palette (Ctrl/⌘ K)</button>
+        <button onClick={toggleTheme} className="w-full rounded-lg border border-line-strong bg-panel px-4 py-3 text-start active:bg-line">Switch to {theme === "dark" ? "light" : "dark"} theme</button>
+        {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg border border-on-accent bg-accent px-4 py-3 font-medium text-black">Install app</button>}
         <p className="rounded-lg bg-panel p-3 text-sm text-dim">To install: Chrome menu ⋮ → <b>Add to Home screen</b> (iPhone Safari: Share → Add to Home Screen).</p>
-        <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Trash ({trashed.length})</button>
-        <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
-        <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
+        <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="w-full rounded-lg border border-line-strong bg-panel px-4 py-3 text-start active:bg-line">Trash ({trashed.length})</button>
+        <button onClick={exportAll} className="w-full rounded-lg border border-line-strong bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
+        <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg border border-line-strong bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
         <input ref={fileRef} type="file" accept=".json,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAll(f); e.target.value = ""; }} />
         <p className="pt-3 text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders and attached files, so restoring it on a new phone brings everything back.</p>
-        <button onClick={eraseAll} className="w-full rounded-lg bg-red-950 px-4 py-3 text-start text-red-300 active:bg-red-900">Erase all data on this device</button>
+        <button onClick={eraseAll} className="w-full rounded-lg border border-danger bg-panel px-4 py-3 text-start text-danger active:bg-sunken">Erase all data on this device</button>
       </div>
     </div>
   );
@@ -749,7 +756,7 @@ export default function App() {
 
   const showSidebar = (tab === "notes" || tab === "search") && !open && !trashOpen;
   const showMain = open || trashOpen || tab === "graph" || tab === "settings" || tab === "ai";
-  const tabs: [Tab, string, string][] = [["notes", "Notes", "☰"], ["search", "Search", "⌕"], ["graph", "Graph", "◉"], ["ai", "AI", "✦"], ["settings", "More", "⋯"]];
+  const tabs: [Tab, string, IconName][] = [["notes", "Notes", "notes"], ["search", "Search", "search"], ["graph", "Graph", "graph"], ["ai", "AI", "ai"], ["settings", "More", "settings"]];
 
   return (
     <div className="flex h-dvh flex-col bg-bg text-ink">
@@ -762,29 +769,31 @@ export default function App() {
       {toast && (
         <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-sm">
           <span className="min-w-0 flex-1 truncate" dir="auto">{toast}</span>
-          {undoable && <button onClick={undoLast} className="shrink-0 rounded-md bg-line px-3 py-1.5 font-medium text-accent">Undo</button>}
-          <button onClick={() => setToast(null)} aria-label="Dismiss" className="shrink-0 px-2 text-dim">✕</button>
+          {undoable && <button onClick={undoLast} className="shrink-0 rounded-md bg-line px-3 py-1.5 font-medium text-accent-ink">Undo</button>}
+          <button onClick={() => setToast(null)} aria-label="Dismiss" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center px-2 text-dim"><Icon name="close" size={16} /></button>
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-16 md:flex-col md:border-r md:border-t-0">
         {tabs.map(([t, label, icon]) => (
-          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-xs md:flex-none md:py-4 ${tab === t ? "text-accent" : "text-dim"}`}>
-            <span className="text-lg leading-none">{icon}</span>{label}
+          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 border-t-2 py-2.5 text-xs md:flex-none md:border-e-2 md:border-t-0 md:py-4 ${tab === t ? "border-accent-ink text-accent-ink" : "border-transparent text-dim"}`}>
+            <Icon name={icon} size={24} />{label}
           </button>
         ))}
       </nav>
 
       <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:border-r md:border-line ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
-        <div className="safe-t flex items-center justify-between px-4 pb-2 pt-4">
-          <div className="flex items-baseline gap-2">
-            <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
-            <SaveStatus state={save} />
-          </div>
-          <div className="flex gap-1">
-            <button onClick={() => setPalette(true)} aria-label="Command palette" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">⌘K</button>
-            <button onClick={newFolder} aria-label="New folder" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
-            <button onClick={() => create()} aria-label="New note" className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
+        <div className="safe-t flex items-center justify-between gap-3 px-4 pb-2 pt-4">
+          {/* The lockup is the delivered 127x26 artwork, drawn at 24px high (117 wide). The wordmark is
+              outlined in the file, so it is an image, not text: the heading stays as an sr-only h1 and the
+              images are decorative. Two files, one per theme, because the mark's hue is not a token. */}
+          <h1 className="sr-only">MindCraft</h1>
+          <img src={`${base}/brand/mindcraft-logo-dark.svg`} alt="" width={117} height={24} className="brand-dark h-6 w-auto" />
+          <img src={`${base}/brand/mindcraft-logo-light.svg`} alt="" width={117} height={24} className="brand-light h-6 w-auto" />
+          <div className="flex shrink-0 gap-1.5">
+            <button onClick={() => setPalette(true)} aria-label="Command palette" title="Command palette (⌘K)" className="hdr-btn ghost text-dim"><span aria-hidden="true" className="text-sm leading-none">⌘</span></button>
+            <button onClick={newFolder} aria-label="New folder" title="New folder" className="hdr-btn ghost text-dim"><Icon name="folder" size={18} /></button>
+            <button onClick={() => create()} aria-label="New note" title="New note" className="hdr-btn filled text-black"><Icon name="plus" size={18} /></button>
           </div>
         </div>
         {tab === "search" ? searchPane : <div className="flex min-h-0 flex-1 flex-col">{filteredTree}{tagsPane}</div>}
@@ -796,16 +805,16 @@ export default function App() {
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-2 px-3 pb-1 pt-3 text-sm">
-              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="min-w-0 flex-1 rounded-md bg-panel px-2 py-1.5 outline-none" />
-              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
+              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="min-w-0 flex-1 rounded-md border border-line-strong bg-panel px-2 py-1.5 outline-none" />
+              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="rounded-md border border-line-strong bg-panel px-2 py-1.5">
                 <option value="">All folders</option>
                 {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
-              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
+              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="rounded-md border border-line-strong bg-panel px-2 py-1.5">
                 <option value="">All tags</option>
                 {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
               </select>
-              <button onClick={() => setOrphans(!orphans)} className={`rounded-md px-2 py-1.5 ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
+              <button onClick={() => setOrphans(!orphans)} className={`rounded-md border border-line-strong px-2 py-1.5 ${orphans ? "bg-accent-2 text-on-accent-2" : "bg-panel text-dim"}`}>No links</button>
             </div>
             <div className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
             <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} /></div>
@@ -814,7 +823,7 @@ export default function App() {
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
           <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
-            onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
+            onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)} save={save}
             onRun={runCommand} onReplaceAcross={replaceAcross}
             cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(f) => attachTo(active.id, f)} />
         ) : (

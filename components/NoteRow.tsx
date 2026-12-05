@@ -28,7 +28,7 @@ export const NoteRow = memo(function NoteRow({ id, title, selected, onOpen, onRe
   return (
     <button
       onClick={() => onOpen(id)}
-      className={`block w-full truncate rounded-md px-3 py-2.5 text-start text-[15px] active:bg-line ${selected ? "bg-line text-accent" : ""}`}
+      className={`block w-full truncate rounded-md border-s-2 px-3 py-2.5 text-start text-[15px] ${selected ? "border-s-on-accent-2 bg-accent-2 text-on-accent-2" : "border-s-transparent hover:bg-sunken active:bg-line"}`}
       dir="auto"
     >
       {title}

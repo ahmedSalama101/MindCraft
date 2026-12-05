@@ -35,13 +35,13 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
   return (
     <div className="fixed inset-0 z-30 flex items-end bg-black/60 md:items-center md:justify-center" onClick={onClose}>
       <div className="safe-b max-h-[85dvh] w-full overflow-auto rounded-t-2xl bg-panel p-4 md:max-w-lg md:rounded-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">AI for “{note.title}”</h3><button onClick={onClose} className="rounded-md px-3 py-1 text-xl text-dim">×</button></div>
+        <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">AI for “<bdi>{note.title}</bdi>”</h3><button onClick={onClose} className="rounded-md px-3 py-1 text-xl text-dim">×</button></div>
 
         {!keyed ? (
-          <div className="mb-4 rounded-xl bg-bg p-3 text-sm"><p className="mb-2 text-dim">Summaries and tasks need an API key. Related notes below work without one.</p><button onClick={onSetup} className="rounded-lg bg-accent px-4 py-2 font-medium text-black">Set up AI</button></div>
+          <div className="mb-4 rounded-xl bg-bg p-3 text-sm"><p className="mb-2 text-dim">Summaries and tasks need an API key. Related notes below work without one.</p><button onClick={onSetup} className="rounded-lg border border-on-accent bg-accent px-4 py-2 font-medium text-black">Set up AI</button></div>
         ) : (
           <div className="mb-3 flex gap-2">
-            <button disabled={!!busy} onClick={() => run("sum")} className="flex-1 rounded-lg bg-accent px-3 py-3 text-sm font-medium text-black disabled:opacity-50">{busy === "sum" ? "Summarizing…" : "Summarize"}</button>
+            <button disabled={!!busy} onClick={() => run("sum")} className="flex-1 rounded-lg border border-on-accent bg-accent px-3 py-3 text-sm font-medium text-black disabled:opacity-50">{busy === "sum" ? "Summarizing…" : "Summarize"}</button>
             <button disabled={!!busy} onClick={() => run("tasks")} className="flex-1 rounded-lg bg-line px-3 py-3 text-sm disabled:opacity-50">{busy === "tasks" ? "Finding tasks…" : "Make tasks"}</button>
           </div>
         )}
@@ -58,7 +58,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
                   setApplying(false);
                   if (res.ok) onClose(); else setErr(res.reason ?? "Nothing was applied.");
                 }}
-                className="flex-1 rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-black disabled:opacity-50">{applying ? "Adding…" : out.kind === "sum" ? "Insert at top" : "Add to note"}</button>
+                className="flex-1 rounded-lg border border-on-accent bg-accent px-3 py-2.5 text-sm font-medium text-black disabled:opacity-50">{applying ? "Adding…" : out.kind === "sum" ? "Insert at top" : "Add to note"}</button>
               <button onClick={() => navigator.clipboard?.writeText(out.text)} className="rounded-lg bg-line px-3 py-2.5 text-sm">Copy</button>
             </div>
           </div>
@@ -69,7 +69,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
         {rel.map((r) => (
           <div key={r.note.id} className="flex items-center gap-2 border-b border-line py-2 last:border-0">
             <div className="min-w-0 flex-1"><div className="truncate text-[15px]" dir="auto">{r.note.title}</div><div className="truncate text-xs text-dim">shared: {r.shared.join(", ")}</div></div>
-            <button disabled={added.has(r.note.id)} onClick={() => { onLink(r.note.title); setAdded(new Set(added).add(r.note.id)); }} className="shrink-0 rounded-lg bg-line px-3 py-2 text-sm text-accent disabled:opacity-50">{added.has(r.note.id) ? "Linked" : "Link"}</button>
+            <button disabled={added.has(r.note.id)} onClick={() => { onLink(r.note.title); setAdded(new Set(added).add(r.note.id)); }} className="shrink-0 rounded-lg bg-line px-3 py-2 text-sm text-accent-ink disabled:opacity-50">{added.has(r.note.id) ? "Linked" : "Link"}</button>
           </div>
         ))}
       </div>
