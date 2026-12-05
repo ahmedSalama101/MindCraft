@@ -1,6 +1,7 @@
 // Post-build: inject a strict Content-Security-Policy <meta> into every exported HTML file.
 // Inline scripts that Next.js emits are allowed by SHA-256 hash, so 'unsafe-inline' is never used for scripts.
-// The policy itself lives in scripts/csp-policy.mjs, shared with the Vercel headers in scripts/headers.mjs.
+// The policy itself lives in scripts/csp-policy.mjs. This is the only route a CSP takes to a page: each host
+// serves its own build of these exported files, and scripts/headers.mjs sets no CSP header (see its top).
 import { readdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { csp, inlineHashes } from "./csp-policy.mjs";
