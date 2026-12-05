@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
 import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
@@ -63,6 +63,8 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
    *  the slash is and what has been typed after it, so another line's `/`, or one more character, opens the
    *  menu again: Escape dismisses this command, not the feature. */
   const [slashIdx, setSlashIdx] = useState(0);
+  const linkMenuId = useId();
+  const linkOptionId = (i: number) => `${linkMenuId}-option-${i}`;
   const [linkCursorState, setLinkCursorState] = useState<{ key: string | null; index: number }>({ key: null, index: 0 });
   const [linkDismissed, setLinkDismissed] = useState<string | null>(null);
   const linkRowRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -366,6 +368,11 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
             // browser's own behaviour (including the undo stack that comes with it).
 
             placeholder="Start writing… link notes with [[double brackets]]"
+            // The caret stays in the textarea while the menu is open, so the row the cursor is on has to be
+            // announced from here: a screen reader follows `aria-activedescendant`, and without it the
+            // arrows move a selection the reader never hears. `aria-controls` names the list being driven.
+            aria-activedescendant={linkOpen ? linkOptionId(linkCursor) : undefined}
+            aria-controls={linkOpen ? linkMenuId : undefined}
             className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none"
           />
           {slash && slashList.length > 0 && (
@@ -391,10 +398,11 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
             // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
             // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
             // cursor is on, so it reports a state that exists.
-            <div role="listbox" aria-label="Link to a note" className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
+            <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
               {suggestions.map((s, i) => (
                 <button
                   key={s.key}
+                  id={linkOptionId(i)}
                   ref={(el) => { linkRowRefs.current[i] = el; }}
                   role="option"
                   aria-selected={i === linkCursor}
