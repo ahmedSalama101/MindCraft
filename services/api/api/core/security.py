@@ -64,7 +64,7 @@ def create_access_token(user_id: uuid.UUID, *, scopes: list[str] | None = None, 
     payload = {
         "sub": str(user_id),
         "type": ACCESS_TOKEN_TYPE,
-        "scopes": scopes or [],
+        "scopes": scopes,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=ttl)).timestamp()),
         "jti": secrets.token_urlsafe(12),
