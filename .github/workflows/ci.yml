@@ -25,6 +25,20 @@ jobs:
         env:
           NEXT_PUBLIC_BASE_PATH: /MindCraft
 
+  vercel:
+    name: Vercel build (root path, headers match)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      # Exactly what Vercel runs: no base path, so the inline script hashes match vercel.json.
+      - run: npm run build
+      - run: npm run headers:check
+
   api:
     name: API (tests and migration SQL)
     runs-on: ubuntu-latest

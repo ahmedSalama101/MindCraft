@@ -1,0 +1,36 @@
+// One source for the security policy, so the meta tag (GitHub Pages) and the HTTP header (Vercel)
+// cannot drift apart. Nothing here reads a secret: the provider host list is a public file.
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+
+export const providers = JSON.parse(readFileSync("lib/allowed-hosts.json", "utf8"));
+
+/** SHA-256 of every inline script in a page, which is how the policy allows Next.js's bootstrap
+ *  without ever using 'unsafe-inline'. */
+export const inlineHashes = (html) =>
+  [...html.matchAll(/<script(?![^>]*\bsrc=)(?![^>]*type="application\/(?:json|ld\+json)")[^>]*>([\s\S]*?)<\/script>/g)]
+    .map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`);
+
+/**
+ * The policy itself. `frame-ancestors` is only meaningful in a header (browsers ignore it in a meta
+ * tag), so it is added for the Vercel header and left out of the meta tag.
+ */
+export function csp(hashes, { header = false } = {}) {
+  const list = [...new Set(hashes)];
+  const parts = [
+    "default-src 'none'",
+    `script-src 'self' ${list.join(" ")}`.trim(),
+    "style-src 'self'",
+    "style-src-attr 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    `connect-src 'self' ${providers.map((h) => "https://" + h).join(" ")}`.trim(),
+    "manifest-src 'self'",
+    "worker-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "object-src 'none'",
+  ];
+  if (header) parts.push("frame-ancestors 'none'");
+  return parts.join("; ");
+}
