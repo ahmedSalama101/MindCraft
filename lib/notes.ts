@@ -112,16 +112,28 @@ export const NOTE_LIMIT = 5000;
  *  in. Truncating it would shorten the stored data a little more on every load. */
 export const NOTE_CONTENT_LIMIT = 2_000_000;
 
+/** How a caller wants untrusted notes read. Both options exist for the import path; a plain load
+ *  passes neither, so a stored record is never quietly turned into a copy. */
+export type SanitizeOptions = {
+  /** An import refuses a note it cannot hold instead of keeping a shortened copy of it. */
+  refuseOversized?: boolean;
+  /** An import keeps a second note that carries an id already seen in the same file, as a copy under a
+   *  fresh id. Only parseBackup passes this. A load never does: a repeated id in stored data is a broken
+   *  record, and importing a copy of a broken record is not a favour. */
+  keepDuplicateIds?: boolean;
+};
+
 /** Validates untrusted data (storage, imported files) and reports what it refused.
  *  Copies only known fields, so nothing else can ride along. */
 export function sanitizeNotesWithReport(
   raw: unknown,
-  opts: { refuseOversized?: boolean } = {},
-): { notes: Note[]; skips: NoteSkip[]; total: number } {
-  if (!Array.isArray(raw)) return { notes: [], skips: [], total: 0 };
+  opts: SanitizeOptions = {},
+): { notes: Note[]; skips: NoteSkip[]; total: number; keptCopies: { title: string }[] } {
+  if (!Array.isArray(raw)) return { notes: [], skips: [], total: 0, keptCopies: [] };
   const seen = new Set<string>();
   const notes: Note[] = [];
   const skips: NoteSkip[] = [];
+  const keptCopies: { title: string }[] = [];
   raw.forEach((r, index) => {
     if (index >= NOTE_LIMIT) {
       skips.push({ index, reason: "over the limit" });
@@ -142,32 +154,47 @@ export function sanitizeNotesWithReport(
       skips.push({ index, reason: "empty title" });
       return;
     }
-    if (seen.has(id)) {
-      skips.push({ index, reason: "duplicate id" });
-      return;
-    }
     const content = typeof o.content === "string" ? o.content : "";
     if (content.length > NOTE_CONTENT_LIMIT && opts.refuseOversized) {
       // an import names the note it did not take instead of keeping a shortened copy of it
       skips.push({ index, reason: "content too large", title, size: content.length });
       return;
     }
-    seen.add(id);
+    let noteId = id;
+    let noteTitle = title;
+    const repeated = seen.has(id);
+    if (repeated) {
+      if (!opts.keepDuplicateIds) {
+        skips.push({ index, reason: "duplicate id" });
+        return;
+      }
+      // the file lists this id twice: the second note becomes a copy, never a silent loss
+      do { noteId = uid(); } while (seen.has(noteId));
+      noteTitle = uniqueTitle(notes, `${title} (${IMPORTED_COPY_MARK})`);
+      keptCopies.push({ title: noteTitle });
+    }
+    seen.add(noteId);
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Date.now());
     const deletedAt = typeof o.deletedAt === "number" && Number.isFinite(o.deletedAt) && o.deletedAt > 0 ? o.deletedAt : undefined;
     // never slice: a note read from storage comes back whole, so a load cannot shorten what is stored
     // importedFrom records which note in a backup this row is a kept copy of, so importing the same
     // file again does not add a second copy of it
-    const importedFrom = typeof o.importedFrom === "string" && IMPORTED_FROM_RE.test(o.importedFrom) ? o.importedFrom : undefined;
-    const importedHash = typeof o.importedHash === "string" && CONTENT_HASH_RE.test(o.importedHash) ? o.importedHash : undefined;
-    const importedLength = typeof o.importedLength === "number" && Number.isInteger(o.importedLength) && o.importedLength >= 0 ? o.importedLength : undefined;
+    const importedFrom = repeated
+      ? id
+      : typeof o.importedFrom === "string" && IMPORTED_FROM_RE.test(o.importedFrom) ? o.importedFrom : undefined;
+    const importedHash = repeated
+      ? contentHash(content)
+      : typeof o.importedHash === "string" && CONTENT_HASH_RE.test(o.importedHash) ? o.importedHash : undefined;
+    const importedLength = repeated
+      ? content.length
+      : typeof o.importedLength === "number" && Number.isInteger(o.importedLength) && o.importedLength >= 0 ? o.importedLength : undefined;
     notes.push({
-      id, title, folder: cleanFolder(o.folder), content, created: n(o.created), updated: n(o.updated),
+      id: noteId, title: noteTitle, folder: cleanFolder(o.folder), content, created: n(o.created), updated: n(o.updated),
       ...(deletedAt ? { deletedAt } : {}), ...(importedFrom ? { importedFrom } : {}),
       ...(importedHash ? { importedHash } : {}), ...(importedLength !== undefined ? { importedLength } : {}),
     });
   });
-  return { notes, skips, total: raw.length };
+  return { notes, skips, total: raw.length, keptCopies };
 }
 
 /** Validates untrusted data (storage, imported files). Copies only known fields, so nothing else can

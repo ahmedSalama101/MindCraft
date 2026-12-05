@@ -64,6 +64,9 @@ export type ParsedBackup = {
   /** How many notes the file listed, and why any of them were not taken. */
   noteCount: number;
   noteSkips: NoteSkip[];
+  /** Notes the file listed twice, which are kept as copies under new ids. Their titles, so the import
+   *  can name them instead of reporting a bare count. */
+  keptDuplicates: { title: string }[];
 };
 
 /** Anything wrong with an imported file, in words a person can read. */
@@ -113,13 +116,15 @@ export function parseBackup(text: string): ParsedBackup {
   // a backup can carry more files than one import reads; the rest are counted, never silently dropped
   if (Array.isArray(d.files)) skippedFiles += Math.max(0, d.files.length - MAX_BACKUP_FILES);
   const revisions = version === 3 ? sanitizeRevisions(d.revisions) : {};
-  // an import refuses a note it cannot hold instead of keeping a shortened copy of it
-  const notesReport = sanitizeNotesWithReport(d.notes, { refuseOversized: true });
+  // an import refuses a note it cannot hold instead of keeping a shortened copy of it, and keeps both
+  // notes when the file lists the same id twice rather than dropping one without saying which
+  const notesReport = sanitizeNotesWithReport(d.notes, { refuseOversized: true, keepDuplicateIds: true });
   return {
     version,
     notes: notesReport.notes,
     noteCount: notesReport.total,
     noteSkips: notesReport.skips,
+    keptDuplicates: notesReport.keptCopies,
     folders: sanitizeFolders(d.folders),
     files,
     revisions,

@@ -90,7 +90,9 @@ describe("parseBackup", () => {
     expect(() => parseBackup("null")).toThrow(BackupError);
   });
 
-  it("drops notes it cannot trust and de-duplicates ids", () => {
+  it("drops notes it cannot trust and keeps a repeated id as a named copy", () => {
+    // the contract changed on 2026-12-05: an import no longer drops a note because the file lists its id
+    // twice, since that loses a note without saying which. It keeps the second one as a marked copy.
     const parsed = parseBackup(JSON.stringify({
       app: "mindcraft",
       notes: [
@@ -100,7 +102,10 @@ describe("parseBackup", () => {
         { title: "no id" },
       ],
     }));
-    expect(parsed.notes.map((n) => n.title)).toEqual(["keep"]);
+    expect(parsed.notes.map((n) => n.title)).toEqual(["keep", "duplicate (imported copy)"]);
+    expect(parsed.notes[1].id).not.toBe("abcd1234");
+    expect(parsed.keptDuplicates).toEqual([{ title: "duplicate (imported copy)" }]);
+    expect(parsed.noteSkips.map((x) => x.reason)).toEqual(["bad id", "bad id"]);
   });
 
   it("counts a broken file and keeps the good ones", () => {
@@ -231,5 +236,26 @@ describe("what an import reports about notes", () => {
     expect(parsed.noteCount).toBe(3);
     expect(parsed.notes).toHaveLength(1);
     expect(parsed.noteSkips.map((s) => s.reason)).toEqual(["bad id", "empty title"]);
+  });
+});
+
+describe("a backup that lists the same note id twice", () => {
+  it("keeps both notes as copies and names the second one instead of dropping it", () => {
+    const v1 = JSON.stringify({
+      app: "mindcraft",
+      version: 1,
+      notes: [
+        { id: "abcd1234", title: "Ideas", content: "first" },
+        { id: "abcd1234", title: "Ideas", content: "second" },
+      ],
+    });
+    const parsed = parseBackup(v1);
+    expect(parsed.notes).toHaveLength(2);
+    expect(parsed.noteSkips).toHaveLength(0);
+    expect(parsed.notes[0].id).toBe("abcd1234");
+    expect(parsed.notes[1].id).not.toBe("abcd1234");
+    expect(parsed.notes[1].content).toBe("second");
+    expect(parsed.keptDuplicates).toEqual([{ title: parsed.notes[1].title }]);
+    expect(parsed.keptDuplicates[0].title).toMatch(/imported copy/);
   });
 });

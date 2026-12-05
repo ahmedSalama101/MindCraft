@@ -339,3 +339,27 @@ describe("importing a backup that holds a note this device already has", () => {
     expect(sanitizeNotes([{ ...added[0], importedLength: 1.5 }])[0].importedLength).toBeUndefined();
   });
 });
+
+describe("a repeated id inside one file", () => {
+  it("keeps a note the file lists twice only when the import asks for it", () => {
+    const raw = [
+      { id: "note1", title: "Ideas", content: "first" },
+      { id: "note1", title: "Ideas", content: "second" },
+    ];
+    const load = sanitizeNotesWithReport(raw);
+    expect(load.notes).toHaveLength(1);
+    expect(load.skips.map((x) => x.reason)).toEqual(["duplicate id"]);
+    expect(load.keptCopies).toHaveLength(0);
+
+    const imported = sanitizeNotesWithReport(raw, { keepDuplicateIds: true });
+    expect(imported.notes).toHaveLength(2);
+    expect(imported.skips).toHaveLength(0);
+    expect(imported.notes[0].id).toBe("note1");
+    expect(imported.notes[1].id).not.toBe("note1");
+    expect(imported.notes[1].content).toBe("second");
+    expect(imported.notes[1].title).toContain(IMPORTED_COPY_MARK);
+    expect(imported.notes[1].importedFrom).toBe("note1");
+    expect(imported.notes[1].importedHash).toBe(contentHash("second"));
+    expect(imported.keptCopies).toEqual([{ title: imported.notes[1].title }]);
+  });
+});
