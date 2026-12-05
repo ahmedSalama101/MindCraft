@@ -183,3 +183,13 @@ describe("what an import reads", () => {
     expect(parsed.files[0].id).toBe("file0001");
   });
 });
+
+describe("what an import counts", () => {
+  it("counts the attachments a backup carries past the per-import limit", () => {
+    const files = Array.from({ length: 2001 }, (_, i) => ({ id: `file${String(i).padStart(4, "0")}`, name: "a.txt", type: "text/plain", data: "AQID" }));
+    const text = JSON.stringify({ app: "mindcraft", version: 3, exported: "2026-12-05T00:00:00.000Z", notes: NOTES, folders: [], files, revisions: {} });
+    const parsed = parseBackup(text);
+    expect(parsed.files).toHaveLength(2000);
+    expect(parsed.skippedFiles).toBe(1);
+  });
+});

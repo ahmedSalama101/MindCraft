@@ -107,6 +107,8 @@ export function parseBackup(text: string): ParsedBackup {
       });
     }
   }
+  // a backup can carry more files than one import reads; the rest are counted, never silently dropped
+  if (Array.isArray(d.files)) skippedFiles += Math.max(0, d.files.length - MAX_BACKUP_FILES);
   const revisions = version === 3 ? sanitizeRevisions(d.revisions) : {};
   return { version, notes: sanitizeNotes(d.notes), folders: sanitizeFolders(d.folders), files, revisions, skippedFiles };
 }
