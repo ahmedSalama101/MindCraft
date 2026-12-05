@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { BACKUP_VERSION, BackupError, buildBackup, parseBackup } from "./backup";
 import { base64ToBlob, blobToBase64, clearFiles, listFiles, putFile, restoreFile, urlFor } from "./attachments";
 import type { Note } from "./notes";
+import { DEFAULT_SETTINGS } from "./settings";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
 
@@ -24,16 +25,17 @@ describe("base64 round trip", () => {
 describe("buildBackup", () => {
   it("writes a current-version file with the notes and folders", async () => {
     const { blob, fileCount, bytes } = await buildBackup(NOTES, ["عمل"]);
-    expect(BACKUP_VERSION).toBe(3);
+    expect(BACKUP_VERSION).toBe(4);
     expect(bytes).toBe(0);
 
     const parsed = JSON.parse(await blob.text());
     expect(parsed.app).toBe("mindcraft");
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(4);
     expect(parsed.notes).toHaveLength(2);
     expect(parsed.folders).toEqual(["عمل"]);
     expect(Array.isArray(parsed.files)).toBe(true);
     expect(parsed.files).toHaveLength(fileCount);
+    expect(parsed.settings, "a backup always carries the preferences").toEqual(DEFAULT_SETTINGS);
   });
 
   it("records an attachment's name, type and size", async () => {
@@ -297,5 +299,76 @@ describe("a file that claims a note is a copy", () => {
     expect(parsed.notes[0].importedFrom).toBeUndefined();
     expect(parsed.notes[0].importedHash).toBeUndefined();
     expect(parsed.notes[0].importedLength).toBeUndefined();
+  });
+});
+
+describe("preferences in a backup", () => {
+  const mine = {
+    ...DEFAULT_SETTINGS,
+    theme: "light" as const,
+    accentHue: 42,
+    uiFontSize: 17,
+    editorFontSize: 21,
+    lineWidth: 720,
+    mono: "serif" as const,
+    hotkeys: { "palette.toggle": "Mod+J", "note.new": "Mod+N" },
+    editor: { ...DEFAULT_SETTINGS.editor, spellcheck: true, toolbar: false, findMatchCase: true },
+    features: { graphLabels: false, suggestions: false },
+  };
+
+  it("round-trips every preference through a version 4 file", async () => {
+    const { blob } = await buildBackup(NOTES, ["عمل"], {}, mine);
+    const parsed = parseBackup(await blob.text());
+    expect(parsed.version).toBe(4);
+    expect(parsed.settingsInFile).toBe(true);
+    expect(parsed.settingsProblems).toEqual([]);
+    expect(parsed.settings.theme).toBe("light");
+    expect(parsed.settings.accentHue).toBe(42);
+    expect(parsed.settings.uiFontSize).toBe(17);
+    expect(parsed.settings.editorFontSize).toBe(21);
+    expect(parsed.settings.lineWidth).toBe(720);
+    expect(parsed.settings.mono).toBe("serif");
+    expect(parsed.settings.hotkeys).toEqual({ "palette.toggle": "Mod+J", "note.new": "Mod+N" });
+    expect(parsed.settings.editor.spellcheck).toBe(true);
+    expect(parsed.settings.editor.toolbar).toBe(false);
+    expect(parsed.settings.editor.findMatchCase).toBe(true);
+    expect(parsed.settings.features).toEqual({ graphLabels: false, suggestions: false });
+  });
+
+  it("restores a version 1, 2 and 3 file with the defaults for preferences", () => {
+    for (const version of [1, 2, 3]) {
+      const text = JSON.stringify({ app: "mindcraft", version, exported: "2026-01-01", notes: NOTES, folders: [], files: [], revisions: {} });
+      const parsed = parseBackup(text);
+      expect(parsed.version, `version ${version} still restores`).toBe(version);
+      expect(parsed.settingsInFile).toBe(false);
+      expect(parsed.settings).toEqual(DEFAULT_SETTINGS);
+      expect(parsed.notes).toHaveLength(2);
+    }
+  });
+
+  it("still restores the notes when the preferences in the file are unreadable", () => {
+    // The asymmetry ADR-0012 amendment 1 asks for: a preference is never a reason to refuse a notebook.
+    const text = JSON.stringify({
+      app: "mindcraft",
+      version: 4,
+      exported: "2026-01-01",
+      notes: NOTES,
+      folders: [],
+      files: [],
+      revisions: {},
+      settings: { theme: "purple", uiFontSize: "huge", accentHue: 9999, unknownKey: true },
+    });
+    const parsed = parseBackup(text);
+    expect(parsed.notes).toHaveLength(2);
+    expect(parsed.settings.theme).toBe(DEFAULT_SETTINGS.theme);
+    expect(parsed.settings.uiFontSize).toBe(DEFAULT_SETTINGS.uiFontSize);
+    expect(parsed.settings.accentHue).toBe(360);
+    expect(parsed.settingsProblems.map((p) => p.field)).toEqual(expect.arrayContaining(["theme", "uiFontSize", "accentHue", "unknownKey"]));
+  });
+
+  it("refuses a file written by a newer build instead of reading it as version 1", () => {
+    const text = JSON.stringify({ app: "mindcraft", version: 5, exported: "2026-01-01", notes: NOTES, folders: [], files: [], revisions: {} });
+    expect(() => parseBackup(text)).toThrow(BackupError);
+    expect(() => parseBackup(text)).toThrow(/newer version of MindCraft/);
   });
 });

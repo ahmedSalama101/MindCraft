@@ -5,7 +5,8 @@
  * and nothing is lost in between. A migration that cannot be verified is reported, never assumed.
  */
 import { Note, sanitizeFolders, sanitizeNotesWithReport } from "./notes";
-import { AI_KEY, Workspace, WORKSPACE_KEY, deleteDoc, describeStorageError, readDoc, writeDoc } from "./store";
+import { AI_KEY, DOCS, Workspace, WORKSPACE_KEY, deleteDoc, describeStorageError, readDoc, readRecord, deleteRecord, writeDoc } from "./store";
+import { type Settings, type SettingsProblem, SETTINGS_KEY, readSettings, validateSettings, writeSettings } from "./settings";
 
 /** Current and pre-rename keys. The first non-empty one wins. */
 export const NOTES_KEYS = ["mindcraft:v1", "mdcraft:v1"];
@@ -159,3 +160,72 @@ export async function clearAllStored(): Promise<void> {
     /* the caller clears the database below anyway */
   }
 }
+
+/** ADR-0012 amendment 1, migration rule 3b: preferences that existed before the settings store did.
+ *
+ *  They would have lived in the old `docs` store under key `settings`, next to the workspace. No shipped
+ *  build wrote one, so in practice this finds nothing and the settings store stays empty - but the rule
+ *  exists for the device that does have one, and the failure mode it prevents is a preference record
+ *  sitting in a store the app no longer reads while the person sees the defaults.
+ *
+ *  The record is read raw, validated, and written into the settings store. A record that validates with
+ *  repairs is written repaired and reported; a record that is not a record at all is left where it is,
+ *  untouched, and reported, so it is never silently dropped. The old copy is deleted only after the new
+ *  one has been read back.
+ */
+export type LegacyPrefsOutcome =
+  | { status: "none" }
+  | { status: "migrated"; problems: SettingsProblem[] }
+  | { status: "unreadable"; error: string }
+  | { status: "failed"; error: string };
+
+export const LEGACY_SETTINGS_KEY = "settings";
+
+export async function migrateLegacyPreferences(): Promise<LegacyPrefsOutcome> {
+  let raw: unknown;
+  try {
+    raw = await readRecord<unknown>(DOCS, LEGACY_SETTINGS_KEY);
+  } catch (err) {
+    return { status: "failed", error: describeStorageError(err) };
+  }
+  if (raw === null || raw === undefined) return { status: "none" };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    // not a preferences record: leave the bytes exactly where they are and let Settings say so
+    return { status: "unreadable", error: "An older preferences record on this device could not be read, so MindCraft is running on the defaults. It has been left on the device untouched." };
+  }
+  const { settings, problems } = validateSettings(raw);
+  let written: Settings;
+  try {
+    written = await writeSettings(settings, settings.rev);
+  } catch (err) {
+    return { status: "failed", error: describeStorageError(err) };
+  }
+  // prove it landed before the only other copy goes
+  let back: Settings | null = null;
+  try {
+    back = (await readSettings()).settings;
+  } catch {
+    back = null;
+  }
+  if (!back || back.theme !== written.theme || back.accentHue !== written.accentHue) {
+    return { status: "failed", error: "The old preferences were copied but could not be read back, so the old copy was kept." };
+  }
+  try {
+    await deleteRecord(DOCS, LEGACY_SETTINGS_KEY);
+  } catch {
+    /* the new record is verified; a leftover old copy is harmless and the next load will try again */
+  }
+  return { status: "migrated", problems };
+}
+
+/** Erase-all takes the old preferences record with it, so a reset device does not report a problem it
+ *  cannot clear. */
+export async function clearLegacyPreferences(): Promise<void> {
+  try {
+    await deleteRecord(DOCS, LEGACY_SETTINGS_KEY);
+  } catch {
+    /* the settings record itself is deleted by the same erase */
+  }
+}
+
+export { SETTINGS_KEY };

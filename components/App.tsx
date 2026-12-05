@@ -4,15 +4,31 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
-import { SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, readDoc, setStoreUnreadable, storeIsUnreadable, updateDoc, writeDoc } from "@/lib/store";
-import { clearAllStored, migrateLocalStorage } from "@/lib/migrate";
+import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, putRecords, readDoc, readRecord, setStoreUnreadable, storeIsUnreadable, updateDoc, writeDoc } from "@/lib/store";
+import { clearAllStored, clearLegacyPreferences, migrateLegacyPreferences, migrateLocalStorage } from "@/lib/migrate";
+import {
+  DEFAULT_SETTINGS,
+  SETTINGS_KEY,
+  type Settings,
+  type SettingsProblem,
+  SettingsConflict,
+  patchSettings,
+  readMirror,
+  readSettings,
+  resetSettings,
+  resolveTheme,
+  settingsFromMirror,
+  toMirror,
+  writeMirror,
+  writeSettings,
+} from "@/lib/settings";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, NOTE_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
 import { linkTargets, renameLinks } from "@/lib/links";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
-import { Theme, applyTheme, loadTheme } from "@/lib/theme";
+import { type Theme, applyTheme, legacyTheme } from "@/lib/theme";
 import Palette, { PaletteAction } from "./Palette";
 import { allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
@@ -54,6 +70,58 @@ import type { CommandCall } from "@/lib/commands/types";
  */
 type Tab = "notes" | "search" | "graph" | "ai" | "settings";
 
+/** Whether the device itself is dark. Only consulted when the theme mode is `system`, which no control
+ *  sets yet: a backup can carry it, and a value that says "follow the phone" must not be read as "dark". */
+function devicePrefersDark(): boolean {
+  try {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  } catch {
+    return true;
+  }
+}
+
+/** The preferences at load, in the order ADR-0012 amendment 1 sets: the old `docs` record, then the
+ *  settings store, then the mirror, then the defaults. Whatever comes out is mirrored back, so the next
+ *  first paint is the one this load decided. Nothing here can stop the app from opening: a preference is
+ *  reported, never fatal. */
+async function loadPreferences(): Promise<{ settings: Settings; problems: SettingsProblem[]; note: string | null }> {
+  let note: string | null = null;
+  let problems: SettingsProblem[] = [];
+  try {
+    const legacy = await migrateLegacyPreferences();
+    if (legacy.status === "migrated") problems = legacy.problems;
+    if (legacy.status === "unreadable" || legacy.status === "failed") note = legacy.error;
+  } catch (err) {
+    note = `The older preferences on this device could not be moved. ${describeStorageError(err)}`;
+  }
+  let read: { settings: Settings; problems: SettingsProblem[]; found: boolean };
+  try {
+    read = await readSettings();
+  } catch (err) {
+    const mirror = readMirror();
+    return {
+      settings: mirror ? settingsFromMirror(mirror) : { ...DEFAULT_SETTINGS, theme: legacyTheme() },
+      problems,
+      note: `The saved preferences could not be read, so this session is using the last values the device painted with. ${describeStorageError(err)}`,
+    };
+  }
+  problems = [...problems, ...read.problems];
+  if (read.found) return { settings: read.settings, problems, note };
+  // No record yet: a device that has never changed a preference starts on the defaults, keeping the theme
+  // the older build stored and anything the mirror already knows.
+  const mirror = readMirror();
+  const seed = mirror ? settingsFromMirror(mirror) : { ...DEFAULT_SETTINGS, theme: legacyTheme() };
+  try {
+    return { settings: await writeSettings(seed, 0), problems, note };
+  } catch (err) {
+    return {
+      settings: seed,
+      problems,
+      note: `The preferences could not be saved on this device, so they will not survive a reload until it can write again. ${describeStorageError(err)}`,
+    };
+  }
+}
+
 /** Stable empty list for a derived value that is only built while its tab is on screen. */
 const NO_NOTES: Note[] = [];
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -71,7 +139,13 @@ export default function App() {
   const [cfg, setCfg] = useState<AIConfig>(emptyConfig());
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
-  const [theme, setTheme] = useState<Theme>("dark");
+  /** The device's preferences. The record in IndexedDB is the source of truth; `theme` below is the mode
+   *  resolved against the device, which is what gets painted. */
+  const [prefs, setPrefs] = useState<Settings>(DEFAULT_SETTINGS);
+  const [prefsProblems, setPrefsProblems] = useState<SettingsProblem[]>([]);
+  /** Something about the preferences that is not a field problem: a record that could not be read, or a
+   *  write that failed. Shown in Settings rather than swallowed. */
+  const [prefsNote, setPrefsNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [save, setSave] = useState<SaveState>({ state: "idle" });
   const [storageProblem, setStorageProblem] = useState<string | null>(null);
@@ -148,7 +222,13 @@ export default function App() {
         setCfg(emptyConfig());
       }
       if (cancelled) return;
-      setTheme(loadTheme());
+      const loaded = await loadPreferences();
+      if (cancelled) return;
+      setPrefs(loaded.settings);
+      setPrefsProblems(loaded.problems);
+      setPrefsNote(loaded.note);
+      applyTheme(resolveTheme(loaded.settings.theme, devicePrefersDark()));
+      writeMirror(toMirror(loaded.settings, devicePrefersDark()));
       loadAllUrls();
       setReady(true);
       navigator.storage?.persist?.();
@@ -410,7 +490,43 @@ export default function App() {
     });
   }, [tab, live, gq, gFolder, gTag, orphans]);
 
-  const toggleTheme = () => { const t: Theme = theme === "dark" ? "light" : "dark"; setTheme(t); applyTheme(t); };
+  /** The mode resolved against the device, which is what the CSS class is set from. */
+  const theme: Theme = resolveTheme(prefs.theme, devicePrefersDark());
+
+  /** Paints and mirrors first, then writes the record. A preference that waits for a transaction before it
+   *  is painted is a lag the person sees; a write that fails is reported, and the mirror keeps this session
+   *  looking right until a write lands. ADR-0012 amendment 1 says the same thing in one line. */
+  const setThemeMode = async (mode: Settings["theme"]) => {
+    const next = { ...prefs, theme: mode };
+    setPrefs(next);
+    applyTheme(resolveTheme(mode, devicePrefersDark()));
+    writeMirror(toMirror(next, devicePrefersDark()));
+    try {
+      const written = await patchSettings(() => ({ theme: mode }));
+      setPrefs(written);
+      writeMirror(toMirror(written, devicePrefersDark()));
+      setPrefsProblems((p) => p.filter((x) => x.field !== "theme"));
+    } catch (err) {
+      setToast(err instanceof SettingsConflict ? err.message : `The theme could not be saved. ${describeStorageError(err)}`);
+    }
+  };
+  const toggleTheme = () => { void setThemeMode(theme === "dark" ? "light" : "dark"); };
+
+  const resetPreferences = async () => {
+    if (!confirm("Reset every preference on this device back to the defaults? Your notes are not touched.")) return;
+    try {
+      await resetSettings();
+      await clearLegacyPreferences();
+      setPrefs(DEFAULT_SETTINGS);
+      setPrefsProblems([]);
+      setPrefsNote(null);
+      applyTheme(resolveTheme(DEFAULT_SETTINGS.theme, devicePrefersDark()));
+      writeMirror(toMirror(DEFAULT_SETTINGS, devicePrefersDark()));
+      setToast("Preferences reset to the defaults.");
+    } catch (err) {
+      alert(`The preferences could not be reset. ${describeStorageError(err)}`);
+    }
+  };
 
   const dayTitle = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   const openDaily = () => {
@@ -518,7 +634,7 @@ export default function App() {
       const total = stored.reduce((n, f) => n + f.size, 0);
       const approx = Math.round((total * 1.34) / 1_048_576);
       if (total > 50 * 1_048_576 && !confirm(`Your attachments add up to ${(total / 1_048_576).toFixed(1)} MB, so the backup will be about ${approx} MB and may take a while to write on a phone. Include the attachments anyway?`)) return;
-      const { blob, fileCount, bytes } = await buildBackup(notes, folders, await allRevisions(notes.map((n) => n.id)));
+      const { blob, fileCount, bytes } = await buildBackup(notes, folders, await allRevisions(notes.map((n) => n.id)), prefs);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `mindcraft-backup-${new Date().toISOString().slice(0, 10)}.json`;
@@ -606,13 +722,23 @@ export default function App() {
       // leaves the app holding an import it has just told the person did not happen: the autosave picks
       // the state up on its next run, so the notes land on the device anyway and the report was false in
       // exactly the case it exists to describe.
+      // The notes and the preferences the file carried land together: an import that half applied would
+      // leave the interface of a file the person was told had not been imported.
+      const importedPrefs: Settings = { ...parsed.settings, rev: prefs.rev + 1 };
       try {
-        await writeDoc<Workspace>(WORKSPACE_KEY, { notes: nextNotes, folders: nextFolders });
+        await putRecords([
+          { store: DOCS, key: WORKSPACE_KEY, value: { notes: nextNotes, folders: nextFolders } },
+          { store: SETTINGS_STORE, key: SETTINGS_KEY, value: importedPrefs },
+        ]);
       } catch (err) {
         alert(`The notes could not be saved on this device, so nothing was imported. ${describeStorageError(err)}`);
         return;
       }
       setNotes(nextNotes); setFolders(nextFolders);
+      setPrefs(importedPrefs);
+      setPrefsProblems(parsed.settingsProblems);
+      applyTheme(resolveTheme(importedPrefs.theme, devicePrefersDark()));
+      writeMirror(toMirror(importedPrefs, devicePrefersDark()));
       const skipped = parsed.skippedFiles + (parsed.files.length - restored - keptSeparately);
       const kept = keptSeparately
         ? ` (${keptSeparately} ${keptSeparately === 1 ? "file was" : "files were"} already here, so the incoming copy was kept under a new id)`
@@ -650,7 +776,14 @@ export default function App() {
           : "";
       const nNote = (n: number) => `${n} ${n === 1 ? "note" : "notes"}`;
       const nFile = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
-      alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}`);
+      // A preference is never a reason to refuse a notebook, so what could not be read is said here and
+      // the defaults take its place. A backup written before version 4 has no preferences in it at all.
+      const prefsText = !parsed.settingsInFile
+        ? " This backup has no preferences in it, so they are back at the defaults."
+        : parsed.settingsProblems.length
+          ? ` ${parsed.settingsProblems.length} preference${parsed.settingsProblems.length === 1 ? "" : "s"} in this backup could not be read, so ${parsed.settingsProblems.length === 1 ? "it is" : "they are"} back at the default.`
+          : "";
+      alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}${prefsText}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
 
@@ -662,6 +795,9 @@ export default function App() {
     const failures: string[] = [];
     try { await clearAllStored(); } catch { failures.push("the saved notes"); }
     try { await clearDocs(); } catch { failures.push("the note documents"); }
+    // The preferences are device data like any other: erase-all that left a colour behind is a habit of
+    // leaving things behind (ADR-0012 amendment 1, rule 8).
+    try { await resetSettings(); await clearLegacyPreferences(); } catch { failures.push("the saved preferences"); }
     try { Object.keys(localStorage).filter((k) => k.startsWith("mindcraft:") || k.startsWith("mdcraft:")).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { failures.push("the saved settings"); }
     try { await clearFiles(); } catch { failures.push("the attached files"); }
     try { for (const k of await caches.keys()) await caches.delete(k); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { failures.push("the offline copy"); }
@@ -677,6 +813,7 @@ export default function App() {
     } catch { left.push("notes that could not be read back"); }
     try { const files = await listFiles(); if (files.length) left.push(`${files.length} attached ${files.length === 1 ? "file" : "files"}`); } catch { /* nothing readable to report */ }
     try { if (Object.keys(localStorage).some((k) => k.startsWith("mindcraft:") || k.startsWith("mdcraft:"))) left.push("saved settings"); } catch { /* nothing readable to report */ }
+    try { if (await readRecord(SETTINGS_STORE, SETTINGS_KEY)) left.push("saved preferences"); } catch { left.push("preferences that could not be read back"); }
     try { const cachesLeft = (await caches.keys()).length; const regs = (await navigator.serviceWorker.getRegistrations()).length; if (cachesLeft || regs) left.push("the offline copy"); } catch { /* nothing readable to report */ }
     if (left.length) {
       // The list on screen still shows what was erased: the app was holding the notes in memory and the
@@ -755,22 +892,65 @@ export default function App() {
     </div>
   );
 
-  const settings = (
+  /** Version and build, for the question "which build is this". The commit is only there when the build
+   *  knew it: a local build has none, and inventing one would be worse than saying nothing. */
+  const version = process.env.NEXT_PUBLIC_APP_VERSION ?? "";
+  const commit = (process.env.NEXT_PUBLIC_BUILD_COMMIT ?? "").slice(0, 7);
+
+  const settingsPane = (
     <div className="safe-t flex-1 overflow-auto p-5">
-      <h2 className="mb-1 text-xl font-semibold">MindCraft</h2>
-      <p className="mb-5 text-sm text-dim">{live.length} notes · stored only on this device · open source (Apache-2.0)</p>
-      <div className="space-y-3">
-        <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette (Ctrl/⌘ K)</button>
-        <button onClick={toggleTheme} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Switch to {theme === "dark" ? "light" : "dark"} theme</button>
-        {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg bg-accent px-4 py-3 font-medium text-black">Install app</button>}
-        <p className="rounded-lg bg-panel p-3 text-sm text-dim">To install: Chrome menu ⋮ → <b>Add to Home screen</b> (iPhone Safari: Share → Add to Home Screen).</p>
-        <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Trash ({trashed.length})</button>
+      <h2 className="mb-1 text-xl font-semibold">Settings</h2>
+      <p className="mb-6 text-sm text-dim">{live.length} notes · stored only on this device · open source (Apache-2.0)</p>
+
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-dim">Appearance</h3>
+      <div className="mb-3 flex gap-2">
+        {(["dark", "light"] as const).map((mode) => (
+          <button
+            key={mode}
+            onClick={() => void setThemeMode(mode)}
+            aria-pressed={theme === mode}
+            className={`flex-1 rounded-lg px-4 py-3 ${theme === mode ? "bg-accent font-medium text-black" : "bg-panel active:bg-line"}`}
+          >
+            {mode === "dark" ? "Dark" : "Light"}
+          </button>
+        ))}
+      </div>
+
+      <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Preferences</h3>
+      <div className="mb-3 space-y-2">
+        {prefsNote && <p className="rounded-lg bg-panel p-3 text-sm text-warning" dir="auto">{prefsNote}</p>}
+        {prefsProblems.length > 0 && (
+          <div className="rounded-lg bg-panel p-3 text-sm">
+            <p className="mb-1">Some saved preferences could not be read, so MindCraft is using the defaults for them:</p>
+            <ul className="mb-2 list-disc space-y-0.5 ps-5 text-dim" dir="auto">
+              {prefsProblems.map((p) => <li key={p.field}>{p.field}: {p.message}</li>)}
+            </ul>
+          </div>
+        )}
+        <button onClick={resetPreferences} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Reset preferences</button>
+      </div>
+
+      <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Backup</h3>
+      <div className="mb-3 space-y-3">
         <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
         <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
         <input ref={fileRef} type="file" accept=".json,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAll(f); e.target.value = ""; }} />
-        <p className="pt-3 text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders and attached files, so restoring it on a new phone brings everything back.</p>
-        <button onClick={eraseAll} className="w-full rounded-lg bg-red-950 px-4 py-3 text-start text-red-300 active:bg-red-900">Erase all data on this device</button>
+        <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Trash ({trashed.length})</button>
+        <p className="text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders, attached files and your preferences, so restoring it on a new phone brings everything back.</p>
       </div>
+
+      <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">This device</h3>
+      <div className="mb-3 space-y-3">
+        <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette (Ctrl/⌘ K)</button>
+        {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg bg-accent px-4 py-3 font-medium text-black">Install app</button>}
+        <p className="rounded-lg bg-panel p-3 text-sm text-dim">To install: Chrome menu ⋮ → <b>Add to Home screen</b> (iPhone Safari: Share → Add to Home Screen).</p>
+      </div>
+
+      <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Danger zone</h3>
+      <button onClick={eraseAll} className="mb-6 w-full rounded-lg bg-red-950 px-4 py-3 text-start text-red-300 active:bg-red-900">Erase all data on this device</button>
+
+      <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">About</h3>
+      <p className="text-xs text-dim">MindCraft {version}{commit ? ` · built from ${commit}` : ""} · Apache-2.0</p>
     </div>
   );
 
@@ -857,7 +1037,7 @@ export default function App() {
             <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
             <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} depth={gDepth} /></div>
           </div>
-        ) : tab === "settings" ? settings : trashOpen ? (
+        ) : tab === "settings" ? settingsPane : trashOpen ? (
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
           <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}

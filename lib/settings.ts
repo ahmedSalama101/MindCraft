@@ -1,0 +1,342 @@
+/** The device's preferences: one record, validated on every read, with a small synchronous mirror for the
+ *  values that have to be right in the first frame.
+ *
+ *  ADR-0012 amendment 1 is the decision, and two of its sentences shape everything here:
+ *
+ *  - a preference may never damage a note, so preferences live in their own store and their own record.
+ *    A corrupt preference opens the app on defaults and says so; it does not stop the app from opening;
+ *  - a preference that arrives one frame late is a flash of the wrong colour, and a theme that arrives
+ *    one frame late is a bug, so the paint-critical values are mirrored into localStorage and the boot
+ *    script reads the mirror. The record in IndexedDB is the source of truth; the mirror is rewritten
+ *    from it on every load, so the mirror can never be the only home of a value.
+ */
+import { deleteRecord, readRecord, updateRecord, SETTINGS_STORE } from "./store";
+
+export const SETTINGS_KEY = "prefs";
+/** The record's own version, so a future field can be added without guessing what an older record meant. */
+export const SETTINGS_SCHEMA_VERSION = 1;
+/** The synchronous mirror the boot script reads. Only the paint-critical values go in it. */
+export const MIRROR_KEY = "mindcraft:prefs";
+
+export type ThemeMode = "dark" | "light" | "system";
+export type MonoChoice = "system" | "serif" | "sans";
+
+export type Settings = {
+  schemaVersion: number;
+  /** Bumped on every write. Two tabs changing different preferences must not overwrite each other's whole
+   *  document, and the transaction plus this number is how that is noticed. */
+  rev: number;
+  theme: ThemeMode;
+  /** 0-360. The accent tokens are derived from it, so one number changes the whole palette. */
+  accentHue: number;
+  /** Pixels, both of them: the interface text and the editor text are read at different distances. */
+  uiFontSize: number;
+  editorFontSize: number;
+  /** The readable line length in pixels. Wider is not better on a phone. */
+  lineWidth: number;
+  mono: MonoChoice;
+  /** Command id -> binding, for the bindings the person changed. Anything absent keeps its default. */
+  hotkeys: Record<string, string>;
+  editor: {
+    mode: "edit" | "read";
+    spellcheck: boolean;
+    toolbar: boolean;
+    findMatchCase: boolean;
+    findWholeWord: boolean;
+    backlinks: boolean;
+    outline: boolean;
+  };
+  features: {
+    graphLabels: boolean;
+    suggestions: boolean;
+  };
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  schemaVersion: SETTINGS_SCHEMA_VERSION,
+  rev: 0,
+  theme: "dark",
+  accentHue: 265,
+  uiFontSize: 15,
+  editorFontSize: 16,
+  lineWidth: 720,
+  mono: "system",
+  hotkeys: {},
+  editor: {
+    mode: "edit",
+    spellcheck: true,
+    toolbar: true,
+    findMatchCase: false,
+    findWholeWord: false,
+    backlinks: true,
+    outline: true,
+  },
+  features: {
+    graphLabels: true,
+    suggestions: true,
+  },
+};
+
+export type SettingsProblem = { field: string; message: string };
+export type ValidatedSettings = { settings: Settings; problems: SettingsProblem[] };
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A number inside a range, or the default with a sentence saying what was wrong. */
+const number = (
+  raw: unknown,
+  field: string,
+  fallback: number,
+  min: number,
+  max: number,
+  problems: SettingsProblem[],
+): number => {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    problems.push({ field, message: `was not a number, so ${fallback} is being used` });
+    return fallback;
+  }
+  const clamped = Math.min(max, Math.max(min, Math.round(raw)));
+  if (clamped !== raw) problems.push({ field, message: `${raw} is outside ${min}-${max}, so ${clamped} is being used` });
+  return clamped;
+};
+
+const boolean = (raw: unknown, field: string, fallback: boolean, problems: SettingsProblem[]): boolean => {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== "boolean") {
+    problems.push({ field, message: `was not on or off, so ${fallback ? "on" : "off"} is being used` });
+    return fallback;
+  }
+  return raw;
+};
+
+const oneOf = <T extends string>(
+  raw: unknown,
+  field: string,
+  fallback: T,
+  allowed: readonly T[],
+  problems: SettingsProblem[],
+): T => {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== "string" || !allowed.includes(raw as T)) {
+    problems.push({ field, message: `was not one of ${allowed.join(", ")}, so ${fallback} is being used` });
+    return fallback;
+  }
+  return raw as T;
+};
+
+/** Turns anything that was stored into a settings record that is safe to run the app on.
+ *
+ *  Every field is checked, a missing field takes its default, an unknown key is dropped, and every repair
+ *  is reported in words the Settings screen can show. Nothing here throws: a preference is never a reason
+ *  for the app not to open. */
+export function validateSettings(raw: unknown): ValidatedSettings {
+  const problems: SettingsProblem[] = [];
+  const defaults = DEFAULT_SETTINGS;
+  if (!isObject(raw)) {
+    if (raw !== undefined && raw !== null) problems.push({ field: "settings", message: "was not a settings record, so the defaults are being used" });
+    return { settings: { ...defaults, hotkeys: {}, editor: { ...defaults.editor }, features: { ...defaults.features } }, problems };
+  }
+
+  const known = new Set(["schemaVersion", "rev", "theme", "accentHue", "uiFontSize", "editorFontSize", "lineWidth", "mono", "hotkeys", "editor", "features"]);
+  for (const key of Object.keys(raw)) {
+    if (!known.has(key)) problems.push({ field: key, message: "is not a preference this version knows, so it was dropped" });
+  }
+
+  const editorRaw = isObject(raw.editor) ? raw.editor : {};
+  if (raw.editor !== undefined && !isObject(raw.editor)) problems.push({ field: "editor", message: "was not a set of editor defaults, so the defaults are being used" });
+  const featuresRaw = isObject(raw.features) ? raw.features : {};
+  if (raw.features !== undefined && !isObject(raw.features)) problems.push({ field: "features", message: "was not a set of feature toggles, so the defaults are being used" });
+
+  const hotkeys: Record<string, string> = {};
+  if (raw.hotkeys !== undefined) {
+    if (!isObject(raw.hotkeys)) {
+      problems.push({ field: "hotkeys", message: "was not a set of bindings, so the defaults are being used" });
+    } else {
+      for (const [command, binding] of Object.entries(raw.hotkeys)) {
+        if (typeof binding !== "string" || !binding.trim()) {
+          problems.push({ field: `hotkeys.${command}`, message: "was not a key binding, so it was dropped" });
+          continue;
+        }
+        hotkeys[command] = binding;
+      }
+    }
+  }
+
+  const schemaVersion = number(raw.schemaVersion, "schemaVersion", SETTINGS_SCHEMA_VERSION, 0, SETTINGS_SCHEMA_VERSION, problems);
+  if (schemaVersion !== SETTINGS_SCHEMA_VERSION && raw.schemaVersion !== undefined) {
+    problems.push({ field: "schemaVersion", message: `was written by a version this build does not know (${schemaVersion}), so the defaults are being used` });
+  }
+
+  return {
+    settings: {
+      schemaVersion: SETTINGS_SCHEMA_VERSION,
+      rev: number(raw.rev, "rev", 0, 0, Number.MAX_SAFE_INTEGER, problems),
+      theme: oneOf(raw.theme, "theme", defaults.theme, ["dark", "light", "system"] as const, problems),
+      accentHue: number(raw.accentHue, "accentHue", defaults.accentHue, 0, 360, problems),
+      uiFontSize: number(raw.uiFontSize, "uiFontSize", defaults.uiFontSize, 12, 20, problems),
+      editorFontSize: number(raw.editorFontSize, "editorFontSize", defaults.editorFontSize, 12, 24, problems),
+      lineWidth: number(raw.lineWidth, "lineWidth", defaults.lineWidth, 480, 1200, problems),
+      mono: oneOf(raw.mono, "mono", defaults.mono, ["system", "serif", "sans"] as const, problems),
+      hotkeys,
+      editor: {
+        mode: oneOf(editorRaw.mode, "editor.mode", defaults.editor.mode, ["edit", "read"] as const, problems),
+        spellcheck: boolean(editorRaw.spellcheck, "editor.spellcheck", defaults.editor.spellcheck, problems),
+        toolbar: boolean(editorRaw.toolbar, "editor.toolbar", defaults.editor.toolbar, problems),
+        findMatchCase: boolean(editorRaw.findMatchCase, "editor.findMatchCase", defaults.editor.findMatchCase, problems),
+        findWholeWord: boolean(editorRaw.findWholeWord, "editor.findWholeWord", defaults.editor.findWholeWord, problems),
+        backlinks: boolean(editorRaw.backlinks, "editor.backlinks", defaults.editor.backlinks, problems),
+        outline: boolean(editorRaw.outline, "editor.outline", defaults.editor.outline, problems),
+      },
+      features: {
+        graphLabels: boolean(featuresRaw.graphLabels, "features.graphLabels", defaults.features.graphLabels, problems),
+        suggestions: boolean(featuresRaw.suggestions, "features.suggestions", defaults.features.suggestions, problems),
+      },
+    },
+    problems,
+  };
+}
+
+/** What a failed compare-and-set means: someone else wrote the record between this tab reading it and
+ *  writing it back. */
+export class SettingsConflict extends Error {
+  constructor() {
+    super("The preferences were changed in another tab, so this change was not saved. Reload to see them.");
+  }
+}
+
+/** The record as stored, validated. `found` is false when there is no record yet, which is not a problem:
+ *  a device that has never changed a preference starts on the defaults. */
+export async function readSettings(): Promise<{ settings: Settings; problems: SettingsProblem[]; found: boolean }> {
+  const raw = await readRecord<unknown>(SETTINGS_STORE, SETTINGS_KEY);
+  const found = raw !== null && raw !== undefined;
+  const { settings, problems } = validateSettings(raw ?? undefined);
+  return { settings, problems, found };
+}
+
+/** Changes preferences through one transaction: read, change, write, with the revision bumped. Two tabs
+ *  changing different preferences both land, because the read and the write are one transaction and the
+ *  second one sees the first one's record. */
+export function patchSettings(change: (current: Settings) => Partial<Settings>): Promise<Settings> {
+  return updateRecord<Settings>(SETTINGS_STORE, SETTINGS_KEY, (current) => {
+    const { settings } = validateSettings(current ?? undefined);
+    const next = { ...settings, ...change(settings), rev: settings.rev + 1, schemaVersion: SETTINGS_SCHEMA_VERSION };
+    // The change is validated like anything else, so a caller cannot write a preference the reader would
+    // have to repair later.
+    return validateSettings(next).settings;
+  });
+}
+
+/** Writes a whole record, but only if nobody else has written it since `expectedRev`. The compare happens
+ *  inside the transaction, so it cannot be raced. */
+export function writeSettings(next: Settings, expectedRev: number): Promise<Settings> {
+  return updateRecord<Settings>(SETTINGS_STORE, SETTINGS_KEY, (current) => {
+    const { settings } = validateSettings(current ?? undefined);
+    if (settings.rev !== expectedRev) throw new SettingsConflict();
+    const written = validateSettings({ ...next, rev: settings.rev + 1, schemaVersion: SETTINGS_SCHEMA_VERSION }).settings;
+    return written;
+  });
+}
+
+/** The paint-critical values: what has to be right in the first frame. Hotkeys, toggles and editor
+ *  defaults are not here on purpose - they are not worth a synchronous write, and a mirror is only worth
+ *  keeping small. */
+export type PrefsMirror = {
+  theme: ThemeMode;
+  resolvedTheme: "dark" | "light";
+  accentHue: number;
+  uiFontSize: number;
+  editorFontSize: number;
+  lineWidth: number;
+};
+
+/** The theme that is actually painted. `system` follows the device. */
+export function resolveTheme(mode: ThemeMode, prefersDark: boolean): "dark" | "light" {
+  if (mode === "system") return prefersDark ? "dark" : "light";
+  return mode;
+}
+
+export function toMirror(settings: Settings, prefersDark = true): PrefsMirror {
+  return {
+    theme: settings.theme,
+    resolvedTheme: resolveTheme(settings.theme, prefersDark),
+    accentHue: settings.accentHue,
+    uiFontSize: settings.uiFontSize,
+    editorFontSize: settings.editorFontSize,
+    lineWidth: settings.lineWidth,
+  };
+}
+
+/** The mirror as the boot script and the app read it. Anything wrong with it returns null: a corrupt
+ *  mirror may not stop the app from painting, and the record is the source of truth anyway. */
+export function parseMirror(raw: string | null): PrefsMirror | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isObject(parsed)) return null;
+    const theme = parsed.theme;
+    if (theme !== "dark" && theme !== "light" && theme !== "system") return null;
+    const resolvedTheme = parsed.resolvedTheme;
+    if (resolvedTheme !== "dark" && resolvedTheme !== "light") return null;
+    const nums = ["accentHue", "uiFontSize", "editorFontSize", "lineWidth"] as const;
+    for (const key of nums) if (typeof parsed[key] !== "number" || !Number.isFinite(parsed[key] as number)) return null;
+    return {
+      theme,
+      resolvedTheme,
+      accentHue: parsed.accentHue as number,
+      uiFontSize: parsed.uiFontSize as number,
+      editorFontSize: parsed.editorFontSize as number,
+      lineWidth: parsed.lineWidth as number,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function readMirror(): PrefsMirror | null {
+  try {
+    return parseMirror(localStorage.getItem(MIRROR_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/** Rewrites the mirror from the record. Never throws: the record is already saved, and a mirror that
+ *  cannot be written is a flash on the next load, not lost data. */
+export function writeMirror(mirror: PrefsMirror): void {
+  try {
+    localStorage.setItem(MIRROR_KEY, JSON.stringify(mirror));
+  } catch {
+    /* a full or blocked localStorage costs a flash of the default theme, nothing more */
+  }
+}
+
+/** The values the boot script needs, as a string it can read before the app runs. */
+export function mirrorBootValue(mirror: PrefsMirror): string {
+  return JSON.stringify(mirror);
+}
+
+/** A record built from the mirror, for the one case the mirror is allowed to speak: the record is missing
+ *  or unreadable at load. ADR-0012 amendment 1: the mirror's values are used for this session and written
+ *  into the record, so a single bad read cannot lose a preference. It goes through the same validation as
+ *  anything else, so a mirror that is out of range cannot seed a record the reader would repair later. */
+export function settingsFromMirror(mirror: PrefsMirror): Settings {
+  return validateSettings({
+    theme: mirror.theme,
+    accentHue: mirror.accentHue,
+    uiFontSize: mirror.uiFontSize,
+    editorFontSize: mirror.editorFontSize,
+    lineWidth: mirror.lineWidth,
+  }).settings;
+}
+
+/** Erase-all and the Settings screen's reset both land here: the record goes, and the next read starts
+ *  from the defaults. The mirror goes with it, so the next paint is the default one. */
+export async function resetSettings(): Promise<void> {
+  await deleteRecord(SETTINGS_STORE, SETTINGS_KEY);
+  try {
+    localStorage.removeItem(MIRROR_KEY);
+  } catch {
+    /* a blocked localStorage leaves a stale mirror, which the record overwrites on the next load */
+  }
+}
