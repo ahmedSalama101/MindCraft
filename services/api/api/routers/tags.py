@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel, Field
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from api.core.deps import ROLE_RANK, ROLE_SCOPE, Principal, WorkspaceAccess, get_principal, require_workspace
 from api.core.errors import Conflict, Forbidden, NotFound
 from api.db.base import get_session
-from api.db.models import Membership, NoteTag, Tag, Workspace
+from api.db.models import Membership, Note, NoteTag, Tag, Workspace
 from api.services.markup import clean_explicit_tags
 
 router = APIRouter(tags=["tags"])
@@ -37,6 +38,21 @@ def _counts(session: Session, workspace_id: uuid.UUID) -> list[TagOut]:
         .order_by(Tag.name)
     ).all()
     return [TagOut(id=row[0], name=row[1], count=int(row[2])) for row in rows]
+
+
+def _rewrite_note_tags(session: Session, workspace_id: uuid.UUID, old: str, new: str | None) -> None:
+    """notes.tags is the authority for explicit tags; note_tags only mirrors it.
+
+    A rename or delete has to change the array too, or the next edit of the note rebuilds the old
+    tag from it. Each note it touches is a content change, so it gets a new revision and updated_at.
+    """
+    now = datetime.now(UTC)
+    rows = session.scalars(select(Note).where(Note.workspace_id == workspace_id, Note.tags.any(old))).all()
+    for note in rows:
+        renamed = [new if name == old else name for name in note.tags if not (name == old and new is None)]
+        note.tags = list(dict.fromkeys(renamed))
+        note.revision = note.revision + 1
+        note.updated_at = now
 
 
 @router.get("/workspaces/{workspace_id}/tags", response_model=list[TagOut])
@@ -66,6 +82,7 @@ def create_or_rename_tag(
         )
         if clash is not None:
             raise Conflict("A tag with that name already exists")
+        _rewrite_note_tags(session, access.workspace.id, tag.name, new_name)
         tag.name = new_name
     session.commit()
     count = session.scalar(select(func.count()).select_from(NoteTag).where(NoteTag.tag_id == tag.id))
@@ -91,6 +108,7 @@ def delete_tag(
         raise Forbidden("This action needs the editor role")
     if principal.kind == "token" and ROLE_SCOPE["editor"] not in principal.scopes:
         raise Forbidden("This token does not have the write scope")
+    _rewrite_note_tags(session, workspace.id, tag.name, None)
     session.execute(delete(NoteTag).where(NoteTag.tag_id == tag.id))
     session.delete(tag)
     session.commit()
