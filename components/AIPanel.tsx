@@ -85,7 +85,7 @@ export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, create
     <div className="m-4 rounded-xl bg-panel p-4 text-sm">
       <div className="mb-1 font-semibold">Add an API key to use AI</div>
       <p className="mb-3 text-dim">Your notes stay on this device. They are sent to your provider only when you ask a question or run an action, and only the notes that match.</p>
-      <button onClick={() => setSub("setup")} className="rounded-lg bg-accent px-4 py-2.5 font-medium text-black">Set up AI</button>
+      <button onClick={() => setSub("setup")} className="rounded-lg border border-on-accent bg-accent px-4 py-2.5 font-medium text-black">Set up AI</button>
     </div>
   );
 
@@ -126,18 +126,18 @@ export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, create
             <div ref={end} />
           </div>
           <div className="flex items-end gap-2 border-t border-line p-2">
-            <textarea value={input} dir="auto" rows={1} onChange={(e) => setInput(e.target.value)} placeholder="Ask your notes" onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(min-width: 768px)").matches) { e.preventDefault(); ask(); } }} className="max-h-32 min-h-11 flex-1 resize-none rounded-xl bg-panel px-3 py-2.5 text-[15px] outline-none" />
-            {busy ? <button onClick={() => ctl.current?.abort()} className="h-11 rounded-xl bg-panel px-4 text-sm">Stop</button> : <button onClick={ask} disabled={!input.trim()} className="h-11 rounded-xl bg-accent px-4 font-medium text-black disabled:opacity-40">Send</button>}
+            <textarea value={input} dir="auto" rows={1} onChange={(e) => setInput(e.target.value)} placeholder="Ask your notes" onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(min-width: 768px)").matches) { e.preventDefault(); ask(); } }} className="max-h-32 min-h-11 flex-1 resize-none rounded-xl border border-line-strong bg-panel px-3 py-2.5 text-[15px] outline-none" />
+            {busy ? <button onClick={() => ctl.current?.abort()} className="h-11 rounded-xl border border-line-strong bg-panel px-4 text-sm">Stop</button> : <button onClick={ask} disabled={!input.trim()} className="h-11 rounded-xl border border-on-accent bg-accent px-4 font-medium text-black disabled:opacity-40">Send</button>}
           </div>
         </>
       ))}
 
       {sub === "draft" && (!keyed ? needKey : (
         <div className="min-h-0 flex-1 space-y-3 overflow-auto px-3 pb-4">
-          <textarea value={prompt} dir="auto" onChange={(e) => setPrompt(e.target.value)} rows={3} placeholder="What should the new note be? e.g. Weekly plan based on my project notes" className="w-full rounded-xl bg-panel px-3 py-2.5 text-[15px] outline-none" />
+          <textarea value={prompt} dir="auto" onChange={(e) => setPrompt(e.target.value)} rows={3} placeholder="What should the new note be? e.g. Weekly plan based on my project notes" className="w-full rounded-xl border border-line-strong bg-panel px-3 py-2.5 text-[15px] outline-none" />
           <div>
             <div className="mb-1 flex items-center justify-between text-xs text-dim"><span>Source notes (optional): {picked.size} chosen</span>{picked.size > 0 && <button onClick={() => setPicked(new Set())}>Clear</button>}</div>
-            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter notes" className="mb-1 w-full rounded-lg bg-panel px-3 py-2 text-sm outline-none" />
+            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter notes" className="mb-1 w-full rounded-lg border border-line-strong bg-panel px-3 py-2 text-sm outline-none" />
             <div className="max-h-44 overflow-auto rounded-lg bg-panel">
               {list.map((n) => (
                 <label key={n.id} className="flex items-center gap-3 px-3 py-2.5 text-sm active:bg-line">
@@ -148,13 +148,13 @@ export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, create
               {list.length === 0 && <div className="p-3 text-sm text-dim">No notes.</div>}
             </div>
           </div>
-          <button onClick={generate} disabled={busy || !prompt.trim()} className="w-full rounded-xl bg-accent px-4 py-3 font-medium text-black disabled:opacity-40">{busy ? "Writing…" : "Generate draft"}</button>
+          <button onClick={generate} disabled={busy || !prompt.trim()} className="w-full rounded-xl border border-on-accent bg-accent px-4 py-3 font-medium text-black disabled:opacity-40">{busy ? "Writing…" : "Generate draft"}</button>
           {draftErr && <p className="rounded-lg bg-red-950 p-3 text-sm text-red-300">{draftErr}</p>}
           {draft && (
             <div className="rounded-xl bg-panel p-3">
               <div className="prose-md text-[15px]" dir="auto" dangerouslySetInnerHTML={{ __html: renderMarkdown(draft, notes) }} />
               <div className="mt-3 flex gap-2">
-                <button onClick={saveDraft} className="flex-1 rounded-lg bg-accent px-4 py-2.5 font-medium text-black">Save as new note</button>
+                <button onClick={saveDraft} className="flex-1 rounded-lg border border-on-accent bg-accent px-4 py-2.5 font-medium text-black">Save as new note</button>
                 <button onClick={() => setDraft("")} className="rounded-lg bg-line px-4 py-2.5">Discard</button>
               </div>
             </div>

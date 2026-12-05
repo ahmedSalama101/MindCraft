@@ -163,18 +163,18 @@ export default function Editor({ note, notes, folders, history, onRestoreVersion
           onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
           className="min-w-[6rem] flex-1 bg-transparent px-2 text-lg font-semibold outline-none"
         />
-        <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:px-3">{mode === "edit" ? "Read" : "Edit"}</button>
-        <button onClick={() => setAi(true)} aria-label="AI" className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm text-accent-ink active:bg-line md:px-3">✦</button>
-        <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:px-3 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
-        <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:inline-block md:px-3 ${outline ? "bg-line" : "bg-panel"}`}>≡</button>
-        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:inline-block md:px-3">📎</button>
+        <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="shrink-0 rounded-md border border-line-strong bg-panel px-2 py-2 text-sm active:bg-line md:px-3">{mode === "edit" ? "Read" : "Edit"}</button>
+        <button onClick={() => setAi(true)} aria-label="AI" className="shrink-0 rounded-md border border-line-strong bg-panel px-2 py-2 text-sm text-accent-ink active:bg-line md:px-3">✦</button>
+        <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`shrink-0 rounded-md border border-line-strong px-2 py-2 text-sm active:bg-line md:px-3 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
+        <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden shrink-0 rounded-md border border-line-strong px-2 py-2 text-sm active:bg-line md:inline-block md:px-3 ${outline ? "bg-line" : "bg-panel"}`}>≡</button>
+        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden shrink-0 rounded-md border border-line-strong bg-panel px-2 py-2 text-sm active:bg-line md:inline-block md:px-3">📎</button>
         <input ref={filePick} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) onAttach(f); e.target.value = ""; }} />
         <div className="relative">
           <button onClick={() => setMenu(!menu)} aria-label="More" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:px-3">⋯</button>
           {menu && (
             <div className="absolute right-0 top-11 z-20 w-56 rounded-lg border border-line bg-panel p-2 shadow-xl">
               <label className="block px-2 py-1 text-xs text-dim">Folder</label>
-              <select value={note.folder} onChange={(e) => { onChange({ folder: e.target.value }); setMenu(false); }} className="mb-1 w-full rounded bg-bg p-2 text-sm">
+              <select value={note.folder} onChange={(e) => { onChange({ folder: e.target.value }); setMenu(false); }} className="mb-1 w-full rounded border border-line-strong bg-bg p-2 text-sm">
                 <option value="">(root)</option>
                 {folders.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>

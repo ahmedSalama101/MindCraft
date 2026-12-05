@@ -104,11 +104,11 @@ export default function Palette({
               rows={4}
               dir="auto"
               placeholder="Write it down…"
-              className="w-full resize-none rounded-lg bg-bg px-3 py-3 text-[15px] outline-none"
+              className="w-full resize-none rounded-lg border border-line-strong bg-bg px-3 py-3 text-[15px] outline-none"
             />
             <div className="mt-2 flex gap-2">
-              <button onClick={saveCapture} disabled={!text.trim()} className="flex-1 rounded-lg bg-accent px-4 py-3 font-medium text-black disabled:opacity-40">Save</button>
-              <button onClick={() => setMode("cmd")} className="rounded-lg bg-line px-4 py-3">Back</button>
+              <button onClick={saveCapture} disabled={!text.trim()} className="flex-1 rounded-lg border border-on-accent bg-accent px-4 py-3 font-medium text-black disabled:opacity-40">Save</button>
+              <button onClick={() => setMode("cmd")} className="rounded-lg border border-line-strong bg-line px-4 py-3">Back</button>
             </div>
           </div>
         )}

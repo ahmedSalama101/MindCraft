@@ -32,7 +32,7 @@ export default function Trash({ notes, onRestore, onEmpty, onClose }: Props) {
               {n.content ? ` · ${snippet(n.content, "", 60)}` : ""}
             </div>
             <div className="mt-2">
-              <button onClick={() => onRestore(n.id)} className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-black">Restore</button>
+              <button onClick={() => onRestore(n.id)} className="rounded-md border border-on-accent bg-accent px-3 py-1.5 text-sm font-medium text-black">Restore</button>
             </div>
           </div>
         ))}

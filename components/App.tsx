@@ -659,7 +659,7 @@ export default function App() {
 
   const searchPane = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-3 pb-2"><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search notes, or tag:work path:Work/Ideas "exact phrase"' dir="auto" className="w-full rounded-lg bg-panel px-3 py-3 outline-none" /></div>
+      <div className="px-3 pb-2"><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search notes, or tag:work path:Work/Ideas "exact phrase"' dir="auto" className="w-full rounded-lg border border-line-strong bg-panel px-3 py-3 outline-none" /></div>
       <div className="flex-1 overflow-auto px-2 pb-4">
         {q && results.length === 0 && <p className="p-4 text-sm text-dim">Nothing found.</p>}
         {results.map((n) => (
@@ -677,13 +677,13 @@ export default function App() {
       <h2 className="mb-1 text-xl font-semibold">MindCraft</h2>
       <p className="mb-5 text-sm text-dim">{live.length} notes · stored only on this device · open source (Apache-2.0)</p>
       <div className="space-y-3">
-        <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette (Ctrl/⌘ K)</button>
-        <button onClick={toggleTheme} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Switch to {theme === "dark" ? "light" : "dark"} theme</button>
-        {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg bg-accent px-4 py-3 font-medium text-black">Install app</button>}
+        <button onClick={() => setPalette(true)} className="w-full rounded-lg border border-line-strong bg-panel px-4 py-3 text-start active:bg-line">Command palette (Ctrl/⌘ K)</button>
+        <button onClick={toggleTheme} className="w-full rounded-lg border border-line-strong bg-panel px-4 py-3 text-start active:bg-line">Switch to {theme === "dark" ? "light" : "dark"} theme</button>
+        {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg border border-on-accent bg-accent px-4 py-3 font-medium text-black">Install app</button>}
         <p className="rounded-lg bg-panel p-3 text-sm text-dim">To install: Chrome menu ⋮ → <b>Add to Home screen</b> (iPhone Safari: Share → Add to Home Screen).</p>
-        <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Trash ({trashed.length})</button>
-        <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
-        <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
+        <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="w-full rounded-lg border border-line-strong bg-panel px-4 py-3 text-start active:bg-line">Trash ({trashed.length})</button>
+        <button onClick={exportAll} className="w-full rounded-lg border border-line-strong bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
+        <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg border border-line-strong bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
         <input ref={fileRef} type="file" accept=".json,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAll(f); e.target.value = ""; }} />
         <p className="pt-3 text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders and attached files, so restoring it on a new phone brings everything back.</p>
         <button onClick={eraseAll} className="w-full rounded-lg bg-red-950 px-4 py-3 text-start text-red-300 active:bg-red-900">Erase all data on this device</button>
@@ -728,9 +728,9 @@ export default function App() {
             <SaveStatus state={save} />
           </div>
           <div className="flex gap-1">
-            <button onClick={() => setPalette(true)} aria-label="Command palette" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">⌘K</button>
-            <button onClick={newFolder} aria-label="New folder" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
-            <button onClick={() => create()} aria-label="New note" className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
+            <button onClick={() => setPalette(true)} aria-label="Command palette" className="rounded-md border border-line-strong bg-panel px-3 py-2 text-sm active:bg-line">⌘K</button>
+            <button onClick={newFolder} aria-label="New folder" className="rounded-md border border-line-strong bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
+            <button onClick={() => create()} aria-label="New note" className="rounded-md border border-on-accent bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
           </div>
         </div>
         {tab === "search" ? searchPane : <div className="flex min-h-0 flex-1 flex-col">{filteredTree}{tagsPane}</div>}
@@ -742,16 +742,16 @@ export default function App() {
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-2 px-3 pb-1 pt-3 text-sm">
-              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="min-w-0 flex-1 rounded-md bg-panel px-2 py-1.5 outline-none" />
-              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
+              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="min-w-0 flex-1 rounded-md border border-line-strong bg-panel px-2 py-1.5 outline-none" />
+              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="rounded-md border border-line-strong bg-panel px-2 py-1.5">
                 <option value="">All folders</option>
                 {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
-              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
+              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="rounded-md border border-line-strong bg-panel px-2 py-1.5">
                 <option value="">All tags</option>
                 {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
               </select>
-              <button onClick={() => setOrphans(!orphans)} className={`rounded-md px-2 py-1.5 ${orphans ? "bg-line text-accent-ink" : "bg-panel text-dim"}`}>No links</button>
+              <button onClick={() => setOrphans(!orphans)} className={`rounded-md border border-line-strong px-2 py-1.5 ${orphans ? "bg-line text-accent-ink" : "bg-panel text-dim"}`}>No links</button>
             </div>
             <div className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
             <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} /></div>

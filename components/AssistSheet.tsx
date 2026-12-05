@@ -38,10 +38,10 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
         <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">AI for “{note.title}”</h3><button onClick={onClose} className="rounded-md px-3 py-1 text-xl text-dim">×</button></div>
 
         {!keyed ? (
-          <div className="mb-4 rounded-xl bg-bg p-3 text-sm"><p className="mb-2 text-dim">Summaries and tasks need an API key. Related notes below work without one.</p><button onClick={onSetup} className="rounded-lg bg-accent px-4 py-2 font-medium text-black">Set up AI</button></div>
+          <div className="mb-4 rounded-xl bg-bg p-3 text-sm"><p className="mb-2 text-dim">Summaries and tasks need an API key. Related notes below work without one.</p><button onClick={onSetup} className="rounded-lg border border-on-accent bg-accent px-4 py-2 font-medium text-black">Set up AI</button></div>
         ) : (
           <div className="mb-3 flex gap-2">
-            <button disabled={!!busy} onClick={() => run("sum")} className="flex-1 rounded-lg bg-accent px-3 py-3 text-sm font-medium text-black disabled:opacity-50">{busy === "sum" ? "Summarizing…" : "Summarize"}</button>
+            <button disabled={!!busy} onClick={() => run("sum")} className="flex-1 rounded-lg border border-on-accent bg-accent px-3 py-3 text-sm font-medium text-black disabled:opacity-50">{busy === "sum" ? "Summarizing…" : "Summarize"}</button>
             <button disabled={!!busy} onClick={() => run("tasks")} className="flex-1 rounded-lg bg-line px-3 py-3 text-sm disabled:opacity-50">{busy === "tasks" ? "Finding tasks…" : "Make tasks"}</button>
           </div>
         )}
@@ -58,7 +58,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
                   setApplying(false);
                   if (res.ok) onClose(); else setErr(res.reason ?? "Nothing was applied.");
                 }}
-                className="flex-1 rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-black disabled:opacity-50">{applying ? "Adding…" : out.kind === "sum" ? "Insert at top" : "Add to note"}</button>
+                className="flex-1 rounded-lg border border-on-accent bg-accent px-3 py-2.5 text-sm font-medium text-black disabled:opacity-50">{applying ? "Adding…" : out.kind === "sum" ? "Insert at top" : "Add to note"}</button>
               <button onClick={() => navigator.clipboard?.writeText(out.text)} className="rounded-lg bg-line px-3 py-2.5 text-sm">Copy</button>
             </div>
           </div>
