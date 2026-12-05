@@ -12,7 +12,7 @@ Where each piece stands:
 | FastAPI service, Postgres schema, migrations, auth, notes, tags, search, export/import, attachments | [BACKEND ONLY] - tested in CI, called by nothing in the app |
 | The PWA using the API: accounts, sync, server retrieval | [PLANNED] - ADR-0007; Vercel for the frontend, Neon for Postgres |
 | Embeddings, memory, agents, MCP | [PLANNED] |
-| Notes in IndexedDB instead of localStorage | In review (PR #3) |
+| Notes in IndexedDB instead of localStorage | [EXISTS] since 0.8.0 |
 
 ## 1. Today: a static local-first app
 
@@ -79,7 +79,7 @@ Three modes, one codebase:
 
 The API is additive. If it is unreachable, every Phase 1 feature that existed before still works. A build that requires the server to open is a regression against constraint 2 in PRD.md.
 
-Sync, when it comes, is explicit: last-write-wins per note with a revision counter and a conflict copy on divergence, not silent merge. Recorded as ADR-0004.
+Sync, when it comes, is explicit: a write against a stale revision fails and both copies are kept, never overwritten. The rule is ADR-0011 invariant 1 (no silent overwrite, no last-write-wins anywhere) together with ADR-0004, which detects conflicts by revision and resolves them by keeping both copies rather than merging them silently.
 
 ## 4. Request path (target)
 
@@ -99,7 +99,7 @@ PWA --HTTPS--> API (FastAPI)
 
 Provider abstraction with three interfaces: `chat`, `embed`, `rerank`. Each adapter declares capabilities, model names, token limits and cost hints. Nothing above the adapter imports a vendor SDK. See AI_PIPELINE.md.
 
-Provenance is stored, not inferred: every AI run row keeps provider, model, prompt hash, input note ids, output text, timestamp and whether a human accepted it. Memory and entity rows keep source ids and confidence. See MEMORY_SYSTEM.md and KNOWLEDGE_GRAPH.md.
+Provenance is stored, not inferred: every AI run row keeps provider, model, prompt hash, input note ids, output text, timestamp and whether a human accepted it. Memory and entity rows keep source ids and confidence. See MEMORY_SYSTEM.md and KNOWLEDGE_GRAPH.md. As in AI_PIPELINE.md, this is the target: the browser client records no run today, and no migration creates the `ai_runs` table.
 
 ## 6. Storage
 
@@ -122,7 +122,7 @@ Server: token auth, per-workspace authorization on every query, input validation
 ## 9. Decisions recorded
 
 ADR-0001 modular monolith, not microservices.
-ADR-0002 license (open, decision pending).
+ADR-0002 license: Apache-2.0, accepted 2026-12-04.
 ADR-0003 Postgres plus pgvector for Phase 1 retrieval.
 ADR-0004 explicit sync, no silent merge.
 ADR-0005 FastAPI and SQLAlchemy for the API layer.
