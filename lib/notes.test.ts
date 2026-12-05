@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  adoptIncoming, backlinks, editableTitle, extractLinks, findByTitle, IMPORTED_COPY_MARK, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
+  adoptIncoming, backlinks, contentHash, editableTitle, extractLinks, findByTitle, IMPORTED_COPY_MARK, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
   sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, uid, uniqueTitle,
   type Note,
 } from "./notes";
@@ -289,5 +289,32 @@ describe("importing a backup that holds a note this device already has", () => {
     expect(added[0].importedFrom).toBe("a1");
     expect(sanitizeNotes([added[0]])[0].importedFrom).toBe("a1");
     expect(sanitizeNotes([{ ...added[0], importedFrom: "../../etc" }])[0].importedFrom).toBeUndefined();
+  });
+
+  it("does not add a second copy when the kept copy was edited or renamed since", () => {
+    const local = [mk({ id: "a1", title: "Ideas", content: "phone version" })];
+    const incoming = [mk({ id: "a1", title: "Ideas", content: "file version" })];
+    const first = adoptIncoming(local, incoming, 99);
+    const edited = { ...first.added[0], title: "Ideas, my notes", content: "file version plus what I typed" };
+    const renamedOnly = { ...first.added[0], title: "Renamed", content: "file version" };
+    expect(adoptIncoming([...local, edited], incoming, 100).added).toHaveLength(0);
+    expect(adoptIncoming([...local, renamedOnly], incoming, 100).added).toHaveLength(0);
+  });
+
+  it("still adds a copy when the file itself changed, even under the same note id", () => {
+    const local = [mk({ id: "a1", title: "Ideas", content: "phone version" })];
+    const first = adoptIncoming(local, [mk({ id: "a1", title: "Ideas", content: "file version" })], 99);
+    const changedFile = [mk({ id: "a1", title: "Ideas", content: "file version, edited later" })];
+    const second = adoptIncoming([...local, ...first.added], changedFile, 100);
+    expect(second.added).toHaveLength(1);
+    expect(second.added[0].content).toBe("file version, edited later");
+  });
+
+  it("keeps the recorded hash across a reload and rejects a malformed one", () => {
+    const local = [mk({ id: "a1", title: "Ideas", content: "phone version" })];
+    const { added } = adoptIncoming(local, [mk({ id: "a1", title: "Ideas", content: "file version" })], 99);
+    expect(added[0].importedHash).toBe(contentHash("file version"));
+    expect(sanitizeNotes([added[0]])[0].importedHash).toBe(contentHash("file version"));
+    expect(sanitizeNotes([{ ...added[0], importedHash: "not a hash" }])[0].importedHash).toBeUndefined();
   });
 });
