@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { revisionsForImport } from "./backup";
 import { describe, expect, it } from "vitest";
 import { BACKUP_VERSION, BackupError, buildBackup, parseBackup } from "./backup";
@@ -370,5 +372,30 @@ describe("preferences in a backup", () => {
     const text = JSON.stringify({ app: "mindcraft", version: 5, exported: "2026-01-01", notes: NOTES, folders: [], files: [], revisions: {} });
     expect(() => parseBackup(text)).toThrow(BackupError);
     expect(() => parseBackup(text)).toThrow(/newer version of MindCraft/);
+  });
+});
+
+describe("the backup fixture the API tests read", () => {
+  // One file, both ends. The server's import tests read these same files
+  // (services/api/tests/fixtures), so a shape the app writes and the server cannot read fails in one
+  // of the two suites rather than in someone's hands.
+  const read = (name: string) => readFileSync(path.join(process.cwd(), "services", "api", "tests", "fixtures", name), "utf8");
+
+  it("parses the version 4 file the app exports", () => {
+    const parsed = parseBackup(read("backup-v4.json"));
+    expect(parsed.version).toBe(4);
+    expect(parsed.notes.map((n) => n.title).sort()).toEqual(["Groceries", "Reading list"]);
+    expect(parsed.files.map((f) => f.name)).toEqual(["photo.png"]);
+    expect(parsed.settings.theme).toBe("light");
+    expect(parsed.settingsProblems).toEqual([]);
+    expect(parsed.revisions).toBeDefined();
+  });
+
+  it("parses the version 3 file, which has history and no preferences", () => {
+    const parsed = parseBackup(read("backup-v3.json"));
+    expect(parsed.version).toBe(3);
+    expect(parsed.settingsInFile).toBe(false);
+    expect(parsed.settings).toEqual(DEFAULT_SETTINGS);
+    expect(parsed.notes).toHaveLength(2);
   });
 });

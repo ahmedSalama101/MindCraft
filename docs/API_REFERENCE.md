@@ -41,7 +41,7 @@ Status codes: 400 validation, 401 missing or bad token, 403 wrong workspace or r
 | PATCH | `/workspaces/{wid}` | rename or update settings |
 | DELETE | `/workspaces/{wid}` | soft delete, owner only |
 | GET | `/workspaces/{wid}/export` | the PWA backup shape (`app`, `version: 2`, `notes`, `folders`, `files`), downloaded as a file |
-| POST | `/workspaces/{wid}/import` | multipart `file` with a PWA backup (version 1 or 2) |
+| POST | `/workspaces/{wid}/import` | multipart `file` with a PWA backup (versions 1 to 4) |
 
 ### Members
 
@@ -56,11 +56,9 @@ Roles map onto the scope ladder the tokens use: `viewer` reads, `editor` writes,
 
 Export is the app's own format, so a file exported here restores on the phone and a phone backup imports here. A note carries `{id, title, folder, content, created, updated}` in epoch milliseconds; a file carries `{id, name, type, size, data}` with base64 bytes; a note body refers to a file as `attach:<id>`, and those ids survive the round trip.
 
-Import is idempotent by note id: the PWA id is stored as the note's `external_id`, so importing the same backup twice updates nothing the second time, and an edited note in a newer backup updates in place instead of duplicating. The response reports `notes_created`, `notes_updated`, `notes_unchanged`, `attachments_created`, `attachments_skipped` and `files_without_bytes`. A backup larger than 300 MB is refused with 413; a file that is not a MindCraft backup, a note without an id or title, or base64 that does not decode is refused with 422.
+Import is idempotent by note id: the PWA id is stored as the note's `external_id`, so importing the same backup twice updates nothing the second time, and an edited note in a newer backup updates in place instead of duplicating. The response reports `notes_created`, `notes_updated`, `notes_unchanged`, `attachments_created`, `attachments_skipped` and `files_without_bytes`.
 
-**Known gap, 2026-12-05.** The server reads backup formats 1 and 2 only (`services/api/api/services/backup.py:27-28`, `:166`), and the app now writes format 4 (`lib/backup.ts:24`). A backup exported by the current app is therefore refused with 422 `invalid_input` and the message "Backup version 4 is not supported". The other direction works: the app reads formats 1 to 4, and an export from here is written as version 2. Version 3 added each note's version history and version 4 added the device's settings, so accepting them is a decision about what the server stores, not only a version check to widen.
-
-The agreed target, not built yet: accept 3 and 4, import notes, folders and attachment bytes, and report `revisions` and `settings` as present in the file but not imported, so a caller can tell what did not travel. Storing them is a later decision.
+The app writes version 4 today: version 3 added `revisions` (the device's local version history) and version 4 added `settings` (its preferences). This server stores neither, so an import reads them only far enough to say what it did not keep: `revisions_not_imported` (how many version entries the file carried), `settings_not_imported` (whether it carried preferences) and `not_imported` (the list, in words, of what was left behind). Storing them server-side is a product decision, not a parsing one, and until it is made the import must not drop them silently. A backup larger than 300 MB is refused with 413; a file that is not a MindCraft backup, a note without an id or title, or base64 that does not decode is refused with 422.
 
 ## Notes
 

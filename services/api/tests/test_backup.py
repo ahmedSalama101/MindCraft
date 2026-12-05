@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +12,7 @@ from api.core.config import get_settings
 from tests.helpers import auth, register
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture
@@ -175,3 +177,73 @@ def test_another_users_workspace_cannot_be_exported_or_imported(db_client, stora
         db_client, bob["access_token"], alice["workspace_id"], pwa_backup([{"id": "x", "title": "X", "folder": "", "content": ""}])
     )
     assert response.status_code == 403
+
+
+def fixture(name: str) -> dict:
+    """A backup exactly as the app writes it. The same files are read by the app's own parser in
+    lib/backup.test.ts, so a change to one side that the other cannot read fails there too."""
+    return json.loads((FIXTURES / name).read_text())
+
+
+def test_a_version_3_backup_imports_and_says_the_history_was_not_kept(db_client, storage):
+    body = register(db_client, "v3@example.com")
+    token, wid = body["access_token"], body["workspace_id"]
+
+    response = upload_backup(db_client, token, wid, fixture("backup-v3.json"))
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["version"] == 3
+    assert result["notes_created"] == 2
+    assert result["attachments_created"] == 1
+    # The history is in the file and is not stored here. Saying so is the point: a silent drop would
+    # leave the person believing the server holds the versions their phone had.
+    assert result["revisions_not_imported"] == 3
+    assert result["settings_not_imported"] is False
+    assert result["not_imported"] == ["version history"]
+
+
+def test_a_version_4_backup_imports_and_reports_history_and_preferences(db_client, storage):
+    body = register(db_client, "v4@example.com")
+    token, wid = body["access_token"], body["workspace_id"]
+
+    response = upload_backup(db_client, token, wid, fixture("backup-v4.json"))
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["version"] == 4
+    assert result["notes_created"] == 2
+    assert result["attachments_created"] == 1
+    assert result["revisions_not_imported"] == 3
+    assert result["settings_not_imported"] is True
+    assert result["not_imported"] == ["version history", "preferences"]
+
+    # The notes themselves arrived, with the attachment reference intact.
+    listing = db_client.get(f"/api/v1/workspaces/{wid}/notes", headers=auth(token))
+    assert listing.status_code == 200, listing.text
+    titles = {note["title"] for note in listing.json()["items"]}
+    assert {"Groceries", "Reading list"} <= titles
+
+
+def test_a_backup_with_nothing_to_leave_behind_says_so(db_client, storage):
+    # A version 4 file written by a device with no history and default preferences carries both fields
+    # and nothing in them. Reporting "version history" then would be a claim about a file that has none.
+    body = register(db_client, "empty@example.com")
+    token, wid = body["access_token"], body["workspace_id"]
+    backup = pwa_backup(
+        [{"id": "abc123", "title": "One", "folder": "", "content": "x", "created": 1764892800000, "updated": 1764892800000}],
+        version=4,
+    )
+    backup["revisions"] = {}
+    backup["settings"] = {}
+
+    result = upload_backup(db_client, token, wid, backup).json()
+    assert result["revisions_not_imported"] == 0
+    assert result["settings_not_imported"] is True
+    assert result["not_imported"] == ["preferences"]
+
+
+def test_a_version_5_backup_is_refused(db_client, storage):
+    body = register(db_client, "v5@example.com")
+    token, wid = body["access_token"], body["workspace_id"]
+    response = upload_backup(db_client, token, wid, pwa_backup([], version=5))
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "invalid_input"
