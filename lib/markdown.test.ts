@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_BRACKETS_PER_PARSE, renderChunks, renderMarkdown } from "./markdown";
+import { ALLOWED_CLASSES, MATH_CLASS, MAX_BRACKETS_PER_PARSE, renderChunks, renderMarkdown, safeMathStyle, MAX_MATH_CANDIDATES } from "./markdown";
 import type { Note } from "./notes";
 import { XSS_CORPUS } from "./xss-corpus";
 
@@ -20,15 +20,26 @@ function problems(html: string): string[] {
       const name = attr.name.toLowerCase();
       const value = attr.value.trim();
       if (name.startsWith("on")) found.push(`${name} on <${tag}>`);
-      if (name === "style") found.push(`style attribute on <${tag}>`);
+      if (name === "style") {
+        // A formula is the one place an inline style is allowed, and only with the properties and values
+        // KaTeX actually uses. Everywhere else a style attribute is a finding.
+        if (!el.closest(".math")) found.push(`style attribute on <${tag}>`);
+        else if (safeMathStyle(value) === null) found.push(`style "${value}" on <${tag}>`);
+      }
       if (name === "href" || name === "src" || name === "data") {
         const v = value.toLowerCase();
         const ok = v.startsWith("https://") || v.startsWith("http://") || v.startsWith("mailto:") || v.startsWith("blob:");
         if (!ok) found.push(`${name}="${value}" on <${tag}>`);
       }
       if (name === "class") {
-        const allowed = /^(wikilink|missing|attach-img|attach-missing|language-[\w-]{1,30})$/;
-        for (const c of value.split(/\s+/).filter(Boolean)) if (!allowed.test(c)) found.push(`class "${c}" on <${tag}>`);
+        for (const c of value.split(/\s+/).filter(Boolean)) {
+          const ok = ALLOWED_CLASSES.includes(c) || /^language-[\w-]{1,30}$/.test(c) || (el.closest(".math") !== null && MATH_CLASS.test(c));
+          if (!ok) found.push(`class "${c}" on <${tag}>`);
+        }
+      }
+      if (name.startsWith("aria-")) {
+        const ok = (name === "aria-label" && el.classList.contains("math")) || (name === "aria-hidden" && el.closest(".math") !== null);
+        if (!ok) found.push(`${name} on <${tag}>`);
       }
     }
     if (el.hasAttribute("data-wiki") && !(tag === "span" && el.classList.contains("wikilink"))) found.push("data-wiki outside a wikilink span");
@@ -74,7 +85,10 @@ describe("renderMarkdown: normal notes still render", () => {
   it("keeps a code block and its language class", () => {
     const html = renderMarkdown("```js\nconsole.log(1)\n```", NOTES);
     expect(html).toContain('class="language-js"');
+    // The block leaves the renderer as escaped text, waiting to be coloured after paint.
+    expect(html).toContain('data-hl="pending"');
     expect(html).toContain("console.log(1)");
+    expect(html).not.toContain("tok-");
   });
 
   it("renders a table", () => {
@@ -114,6 +128,37 @@ describe("a note longer than the old slice", () => {
 });
 
 describe("a note that is slow or hostile to parse", () => {
+  it("gives a note past the math candidate limit no math at all, and one under it its formulas", () => {
+    // The guard: counting dollars once and refusing math for the whole note is cheaper and more
+    // predictable than letting a note full of them pay for a scan at every one.
+    const under = "$".repeat(1_000) + "\n\n$x^2$\n";
+    expect(renderMarkdown(under, NOTES)).toContain("data-tex");
+    const over = "$".repeat(MAX_MATH_CANDIDATES + 1) + "\n\n$x^2$\n";
+    const html = renderMarkdown(over, NOTES);
+    expect(html).not.toContain("data-tex");
+    expect((html.match(/\$/g) ?? []).length).toBe(MAX_MATH_CANDIDATES + 1 + 2);
+  });
+
+  it("renders an inline formula far past any real length, not text", () => {
+    // The inline expression is bounded, and the bound is set well past a formula anyone writes: 2,000
+    // characters of formula is absurd and still has to render, so nothing quietly turns into plain text.
+    const formula = "$" + "x+".repeat(1_000) + "y$";
+    const html = renderMarkdown(formula, NOTES);
+    expect(html).toContain("data-tex");
+  });
+
+  it("renders a note of unmatched dollars without rescanning the rest of it each time", () => {
+    // Every "$" is its own inline token, so a start hook that rescans the remainder is quadratic: this
+    // note took the better part of a minute before the scan was made to skip candidates it cannot use.
+    const note = "$".repeat(200_000);
+    const started = Date.now();
+    const html = renderMarkdown(note, NOTES);
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(2_000);
+    expect(html).not.toContain('class="math');
+    expect((html.match(/\$/g) ?? []).length).toBe(200_000);
+  });
+
   it("splits a long note into chunks that hold every character in order", () => {
     const content = ("paragraph text here.\n\n").repeat(20_000);
     const chunks = renderChunks(content);
