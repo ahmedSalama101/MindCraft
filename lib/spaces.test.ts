@@ -3,18 +3,35 @@ import { DOCS, SPACES_KEY, WORKSPACE_KEY, clearDocs, docKeys, readDoc, setStoreU
 import type { Workspace } from "./store";
 import {
   DEFAULT_SPACE_NAME,
+  MAX_SPACE_NAME,
   RECOVERED_SPACE_NAME,
   SPACES_SCHEMA_VERSION,
+  cleanSpaceName,
+  createSpace,
+  deleteSpace,
   ensureSpaces,
+  listSpaces,
   liveSpaces,
+  loadSpace,
   newSpaceId,
+  openCurrentSpace,
   readSpaces,
+  rememberSpace,
+  renameSpace,
   resolveSpaceId,
+  restoreSpace,
+  switchSpace,
   validateSpaces,
   workspaceKey,
   writeSpaces,
 } from "./spaces";
-import type { SpacesIndex } from "./spaces";
+import type { Space, SpacesIndex } from "./spaces";
+import type { Note } from "./notes";
+import { findByTitle, trashedNotes } from "./notes";
+import { readSettings, resetSettings } from "./settings";
+import { runSearch } from "./search";
+import { tagCounts } from "./tags";
+import { renderMarkdown } from "./markdown";
 
 /** A notebook shaped like a real one: two notes and a folder, so a copy that loses either is visible. */
 const legacyNotebook = (): Workspace => ({
@@ -30,6 +47,7 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 beforeEach(async () => {
   setStoreUnreadable(false);
   await clearDocs();
+  await resetSettings();
 });
 
 describe("a device that has never had spaces", () => {
@@ -315,5 +333,369 @@ describe("space ids", () => {
     } finally {
       Object.defineProperty(globalThis.crypto, "randomUUID", { value: original, configurable: true });
     }
+  });
+});
+
+/* ------------------------------------------------------------------------------------------------
+ * The operations a surface calls, and the boundary between two spaces.
+ * ---------------------------------------------------------------------------------------------- */
+
+const noteIn = (id: string, title: string, content = `# ${title}\n`, extra: Partial<Note> = {}): Note => ({
+  id,
+  title,
+  folder: "",
+  content,
+  created: 1,
+  updated: 1,
+  ...extra,
+});
+
+/** A device that has started at least once: one default space, and the legacy key already gone. */
+async function started(): Promise<Space> {
+  const result = await ensureSpaces();
+  if (result.status !== "ready") throw new Error(`the device did not start: ${result.status}`);
+  return liveSpaces(result.spaces)[0];
+}
+
+async function store(spaceId: string, notes: Note[], folders: string[] = []): Promise<void> {
+  await writeDoc(workspaceKey(spaceId), { notes, folders });
+}
+
+describe("a space's name", () => {
+  it("is trimmed, collapsed and capped, and an unusable one is empty rather than invented", () => {
+    expect(cleanSpaceName("  Work   notes ")).toBe("Work notes");
+    expect(cleanSpaceName("a\u0000b")).toBe("a b");
+    expect(cleanSpaceName("x".repeat(200))).toHaveLength(MAX_SPACE_NAME);
+    expect(cleanSpaceName("")).toBe("");
+    expect(cleanSpaceName("   ")).toBe("");
+    expect(cleanSpaceName(42)).toBe("");
+  });
+});
+
+describe("creating a space", () => {
+  it("adds it to the index and lists it as live", async () => {
+    await started();
+    const made = await createSpace("Work");
+    expect(made.status).toBe("created");
+    if (made.status !== "created") return;
+    expect(made.space.id).toMatch(UUID_V4);
+    expect(made.space.name).toBe("Work");
+
+    const list = await listSpaces();
+    if (list.status !== "ok") throw new Error("the list could not be read");
+    expect(list.live.map((space) => space.name)).toEqual([DEFAULT_SPACE_NAME, "Work"]);
+    expect(list.deleted).toEqual([]);
+  });
+
+  it("refuses a name that is only whitespace, and writes nothing", async () => {
+    await started();
+    const before = await readSpaces();
+    const made = await createSpace("   ");
+    expect(made).toEqual({ status: "refused", reason: "A space needs a name." });
+    expect(await readSpaces()).toEqual(before);
+  });
+
+  it("keeps both spaces when two tabs create one at the same moment", async () => {
+    await started();
+    const [a, b] = await Promise.all([createSpace("One"), createSpace("Two")]);
+    expect(a.status).toBe("created");
+    expect(b.status).toBe("created");
+    const record = await readSpaces();
+    if (record.status !== "ok") throw new Error("the index went missing");
+    expect(record.index.spaces.map((space) => space.name).sort()).toEqual([DEFAULT_SPACE_NAME, "One", "Two"]);
+  });
+
+  it("refuses on a device that has no list of spaces yet, rather than inventing one", async () => {
+    // A device with no index has not finished starting. Making one here would skip the migration that
+    // moves an existing notebook, so the operation refuses and says to reload.
+    const made = await createSpace("Work");
+    expect(made.status).toBe("refused");
+    if (made.status === "refused") expect(made.reason).toMatch(/no list of spaces yet/);
+  });
+});
+
+describe("renaming a space", () => {
+  it("changes the name and nothing else", async () => {
+    const first = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+
+    const renamed = await renameSpace(made.space.id, "  Client   work ");
+    expect(renamed.status).toBe("renamed");
+    if (renamed.status !== "renamed") return;
+    expect(renamed.space).toEqual({ ...made.space, name: "Client work" });
+
+    const list = await listSpaces();
+    if (list.status !== "ok") throw new Error("the list could not be read");
+    expect(list.live.map((space) => space.name)).toEqual([first.name, "Client work"]);
+  });
+
+  it("refuses an empty name and an id this device does not have", async () => {
+    const first = await started();
+    expect(await renameSpace(first.id, "  ")).toEqual({ status: "refused", reason: "A space needs a name." });
+    const unknown = await renameSpace("11111111-2222-4333-8444-555555555555", "Work");
+    expect(unknown.status).toBe("refused");
+    if (unknown.status === "refused") expect(unknown.reason).toMatch(/not on this device/);
+  });
+
+  it("keeps a deleted space deleted", async () => {
+    await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    await createSpace("Later");
+    await deleteSpace(made.space.id);
+    const renamed = await renameSpace(made.space.id, "Archive");
+    expect(renamed.status).toBe("renamed");
+    if (renamed.status !== "renamed") return;
+    expect(renamed.space.name).toBe("Archive");
+    expect(renamed.space.deletedAt).toBeGreaterThan(0);
+  });
+});
+
+describe("deleting a space", () => {
+  it("stamps the index and leaves the notebook byte for byte where it was", async () => {
+    const first = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    const notes = [noteIn("note0001", "Kept")];
+    await store(made.space.id, notes, ["Work"]);
+
+    const deleted = await deleteSpace(made.space.id, 1234);
+    expect(deleted.status).toBe("deleted");
+    if (deleted.status !== "deleted") return;
+    expect(deleted.space.deletedAt).toBe(1234);
+    expect(deleted.switched).toBe(false);
+
+    // The record is untouched: a delete that rewrote it would be a delete that could lose a note.
+    expect(await readDoc<Workspace>(workspaceKey(made.space.id))).toEqual({ notes, folders: ["Work"] });
+    const list = await listSpaces();
+    if (list.status !== "ok") throw new Error("the list could not be read");
+    expect(list.live.map((space) => space.id)).toEqual([first.id]);
+    expect(list.deleted.map((space) => space.id)).toEqual([made.space.id]);
+  });
+
+  it("refuses the last live space, because there always has to be one", async () => {
+    const first = await started();
+    const refused = await deleteSpace(first.id);
+    expect(refused.status).toBe("refused");
+    if (refused.status === "refused") expect(refused.reason).toMatch(/only space/);
+    const list = await listSpaces();
+    if (list.status !== "ok") throw new Error("the list could not be read");
+    expect(list.live).toHaveLength(1);
+  });
+
+  it("moves the pointer to another space when the one being deleted was open", async () => {
+    const first = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    expect(await rememberSpace(first.id)).toBe(true);
+
+    const deleted = await deleteSpace(first.id, 99);
+    expect(deleted.status).toBe("deleted");
+    if (deleted.status !== "deleted") return;
+    expect(deleted.switched).toBe(true);
+    expect(deleted.currentSpaceId).toBe(made.space.id);
+    expect((await readSettings()).settings.currentSpaceId).toBe(made.space.id);
+  });
+
+  it("is one delete when it is asked for twice, with the stamp it already had", async () => {
+    await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    await createSpace("Another");
+    const once = await deleteSpace(made.space.id, 10);
+    const twice = await deleteSpace(made.space.id, 20);
+    expect(once.status).toBe("deleted");
+    expect(twice.status).toBe("deleted");
+    if (twice.status !== "deleted") return;
+    expect(twice.space.deletedAt).toBe(10);
+    expect(twice.switched).toBe(false);
+  });
+});
+
+describe("restoring a space", () => {
+  it("clears the stamp and the notebook is exactly what it was", async () => {
+    await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    const notes = [noteIn("note0001", "Kept", "body"), noteIn("note0002", "Gone", "x", { deletedAt: 4 })];
+    await store(made.space.id, notes, ["Work"]);
+    await createSpace("Another");
+    await deleteSpace(made.space.id);
+
+    const restored = await restoreSpace(made.space.id);
+    expect(restored.status).toBe("restored");
+    if (restored.status !== "restored") return;
+    expect(restored.space.deletedAt).toBeUndefined();
+    expect(await readDoc<Workspace>(workspaceKey(made.space.id))).toEqual({ notes, folders: ["Work"] });
+  });
+
+  it("refuses an id this device does not have", async () => {
+    await started();
+    const unknown = await restoreSpace("11111111-2222-4333-8444-555555555555");
+    expect(unknown.status).toBe("refused");
+  });
+});
+
+describe("switching spaces", () => {
+  it("loads the other notebook and remembers it, without touching either record", async () => {
+    const first = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    const firstNotes = [noteIn("note0001", "Home note")];
+    const workNotes = [noteIn("note0002", "Work note")];
+    await store(first.id, firstNotes);
+    await store(made.space.id, workNotes, ["Work"]);
+
+    const switched = await switchSpace(made.space.id);
+    expect(switched.status).toBe("switched");
+    if (switched.status !== "switched") return;
+    expect(switched.notes).toEqual(workNotes);
+    expect(switched.folders).toEqual(["Work"]);
+    expect(switched.remembered).toBe(true);
+    expect((await readSettings()).settings.currentSpaceId).toBe(made.space.id);
+
+    // Nothing was copied or moved: both records still hold exactly what they held.
+    expect(await readDoc<Workspace>(workspaceKey(first.id))).toEqual({ notes: firstNotes, folders: [] });
+    expect(await readDoc<Workspace>(workspaceKey(made.space.id))).toEqual({ notes: workNotes, folders: ["Work"] });
+  });
+
+  it("opens a space that has no record yet as an empty notebook, not an error", async () => {
+    await started();
+    const made = await createSpace("Empty");
+    if (made.status !== "created") throw new Error("the space was not made");
+    const switched = await switchSpace(made.space.id);
+    expect(switched.status).toBe("switched");
+    if (switched.status !== "switched") return;
+    expect(switched.notes).toEqual([]);
+    expect(switched.folders).toEqual([]);
+  });
+
+  it("refuses a deleted space and an id it does not have", async () => {
+    await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    await createSpace("Another");
+    await deleteSpace(made.space.id);
+    const deleted = await switchSpace(made.space.id);
+    expect(deleted.status).toBe("refused");
+    if (deleted.status === "refused") expect(deleted.reason).toMatch(/deleted list/);
+    expect((await switchSpace("11111111-2222-4333-8444-555555555555")).status).toBe("refused");
+  });
+
+  it("reports what the load had to repair instead of quietly shortening a note", async () => {
+    await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    // A stored note with no title cannot be created, but it is not a reason to drop the note either.
+    await writeDoc(workspaceKey(made.space.id), { notes: [{ id: "note0003", title: "", content: "kept", created: 1, updated: 1 }], folders: [] });
+    const switched = await switchSpace(made.space.id);
+    expect(switched.status).toBe("switched");
+    if (switched.status !== "switched") return;
+    expect(switched.notes).toHaveLength(1);
+    expect(switched.repairs.titles).toBeGreaterThan(0);
+  });
+});
+
+describe("the space a start should open", () => {
+  it("opens the remembered space", async () => {
+    const first = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    await store(made.space.id, [noteIn("note0009", "Work note")]);
+    await rememberSpace(made.space.id);
+
+    const current = await openCurrentSpace();
+    expect(current.status).toBe("ready");
+    if (current.status !== "ready") return;
+    expect(current.space.id).toBe(made.space.id);
+    expect(current.notes.map((note) => note.title)).toEqual(["Work note"]);
+    expect(current.index.spaces.map((space) => space.id)).toEqual([first.id, made.space.id]);
+  });
+
+  it("falls back to the first live space when the pointer names one that is gone", async () => {
+    const first = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    await createSpace("Another");
+    await rememberSpace(made.space.id);
+    await deleteSpace(made.space.id);
+    // Another tab deleted the space this one had open: the pointer still names it, and the next start has
+    // to open a notebook rather than refuse one.
+    await rememberSpace(made.space.id);
+
+    const current = await openCurrentSpace();
+    expect(current.status).toBe("ready");
+    if (current.status !== "ready") return;
+    expect(current.space.id).toBe(first.id);
+    // The stale pointer is a preference, not a reason to refuse a notebook.
+    expect((await readSettings()).settings.currentSpaceId).toBe(made.space.id);
+  });
+
+  it("falls back to the first live space for an id this device never had", async () => {
+    const first = await started();
+    await rememberSpace("11111111-2222-4333-8444-555555555555");
+    const current = await openCurrentSpace();
+    expect(current.status).toBe("ready");
+    if (current.status !== "ready") return;
+    expect(current.space.id).toBe(first.id);
+  });
+});
+
+describe("one space cannot see another", () => {
+  it("scopes search, tags, the trash and title resolution to the notebook that is loaded", async () => {
+    const first = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    // The same title and the same note id in both spaces: the two notebooks are separate containers, and
+    // nothing may resolve across them.
+    await store(first.id, [
+      noteIn("shared01", "Ideas", "# Ideas\n\nhome #home"),
+      noteIn("home0001", "Home only", "home body #home"),
+      noteIn("trash001", "Trashed here", "gone", { deletedAt: 5 }),
+    ]);
+    await store(made.space.id, [
+      noteIn("shared01", "Ideas", "# Ideas\n\nwork #work"),
+      noteIn("work0001", "Work only", "work body #work"),
+    ]);
+
+    const home = await loadSpace(first.id);
+    const work = await loadSpace(made.space.id);
+    if (home.status !== "loaded" || work.status !== "loaded") throw new Error("a space did not load");
+
+    expect(runSearch(home.notes, "work").map((note) => note.id)).toEqual([]);
+    expect(runSearch(work.notes, "home").map((note) => note.id)).toEqual([]);
+    expect(runSearch(home.notes, "body").map((note) => note.id).sort()).toEqual(["home0001"]);
+    expect(runSearch(work.notes, "body").map((note) => note.id).sort()).toEqual(["work0001"]);
+
+    expect(tagCounts(home.notes).map((tag) => tag.tag)).toEqual(["home"]);
+    expect(tagCounts(work.notes).map((tag) => tag.tag)).toEqual(["work"]);
+
+    expect(trashedNotes(home.notes).map((note) => note.id)).toEqual(["trash001"]);
+    expect(trashedNotes(work.notes)).toEqual([]);
+
+    // A title resolves inside its own space, to that space's note.
+    expect(findByTitle(home.notes, "Ideas")?.content).toContain("home");
+    expect(findByTitle(work.notes, "Ideas")?.content).toContain("work");
+  });
+
+  it("renders a link and an embed to another space's note as missing", async () => {
+    const first = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    await store(first.id, [noteIn("home0001", "Home only", "home body")]);
+    await store(made.space.id, [noteIn("work0001", "Work only", "work body"), noteIn("work0002", "Shared", "work shared")]);
+    await store(first.id, [noteIn("home0001", "Home only", "home body"), noteIn("home0002", "Shared", "home shared")]);
+
+    const home = await loadSpace(first.id);
+    if (home.status !== "loaded") throw new Error("the space did not load");
+
+    const html = renderMarkdown("See [[Work only]] and ![[Work only]] and [[Shared]]", home.notes);
+    // A link across spaces is drawn exactly like a link to a note nobody has written: missing.
+    expect(html).toContain('class="wikilink missing"');
+    expect(html).toContain("embed-missing");
+    // And a title that exists in both resolves to this space's note, never the other one's.
+    expect(html).toContain('data-wiki="Shared"');
+    expect(html).not.toContain("work shared");
   });
 });

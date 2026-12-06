@@ -22,8 +22,11 @@ export type StartupResult =
 /** A load keeps every stored record. The limit, an unusable id and a missing title are reasons not to
  *  create a note, not reasons to drop one that already exists: dropping here is silent, and the next
  *  autosave writes the shorter list over the stored document. What had to be repaired is reported so the
- *  app can say so instead of quietly changing what the person saved. */
-const loadNotes = (raw: unknown) => {
+ *  app can say so instead of quietly changing what the person saved.
+ *
+ *  Exported because a space is loaded through exactly this rule: switching to a space and starting on one
+ *  must not be two different readings of the same record (lib/spaces.ts). */
+export const loadStoredNotes = (raw: unknown): { notes: Note[]; repairs: NoteRepairs } => {
   const report = sanitizeNotesWithReport(raw, { repairBrokenRecords: true });
   return { notes: migrateBrand(report.notes), repairs: report.repairs };
 };
@@ -34,7 +37,7 @@ export async function decideStartup(deps: StartupDeps): Promise<StartupResult> {
     const outcome = await deps.migrate();
     if (outcome.status === "failed") migrationFailed = outcome.error;
     else if ("notes" in outcome && outcome.notes) {
-      return { status: "loaded", ...loadNotes(outcome.notes), folders: sanitizeFolders(outcome.folders) };
+      return { status: "loaded", ...loadStoredNotes(outcome.notes), folders: sanitizeFolders(outcome.folders) };
     }
   } catch (err) {
     migrationFailed = err instanceof Error ? err.message : String(err);
@@ -42,7 +45,7 @@ export async function decideStartup(deps: StartupDeps): Promise<StartupResult> {
 
   try {
     const doc = await deps.read();
-    if (doc) return { status: "loaded", ...loadNotes(doc.notes), folders: sanitizeFolders(doc.folders) };
+    if (doc) return { status: "loaded", ...loadStoredNotes(doc.notes), folders: sanitizeFolders(doc.folders) };
   } catch (err) {
     // the read failed: the store may hold anything, so nothing may be written over it
     const message = err instanceof Error ? err.message : String(err);

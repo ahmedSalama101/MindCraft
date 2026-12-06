@@ -24,6 +24,9 @@ import {
   workspaceKey,
 } from "./store";
 import type { Workspace } from "./store";
+import { type Note, type NoteRepairs, sanitizeFolders } from "./notes";
+import { loadStoredNotes } from "./startup";
+import { patchSettings, readSettings } from "./settings";
 
 export type Space = {
   id: string;
@@ -255,5 +258,322 @@ export async function ensureSpaces(now: number = Date.now()): Promise<EnsureSpac
     return { status: "ready", spaces, migrated, recovered };
   } catch (err) {
     return { status: "failed", error: describeStorageError(err), spaces, migrated, recovered };
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * The operations a surface calls.
+ *
+ * Every one of them changes the index inside one read-write transaction, so two tabs cannot both read
+ * the old list and write over each other's change, and a record that turns damaged between the read and
+ * the write aborts the transaction instead of rebuilding the index over a real list. They return a union
+ * rather than throwing, because a refusal is something the person has to read ("this is the only space",
+ * "that space is gone"), and a storage failure is a sentence the save banner already knows how to show.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** Long enough for a name a person recognises, short enough for a switcher row on a phone. Not truncated
+ *  silently: the name is cleaned on the way in, so what is stored is what the person typed. */
+export const MAX_SPACE_NAME = 60;
+
+/** A name as the index stores it: control characters out, runs of whitespace collapsed, trimmed, capped.
+ *  Empty means the name was not usable, and every caller refuses that instead of inventing one. */
+export function cleanSpaceName(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_SPACE_NAME);
+}
+
+/** A refusal is a sentence for the person; a failure is a storage problem the banner describes. They are
+ *  kept apart because the UI treats them differently: one is answered by doing something else, the other
+ *  by retrying or freeing space. */
+export type SpaceRefusal = { status: "refused"; reason: string };
+export type SpaceFailure = { status: "failed"; error: string };
+
+class NoIndex extends Error {
+  constructor() {
+    super("This device has no list of spaces yet, so nothing was changed. Reload the app to finish setting it up.");
+  }
+}
+
+class DamagedIndex extends Error {
+  constructor(problems: string[]) {
+    super(`The list of spaces on this device could not be read (${problems.join("; ")}), so nothing was changed.`);
+  }
+}
+
+class UnknownSpace extends Error {
+  constructor() {
+    super("That space is not on this device any more, so nothing was changed.");
+  }
+}
+
+class LastSpace extends Error {
+  constructor() {
+    super("This is the only space on the device, and MindCraft always keeps one. Create another space first.");
+  }
+}
+
+/** Refusals are the three errors above and nothing else; anything thrown by the store is a failure. */
+function refusal(err: unknown): SpaceRefusal | null {
+  if (err instanceof NoIndex || err instanceof DamagedIndex || err instanceof UnknownSpace || err instanceof LastSpace) {
+    return { status: "refused", reason: err.message };
+  }
+  return null;
+}
+
+/** The index, or a refusal that says why there is nothing to change. */
+async function indexNow(): Promise<SpacesIndex> {
+  const record = await readSpaces();
+  if (record.status === "absent") throw new NoIndex();
+  if (record.status === "invalid") throw new DamagedIndex(record.problems);
+  return record.index;
+}
+
+/** Reads, changes and writes the index in one transaction. The change runs against the record as it is at
+ *  that moment, not against the copy this tab read earlier. */
+function changeIndex(change: (index: SpacesIndex) => SpacesIndex): Promise<SpacesIndex> {
+  return updateDoc<SpacesIndex>(SPACES_KEY, (current) => {
+    if (current === null) throw new NoIndex();
+    const { index, problems } = validateSpaces(current);
+    if (!index) throw new DamagedIndex(problems);
+    return change(index);
+  });
+}
+
+export type SpaceList =
+  | { status: "ok"; live: Space[]; deleted: Space[] }
+  | { status: "absent" }
+  | { status: "invalid"; problems: string[] };
+
+/** What a switcher shows: the live spaces in the order they were made, and the deleted ones newest first.
+ *  `absent` is a device that has not started yet, and `invalid` is a list nobody can trust; they are kept
+ *  apart so a caller cannot draw an empty switcher over a real list. */
+export async function listSpaces(): Promise<SpaceList> {
+  const record = await readSpaces();
+  if (record.status !== "ok") return record;
+  return {
+    status: "ok",
+    live: liveSpaces(record.index.spaces),
+    deleted: record.index.spaces
+      .filter((space) => space.deletedAt !== undefined)
+      .sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0)),
+  };
+}
+
+export type CreateSpaceResult =
+  | { status: "created"; space: Space; spaces: Space[] }
+  | SpaceRefusal
+  | SpaceFailure;
+
+/** A new, empty space. Creating does not switch to it: which space the app is showing is the surface's
+ *  decision, and a create that also switched would move the person out of what they were writing. */
+export async function createSpace(name: string, now: number = Date.now()): Promise<CreateSpaceResult> {
+  const clean = cleanSpaceName(name);
+  if (!clean) return { status: "refused", reason: "A space needs a name." };
+  // Two spaces may share a name: a space is found by its id, and nothing in the app resolves a space by
+  // name the way a wiki link resolves a note by title. Refusing a duplicate would be a rule the person
+  // never asked for, and one they cannot see the reason for.
+  const space: Space = { id: newSpaceId(), name: clean, created: now };
+  try {
+    const index = await changeIndex((current) => indexOf([...current.spaces, space]));
+    return { status: "created", space, spaces: index.spaces };
+  } catch (err) {
+    return refusal(err) ?? { status: "failed", error: describeStorageError(err) };
+  }
+}
+
+export type RenameSpaceResult =
+  | { status: "renamed"; space: Space; spaces: Space[] }
+  | SpaceRefusal
+  | SpaceFailure;
+
+export async function renameSpace(id: string, name: string): Promise<RenameSpaceResult> {
+  const clean = cleanSpaceName(name);
+  if (!clean) return { status: "refused", reason: "A space needs a name." };
+  try {
+    const index = await changeIndex((current) => {
+      if (!current.spaces.some((space) => space.id === id)) throw new UnknownSpace();
+      return indexOf(current.spaces.map((space) => (space.id === id ? { ...space, name: clean } : space)));
+    });
+    const space = index.spaces.find((candidate) => candidate.id === id);
+    if (!space) throw new UnknownSpace();
+    return { status: "renamed", space, spaces: index.spaces };
+  } catch (err) {
+    return refusal(err) ?? { status: "failed", error: describeStorageError(err) };
+  }
+}
+
+export type DeleteSpaceResult =
+  | {
+      status: "deleted";
+      space: Space;
+      spaces: Space[];
+      /** The space the app should open next. The same as before unless the deleted one was current. */
+      currentSpaceId: string;
+      switched: boolean;
+      /** False when the delete committed but the pointer could not be written. Harmless: an unknown id
+       *  resolves to the first live space, so the next start opens the right notebook anyway. */
+      pointerSaved: boolean;
+    }
+  | SpaceRefusal
+  | SpaceFailure;
+
+/** Soft delete: the stamp goes on the index entry and the space's record is not read, written or touched.
+ *  Restoring clears the stamp and the notebook is exactly what it was, because nothing rewrote it. */
+export async function deleteSpace(id: string, now: number = Date.now()): Promise<DeleteSpaceResult> {
+  try {
+    const before = await indexNow();
+    const target = before.spaces.find((space) => space.id === id);
+    if (!target) throw new UnknownSpace();
+    const pointerBefore = await currentSpaceOf(before);
+    if (target.deletedAt !== undefined) {
+      // Deleting twice is the same delete. Saying so is friendlier than a refusal, and it must not move
+      // the deleted time: that stamp is what the restore list sorts by.
+      return { status: "deleted", space: target, spaces: before.spaces, currentSpaceId: pointerBefore, switched: false, pointerSaved: true };
+    }
+    if (liveSpaces(before.spaces).length <= 1) throw new LastSpace();
+    const index = await changeIndex((current) => {
+      const found = current.spaces.find((space) => space.id === id);
+      if (!found) throw new UnknownSpace();
+      if (found.deletedAt !== undefined) return current;
+      if (liveSpaces(current.spaces).length <= 1) throw new LastSpace();
+      return indexOf(current.spaces.map((space) => (space.id === id ? { ...found, deletedAt: now } : space)));
+    });
+    const space = index.spaces.find((candidate) => candidate.id === id) ?? { ...target, deletedAt: now };
+    const switched = pointerBefore === id;
+    const currentSpaceId = switched ? resolveSpaceId(index.spaces, undefined) : pointerBefore;
+    const pointerSaved = switched && currentSpaceId ? await rememberSpace(currentSpaceId) : true;
+    return { status: "deleted", space, spaces: index.spaces, currentSpaceId, switched, pointerSaved };
+  } catch (err) {
+    return refusal(err) ?? { status: "failed", error: describeStorageError(err) };
+  }
+}
+
+export type RestoreSpaceResult =
+  | { status: "restored"; space: Space; spaces: Space[] }
+  | SpaceRefusal
+  | SpaceFailure;
+
+/** Takes a space out of the deleted list. The record was never changed by the delete, so there is nothing
+ *  to rebuild; the stamp is the only difference. */
+export async function restoreSpace(id: string): Promise<RestoreSpaceResult> {
+  try {
+    const index = await changeIndex((current) => {
+      const found = current.spaces.find((space) => space.id === id);
+      if (!found) throw new UnknownSpace();
+      if (found.deletedAt === undefined) return current;
+      const { deletedAt: _gone, ...live } = found;
+      return indexOf(current.spaces.map((space) => (space.id === id ? live : space)));
+    });
+    const space = index.spaces.find((candidate) => candidate.id === id);
+    if (!space) throw new UnknownSpace();
+    return { status: "restored", space, spaces: index.spaces };
+  } catch (err) {
+    return refusal(err) ?? { status: "failed", error: describeStorageError(err) };
+  }
+}
+
+export type LoadedSpace = {
+  space: Space;
+  notes: Note[];
+  folders: string[];
+  /** What the load had to repair. A switch that quietly shortened a note is the failure this reports. */
+  repairs: NoteRepairs;
+};
+
+export type LoadSpaceResult = ({ status: "loaded" } & LoadedSpace) | SpaceRefusal | SpaceFailure;
+
+const emptyLoad = (space: Space): LoadedSpace => ({
+  space,
+  notes: [],
+  folders: [],
+  repairs: { beyondLimit: 0, ids: 0, titles: 0, duplicates: 0 },
+});
+
+/** One space's notebook, read through the same rule a start uses (lib/startup.ts), so opening a space and
+ *  starting on one cannot disagree about what the record says. A space whose record was never written is
+ *  an empty notebook, not an error: a space is created before anything is in it. */
+async function loadRecord(space: Space): Promise<LoadedSpace> {
+  const record = await readDoc<{ notes?: unknown; folders?: unknown }>(workspaceKey(space.id));
+  if (record === null) return emptyLoad(space);
+  const loaded = loadStoredNotes(record.notes);
+  return { space, notes: loaded.notes, folders: sanitizeFolders(record.folders), repairs: loaded.repairs };
+}
+
+export async function loadSpace(id: string): Promise<LoadSpaceResult> {
+  try {
+    const index = await indexNow();
+    const space = index.spaces.find((candidate) => candidate.id === id);
+    if (!space) return { status: "refused", reason: "That space is not on this device." };
+    if (space.deletedAt !== undefined) return { status: "refused", reason: "That space is in the deleted list. Restore it first." };
+    return { status: "loaded", ...(await loadRecord(space)) };
+  } catch (err) {
+    return refusal(err) ?? { status: "failed", error: describeStorageError(err) };
+  }
+}
+
+/** The id the app should open: the remembered one when it still names a live space, the first live space
+ *  otherwise. Never empty while the index lists a live space, and the index always does (the last one
+ *  cannot be deleted). */
+export async function currentSpaceOf(index: SpacesIndex): Promise<string> {
+  let wanted = "";
+  try {
+    wanted = (await readSettings()).settings.currentSpaceId;
+  } catch {
+    // A preferences record that cannot be read is not a reason to refuse a notebook.
+    wanted = "";
+  }
+  return resolveSpaceId(index.spaces, wanted);
+}
+
+/** Remembers the open space. Never throws: the pointer is a convenience, and a switch that opened the
+ *  right notebook is a success even if the device could not record which one it was. */
+export async function rememberSpace(id: string): Promise<boolean> {
+  try {
+    await patchSettings(() => ({ currentSpaceId: id }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type SwitchSpaceResult =
+  | ({ status: "switched"; remembered: boolean } & LoadedSpace)
+  | SpaceRefusal
+  | SpaceFailure;
+
+/** What a switch does in the data layer: load the other record, then remember it. Nothing is copied or
+ *  moved, so switching is a read and one preference write.
+ *
+ *  The surface owns the rest of the switch, and the order is not optional (ADR-0024): flush the write
+ *  queue and drop the autosave timer first, so a pending edit lands in the space that produced it; clear
+ *  the undo history, because its entries hold note ids and whole bodies from the space being left; close
+ *  the note that is open, because it is not in the array that is arriving. Only then replace the state. */
+export async function switchSpace(id: string): Promise<SwitchSpaceResult> {
+  const loaded = await loadSpace(id);
+  if (loaded.status !== "loaded") return loaded;
+  const remembered = await rememberSpace(id);
+  return { ...loaded, status: "switched", remembered };
+}
+
+export type CurrentSpaceResult =
+  | ({ status: "ready"; index: SpacesIndex } & LoadedSpace)
+  | SpaceRefusal
+  | SpaceFailure;
+
+/** The notebook a start should open, with the index it came from so the surface can draw the switcher in
+ *  the same breath. */
+export async function openCurrentSpace(): Promise<CurrentSpaceResult> {
+  try {
+    const index = await indexNow();
+    const id = await currentSpaceOf(index);
+    const space = index.spaces.find((candidate) => candidate.id === id);
+    if (!space) return { status: "refused", reason: "This device has no space to open." };
+    return { status: "ready", index, ...(await loadRecord(space)) };
+  } catch (err) {
+    return refusal(err) ?? { status: "failed", error: describeStorageError(err) };
   }
 }
