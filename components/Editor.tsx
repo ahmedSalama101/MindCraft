@@ -234,9 +234,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
 
   return (
     <div className="flex h-full flex-col bg-panel">
-      <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2 md:mx-auto md:w-full md:max-w-[var(--measure)] md:items-center md:border-b-0 md:px-0 md:pb-2 md:pt-5">
+      <header className="safe-t flex flex-wrap items-center gap-1 border-b border-line px-2 py-2 md:mx-auto md:w-full md:max-w-[var(--measure)] md:flex-nowrap md:items-center md:border-b-0 md:px-0 md:pb-2 md:pt-5">
         <button onClick={onBack} aria-label="Back" className="shrink-0 rounded-md px-2 py-2 active:bg-line md:hidden"><BackIcon size={20} /></button>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-full md:basis-0">
           <input
             value={title} dir="auto" aria-label="Note title" placeholder="Untitled"
             onChange={(e) => setTitle(e.target.value)}
