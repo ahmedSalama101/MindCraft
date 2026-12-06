@@ -245,14 +245,19 @@ export default function RescueSection({ failed }: { failed: boolean }): ReactNod
         {mode === "damaged" && (
           <>
             <p className="rounded-lg bg-panel p-3 text-sm" dir="auto">
-              The list of notebooks on this device could not be read. Nothing has been changed or deleted.
+              The notebook list is damaged, so MindCraft cannot tell which notebooks are on this device. Nothing has been changed or deleted.
             </p>
             {survey.index.problems.length > 0 && (
-              <ul className="list-disc space-y-0.5 ps-8 text-xs text-dim" dir="auto">
-                {survey.index.problems.map((problem) => (
-                  <li key={problem}>{problem}</li>
-                ))}
-              </ul>
+              // What the record said, in its own words, behind a click: the sentence above is what a person
+              // acts on, and the raw text is for anyone who wants to check the claim against the device.
+              <details className="ps-1 text-xs text-dim">
+                <summary className="cursor-pointer select-none">Details</summary>
+                <ul className="mt-1 list-disc space-y-0.5 ps-6" dir="auto">
+                  {survey.index.problems.map((problem) => (
+                    <li key={problem}>{problem}</li>
+                  ))}
+                </ul>
+              </details>
             )}
             <p className="text-sm">
               {survey.copies.length > 0

@@ -195,6 +195,10 @@ test("a damaged list: the notebooks can be downloaded, and the list rebuilt with
   await openSettings(page);
 
   await expect(page.getByRole("heading", { name: "Rescue" })).toBeVisible();
+  await expect(page.getByText(/The notebook list is damaged/)).toBeVisible();
+  // The record's own words are behind a click, not the first thing on screen.
+  await expect(page.getByText("spaces is not a list")).toBeHidden();
+  await page.getByText("Details", { exact: true }).click();
   await expect(page.getByText("spaces is not a list")).toBeVisible();
   await expect(page.getByText(/2 notebooks are still on this device/)).toBeVisible();
   // No choice is offered while the list is damaged: a choice is refused in that state.
