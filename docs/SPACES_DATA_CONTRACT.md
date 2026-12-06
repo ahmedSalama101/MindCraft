@@ -49,10 +49,25 @@ The rule for anything added later: if it would sync with a server it belongs to 
 describes how this device looks and behaves it belongs to the account. A setting that is about the
 content of a collection (a default folder for the daily note, say) goes in the space's own record.
 
-**Bookmarks do not exist in the app today.** There is no bookmark list, pinned note or saved view in
-the code. When one lands it is per space by construction only if its list is stored in the space's
-record; a separate store keyed by nothing would leak across spaces. That is a decision for whoever
-builds it, and it is written here so it is not discovered later.
+**Bookmarks are notes in a folder, so they are already per space.** The Bookmarks pane that lands with
+the design branch is `live.filter((note) => note.folder === "Bookmarks")` over the loaded notebook, and
+"Save a link" makes a note in that folder whose content starts with the URL. It keeps no list of its
+own. So the list is the space's note array, the folder is named by the space's own notes (the app's
+folder list is the space's stored folders plus the folders its notes name, `allFolders` in
+`components/App.tsx`), and the URL is that note's content: nothing has to move into the space record,
+and there is no bookmark data to migrate. The cost of the convention is that the pane is only as good
+as the folder name. Renaming or deleting the folder empties it, and a bookmark note moved out of the
+folder leaves the list. That is a surface question, not a data one, and `lib/spaces.test.ts` holds the
+isolation test.
+
+**Folder colours are the one exception, and it is a real one.** The design branch keeps
+`folderHues: Record<string, number>` in settings, keyed by folder name, because settings already travel
+in the backup. Folders are content, so by the rule above a folder's colour belongs to the space. Keyed
+by name in settings, a colour set on a folder in one space paints the folder of the same name in every
+other space, and changing it in one changes it everywhere, including that folder's nodes in the graph.
+No note is damaged and nothing is lost, so this is a colour that can be shared, but it is the boundary
+leaking and it should be decided rather than inherited. The fix is a `folderHues` map inside
+`workspace:<id>`, which is a change to the design branch's own storage and not to this one.
 
 ## 3. The API
 
@@ -225,6 +240,8 @@ Restore rules (`restoreSpacesBackup(parsed, { now, targetSpaceId })` in `lib/res
 - **Two spaces, one note id, one history.** Version logs are keyed `revisions:<noteId>`. Restoring the
   same note id into two spaces gives two notes that share one history. Stated in ADR-0024; the fix is a
   `revisions:<spaceId>:<noteId>` key, which orphans every existing log and needs its own migration.
+- **Folder colours are keyed by folder name in the settings record**, so one colour serves that folder
+  name in every space. Cosmetic, and the fix is a `folderHues` map inside `workspace:<id>`; see §2.
 - **A space delete frees no attachment bytes.** Bytes are shared and there is no reference counting. A
   purge is a separate, deliberate action and is not built.
 - **A permanent purge of a deleted space is not built.** Delete is soft; the record and its notes stay.

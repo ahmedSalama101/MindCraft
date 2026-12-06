@@ -698,4 +698,38 @@ describe("one space cannot see another", () => {
     expect(html).toContain('data-wiki="Shared"');
     expect(html).not.toContain("work shared");
   });
+
+  it("keeps bookmarks in their own space, because a bookmark is a note in a folder", async () => {
+    // The Bookmarks pane is `live.filter((note) => note.folder === "Bookmarks")` over the loaded notebook,
+    // and "Save a link" makes a note in that folder whose content starts with the URL. It keeps no list of
+    // its own, so the isolation is the note array's: a link saved in one space is not in the other's list.
+    const first = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    await store(first.id, [
+      noteIn("homebm01", "Reading list", "https://example.com/home", { folder: "Bookmarks" }),
+      noteIn("home0001", "Home only", "home body", { folder: "Personal" }),
+    ]);
+    await store(made.space.id, [
+      noteIn("workbm01", "Work reading", "https://example.com/work", { folder: "Bookmarks" }),
+      noteIn("work0001", "Work only", "work body", { folder: "Work stuff" }),
+    ]);
+
+    const home = await loadSpace(first.id);
+    const work = await loadSpace(made.space.id);
+    if (home.status !== "loaded" || work.status !== "loaded") throw new Error("a space did not load");
+
+    const bookmarksOf = (notes: Note[]) => notes.filter((note) => note.folder === "Bookmarks").map((note) => note.id);
+    expect(bookmarksOf(home.notes)).toEqual(["homebm01"]);
+    expect(bookmarksOf(work.notes)).toEqual(["workbm01"]);
+    // The app's folder list is the space's stored folders plus the folders its own notes name
+    // (`allFolders` in components/App.tsx), so the pane and the tree agree and neither can list the
+    // other space's folders.
+    const foldersOf = (notes: Note[], folders: string[]) =>
+      Array.from(new Set([...folders, ...notes.map((note) => note.folder).filter(Boolean)])).sort();
+    expect(foldersOf(home.notes, home.folders)).toEqual(["Bookmarks", "Personal"]);
+    expect(foldersOf(work.notes, work.folders)).toEqual(["Bookmarks", "Work stuff"]);
+    // And the link a bookmark points at is that note's content, so it cannot cross either.
+    expect(home.notes.find((note) => note.id === "homebm01")?.content).not.toContain("example.com/work");
+  });
 });
