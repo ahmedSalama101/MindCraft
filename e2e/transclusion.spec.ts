@@ -103,3 +103,57 @@ test("an embed inside a fenced code block is text, not an embed", async ({ page 
   await expect(page.locator(".embed")).toHaveCount(0);
   await expect(page.locator(".prose-md")).toContainText(`![[${target}]]`);
 });
+
+/**
+ * Direction is the part of an embed a screenshot cannot be trusted for, so it is read off the DOM as the
+ * browser computed it. An embed of an Arabic note inside an English one has to read right-to-left, and an
+ * embed of an English note inside an Arabic one has to read left-to-right; inheriting the host's direction
+ * gets both of those wrong.
+ */
+const direction = (page: import("@playwright/test").Page, selector: string) =>
+  page.locator(selector).first().evaluate((el) => getComputedStyle(el).direction);
+
+test("an embed of an Arabic note reads right-to-left inside an English note", async ({ page }) => {
+  await openApp(page);
+  const arabic = uniqueTitle("ملاحظة عربية");
+  await newNote(page, arabic, "# ملاحظة عربية\n\nهذا نص عربي داخل الملاحظة، وفيه كلمة English في المنتصف.\n");
+  const host = uniqueTitle("English host");
+  await newNote(page, host, `An English paragraph in the host note.\n\n![[${arabic}]]\n`);
+
+  await readMode(page);
+  expect(await direction(page, ".prose-md"), "the host is English").toBe("ltr");
+  expect(await direction(page, ".embed"), "the box follows the embedded note").toBe("rtl");
+  expect(await direction(page, ".embed-caption")).toBe("rtl");
+  expect(await direction(page, ".embed-body")).toBe("rtl");
+  expect(await direction(page, ".embed-body p"), "the embedded paragraph itself").toBe("rtl");
+});
+
+test("an embed of an English note reads left-to-right inside an Arabic note", async ({ page }) => {
+  await openApp(page);
+  const english = uniqueTitle("English embedded");
+  await newNote(page, english, "# English embedded\n\nThis paragraph is English.\n");
+  const host = uniqueTitle("مضيف عربي");
+  await newNote(page, host, `هذا نص عربي في الملاحظة المضيفة.\n\n![[${english}]]\n`);
+
+  await readMode(page);
+  expect(await direction(page, ".prose-md"), "the host is Arabic").toBe("rtl");
+  expect(await direction(page, ".embed")).toBe("ltr");
+  expect(await direction(page, ".embed-caption")).toBe("ltr");
+  expect(await direction(page, ".embed-body p")).toBe("ltr");
+});
+
+test("a nested embed follows its own note's language, not the outer embed's", async ({ page }) => {
+  await openApp(page);
+  const arabic = uniqueTitle("عربي متداخل");
+  await newNote(page, arabic, "# عربي متداخل\n\nنص عربي في الطبقة الثانية.\n");
+  const wrapper = uniqueTitle("English wrapper");
+  await newNote(page, wrapper, `English wrapper body.\n\n![[${arabic}]]\n`);
+  const host = uniqueTitle("English host nested");
+  await newNote(page, host, `English host.\n\n![[${wrapper}]]\n`);
+
+  await readMode(page);
+  const outer = page.locator(".embed").first();
+  expect(await outer.evaluate((el) => getComputedStyle(el).direction)).toBe("ltr");
+  const inner = outer.locator(".embed").first();
+  expect(await inner.evaluate((el) => getComputedStyle(el).direction), "the nested box follows the Arabic note").toBe("rtl");
+});

@@ -21,7 +21,12 @@ import { findByTitle, norm, type Note } from "./notes";
 export const EMBED_DEPTH = 2;
 
 /** Characters drawn from all embeds in one note, twice `LARGE_NOTE_CHARS`: past this the rest of the
- *  embeds are links, so a note cannot pull megabytes of other notes into its own DOM. */
+ *  embeds are links, so a note cannot pull megabytes of other notes into its own DOM.
+ *
+ *  It is counted per `renderMarkdown` call, and a note over `LARGE_NOTE_CHARS` is rendered in chunks, so
+ *  for such a note the ceiling is this much per chunk rather than this much in total. That is bounded -
+ *  chunks are at most 200,000 characters and each is one call - but it is larger than the constant reads,
+ *  and the honest statement is "400,000 per render, which is per chunk for a chunked note". */
 export const EMBED_BUDGET = 400_000;
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -84,11 +89,18 @@ export function sliceSection(content: string, heading: string): string | null {
  *  the editor's existing `[data-wiki]` handler opens the target; nothing new is wired for it. */
 function caption(title: string, heading: string | undefined, missing: boolean) {
   const shown = heading ? `${title}#${heading}` : title;
+  // No dir of its own: the caption is the box's first content, so the box's dir="auto" resolves from the
+  // title and the caption inherits it. Putting dir="auto" here as well would leave the box with no text of
+  // its own to resolve from, and it would compute ltr (measured in Chrome).
   return `<div class="embed-caption"><span class="wikilink${missing ? " missing" : ""}" role="link" tabindex="0" data-wiki="${esc(title)}">${esc(shown)}</span></div>`;
 }
 
+/** The box. `dir="auto"` is the point of it being here: an embed of an Arabic note in an English one has
+ *  to read right-to-left inside a left-to-right page, and the read container's direction is the host's.
+ *  Without it the Arabic is laid out as an LTR paragraph - left-aligned, full stop at the wrong end - and
+ *  the English inside an Arabic note is right-aligned the same way round. */
 function box(kind: string, inner: string) {
-  return `<div class="embed${kind ? ` ${kind}` : ""}">${inner}</div>`;
+  return `<div class="embed${kind ? ` ${kind}` : ""}" dir="auto">${inner}</div>`;
 }
 
 function linkHtml(title: string, heading: string | undefined, missing = false, label?: string) {
@@ -162,5 +174,8 @@ export function renderEmbed(embed: EmbedLink, notes: Note[], render: (text: stri
     chain.pop();
   }
   spent += body.length;
-  return box("", `${caption(target.title, heading, false)}${body}`);
+  // The body gets its own dir="auto" rather than inheriting the container's: the container's first strong
+  // character is the caption (the title), so a note whose title and body are in different scripts would
+  // otherwise lay its body out in the title's direction.
+  return box("", `${caption(target.title, heading, false)}<div class="embed-body" dir="auto">${body}</div>`);
 }

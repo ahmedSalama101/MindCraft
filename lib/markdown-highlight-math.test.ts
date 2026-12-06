@@ -285,7 +285,12 @@ describe("math: the sanitiser's one opening", () => {
   it("has a reviewed class list, and a formula's own vocabulary is the only thing let through by shape", () => {
     // The list is asserted so that widening it is a deliberate edit in the diff, not a side effect.
     expect([...ALLOWED_CLASSES].sort()).toEqual(
-      ["wikilink", "missing", "attach-img", "attach-missing", "math", "math-block", "math-error", "math-pending", ...TOKEN_CLASSES].sort(),
+      [
+        "wikilink", "missing", "attach-img", "attach-missing", "math", "math-block", "math-error", "math-pending",
+        // transclusion's own elements (ADR-0022)
+        "embed", "embed-caption", "embed-body", "embed-note", "embed-missing", "embed-circular", "embed-refused",
+        ...TOKEN_CLASSES,
+      ].sort(),
     );
     expect(MATH_CLASS.test("mfrac")).toBe(true);
     expect(MATH_CLASS.test("vlist-t2")).toBe(true);

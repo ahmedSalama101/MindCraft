@@ -256,8 +256,14 @@ const LANGUAGE_CLASS = /^language-[\w-]{1,30}$/;
 
 const TAGS = ["div", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "em", "strong", "del", "a", "span", "table", "thead", "tbody", "tr", "th", "td", "input", "img"];
 // `style` and the two aria attributes are here for one element only, the formula wrapper and KaTeX's own
-// spans inside it; the hook below removes them everywhere else.
-const ATTRS = ["href", "title", "class", "data-wiki", "type", "checked", "disabled", "align", "start", "role", "tabindex", "src", "alt", "download", "style", "aria-label", "aria-hidden"];
+// spans inside it; the hook below removes them everywhere else. `dir` is here for the embed elements, and
+// the hook is what keeps it there.
+const ATTRS = ["href", "title", "class", "data-wiki", "type", "checked", "disabled", "align", "start", "role", "tabindex", "src", "alt", "download", "style", "aria-label", "aria-hidden", "dir"];
+
+/** The only elements that may carry `dir`: the embed box, its caption and its body. `dir` is what lets an
+ *  Arabic note embedded in an English one read in its own direction, and nothing else in a rendered note
+ *  has a reason to set one. */
+const DIR_OK = /^(embed|embed-caption|embed-body)$/;
 
 let hooked = false;
 function hook() {
@@ -300,6 +306,9 @@ function hook() {
       el.setAttribute("type", "checkbox");
       el.setAttribute("disabled", "");
     }
+    // `dir` is allowed through only for the three embed elements that need it (see DIR_OK), so a direction
+    // cannot be set on anything else in a note.
+    if (el.hasAttribute("dir") && !Array.from(el.classList).some((c) => DIR_OK.test(c))) el.removeAttribute("dir");
     // data-* attributes are allowed through DOMPurify only so that the wiki link target and a formula's
     // pending LaTeX survive; every other one is removed.
     const isMathSpan = tag === "SPAN" && el.classList.contains("math");
@@ -444,6 +453,10 @@ export function renderMarkdown(content: string, notes: Note[]): string {
     const html = md.parse(content) as string;
     return DOMPurify.sanitize(html, {
       ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: true, ALLOW_ARIA_ATTR: true,
+      // `dir` is a value attribute, not a URL, but DOMPurify checks every allowed attribute's value against
+      // ALLOWED_URI_REGEXP and would drop "auto". Naming it here is what lets it through; the hook below is
+      // what keeps it on the three embed elements and nowhere else.
+      ADD_URI_SAFE_ATTR: ["dir"],
       ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|blob:)/i, FORBID_ATTR: ["id", "name"], FORBID_TAGS: ["style", "script", "form", "iframe", "svg", "math"],
     });
   } finally {

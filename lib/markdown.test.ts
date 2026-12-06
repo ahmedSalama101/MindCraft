@@ -340,6 +340,21 @@ describe("transclusion: ![[Target]]", () => {
     expect(html).toContain("![[Target]]");
   });
 
+  it("gives the embed its own direction, so the target's language decides it and not the host's", () => {
+    const arabic = mk({ id: "ar", title: "ملاحظة", content: "هذا نص عربي داخل الملاحظة.\n" });
+    const html = renderMarkdown("English host\n\n![[ملاحظة]]\n", [...EMBEDS, arabic]);
+    const root = new DOMParser().parseFromString(`<div id="r">${html}</div>`, "text/html").getElementById("r") as HTMLElement;
+    const box = root.querySelector(".embed") as HTMLElement;
+    expect(box.getAttribute("dir"), "the box resolves from its first content, the caption").toBe("auto");
+    expect(box.querySelector(".embed-body")?.getAttribute("dir"), "the body resolves from its own text").toBe("auto");
+    // The caption has no dir of its own on purpose: it inherits the box, which resolved from the title.
+    expect(box.querySelector(".embed-caption")?.hasAttribute("dir")).toBe(false);
+    // and nothing else in a rendered note may set one
+    for (const el of Array.from(root.querySelectorAll("[dir]"))) {
+      expect(el.className).toMatch(/embed/);
+    }
+  });
+
   it("keeps a task checkbox inside an embed inert", () => {
     const list = mk({ id: "l", title: "List", content: "- [ ] a task line\n" });
     const html = renderMarkdown("![[List]]", [...EMBEDS, list]);
