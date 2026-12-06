@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
-import { Note, backlinks, editableTitle, norm, safeFileName, withoutTitleHeading } from "@/lib/notes";
+import { Note, backlinks, editableTitle, norm, safeFileName, titleInHeader, withoutTitleHeading } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
 import { headingsIn } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
@@ -243,6 +243,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           the foot of the sheet, which is what made the note screen stop looking like the old one. */}
       <header className="safe-t flex items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-2)] pt-[max(var(--gap-5),var(--safe-top))] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0">
         <div className="min-w-0 flex-1">
+          {titleInHeader(mode, note.title, note.content) ? (
           <input
             value={title} dir="auto" aria-label="Note title" placeholder="Untitled"
             onChange={(e) => setTitle(e.target.value)}
@@ -250,6 +251,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
             className="title-display w-full min-w-[6rem] bg-transparent px-2 font-semibold outline-none md:px-0"
           />
+          ) : null}
           {/* The line under the title: where the note lives and when it last changed. Wide screens only -
               on a phone the title keeps the size it has today, and the phone's own pass gives it the rest. */}
           <div className="meta-line mt-1 flex items-center gap-2 px-2 md:px-0">

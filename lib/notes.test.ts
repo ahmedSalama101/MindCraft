@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adoptIncoming, backlinks, contentHash, editableTitle, findByTitle, IMPORTED_COPY_MARK, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
-  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, uid, uniqueTitle, withoutTitleHeading,
+  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, titleInBody, titleInHeader, uid, uniqueTitle, withoutTitleHeading,
   type Note,
 } from "./notes";
 import { linkTargets } from "./links";
@@ -483,4 +483,20 @@ describe("the body under a title", () => {
     expect(withoutTitleHeading("Shopping", "\uFEFF#  shopping \n\nmilk")).toBe("milk");
     expect(withoutTitleHeading("Untitled", "# Untitled\n\n")).toBe("");
   });
+});
+
+describe("the title renders exactly once", () => {
+  const cases = [
+    { name: "a source that starts with its own name", title: "Shopping", content: "# Shopping\n\nmilk" },
+    { name: "a source that starts with something else", title: "Shopping", content: "# Recipes\n\nmilk" },
+    { name: "a source with no heading at all", title: "Shopping", content: "milk" },
+  ];
+  for (const c of cases) {
+    for (const mode of ["list", "read", "edit"] as const) {
+      it(`${c.name}, in ${mode}`, () => {
+        const shown = Number(titleInHeader(mode, c.title, c.content)) + Number(titleInBody(mode, c.title, c.content));
+        expect(shown).toBe(1);
+      });
+    }
+  }
 });

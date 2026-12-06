@@ -1476,20 +1476,23 @@ export default function App() {
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
-              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="min-w-0 flex-1 rounded-md bg-panel px-2 py-1.5 outline-none" />
-              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
+              {/* The graph's filter row is on the same control scale as the sheets: one height for every
+                  control in the row, one radius, one horizontal rhythm, so it reads as the same app as the
+                  header above the list rather than as a toolbar that arrived from somewhere else. */}
+              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
+              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)]">
                 <option value="">All folders</option>
                 {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
-              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
+              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)]">
                 <option value="">All tags</option>
                 {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
               </select>
-              <button onClick={() => setOrphans(!orphans)} className={`rounded-md px-2 py-1.5 ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
+              <button onClick={() => setOrphans(!orphans)} className={`h-[var(--ctl-2)] rounded-lg px-[var(--gap-3)] ${orphans ? "bg-line text-accent" : "bg-[rgb(var(--sunken))] text-dim"}`}>No links</button>
               {/* The local graph: how many links out from the open note to draw. At the size this app
                   allows, the whole picture is a hairball, and the useful question is "what is around
                   this note". 0 keeps the whole notebook. */}
-              <label className="flex items-center gap-1 rounded-md bg-panel px-2 py-1.5 text-dim">
+              <label className="flex h-[var(--ctl-2)] items-center gap-[var(--gap-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)] text-dim">
                 <span>Depth</span>
                 <input
                   type="range"

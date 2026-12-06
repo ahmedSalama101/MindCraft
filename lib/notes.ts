@@ -47,6 +47,23 @@ export function withoutTitleHeading(title: string, content: string): string {
   return content.slice(m[0].length).replace(/^\s*\n/, "");
 }
 
+export type TitleSurface = "list" | "read" | "edit";
+
+/** The title renders exactly once on screen, on whichever surface is showing it. Read mode drops the
+ *  heading that repeats the name, so the header carries it; edit mode shows the source, and a source whose
+ *  first line is the note's own name carries the title itself, so the header drops it there instead. One
+ *  predicate, both modes, so the two can never disagree about who owns the name. */
+export function titleInHeader(mode: TitleSurface, title: string, content: string): boolean {
+  if (mode !== "edit") return true;
+  return withoutTitleHeading(title, content) === content;
+}
+
+/** The other half of the same rule: does the body itself show the title? Only in edit mode, and only when
+ *  the source's first line is the note's own name. */
+export function titleInBody(mode: TitleSurface, title: string, content: string): boolean {
+  return mode === "edit" && withoutTitleHeading(title, content) !== content;
+}
+
 export function snippet(content: string, q: string, len = 90) {
   const i = content.toLowerCase().indexOf(q.toLowerCase());
   const start = Math.max(0, i - 25);
