@@ -18,14 +18,17 @@ export const UNSPLIT = "unsplit";
 /** These caps are an upper bound on what the editor will try to split, not a promise about how long the
  *  split takes. They exist so a note that would be pathological falls back to source instead of hanging the
  *  tab; they do not bound the cost inside a frame, because the lexer's cost is shape-dependent and, for
- *  inline links, quadratic.
+ *  bracket shapes that are not wiki links, quadratic.
  *
- *  Measured worst cases at the caps, on the reviewer's machine and on this one (Node 22.23.5 in the repo's
- *  vitest; neither is a phone):
+ *  Measured cost of the worst shapes these caps exclude, and of the worst they allow, on the reviewer's
+ *  machine and on this one (Node 22.23.5 in the repo's vitest; neither is a phone). A row whose shape is
+ *  refused never reaches the lexer, so its number is what the cap is preventing:
  *
  *    shape                         at the cap                    reviewer      here
  *    4,000 "[" in a solid run      MAX_BRACKETS = 4,000          ~60 ms        16.00 ms
- *    4,000 inline links "]("       MAX_BRACKETS = 4,000         ~122.69 ms     12.64 ms at 2,000
+ *    4,000 inline links "]("       MAX_PLAIN_BRACKETS = 500     ~122.69 ms     12.64 ms at 2,000
+ *    4,000 lines of "[a]"          MAX_PLAIN_BRACKETS = 500      73.70 ms      --
+ *    2,000 lines of "[a][b]"       MAX_PLAIN_BRACKETS = 500      70.38 ms      --
  *    4,000 lines of "- a"          MAX_LINES = 4,000             21.03 ms      10.20 ms
  *    4,000 lines of prose          MAX_LINES = 4,000             --             5.47 ms
  *    2,000 wiki links              MAX_BRACKETS = 4,000          --             1.07 ms
@@ -36,12 +39,13 @@ export const UNSPLIT = "unsplit";
  *  A note of long lines hits MAX_LINES; a note of links or brackets hits the bracket cap.
  *
  *  A cap high enough for the notes this app is for - an index note with 2,000 wiki links costs 1.07 ms and
- *  must never be refused - is therefore too high to bound the worst shape. That is why the inline-link
- *  counter below exists: it targets the shape that actually blows up and leaves wiki links alone. */
+ *  must never be refused - is therefore too high to bound the worst shape. So there is a third counter, and
+ *  it counts one thing: "[" characters that are not part of a "[[" pair. A wiki-link note scores zero on it,
+ *  every other bracket shape scores its bracket count, and 500 is where that cost is still small. */
 
 /** The most lines a note may hold outside a fenced block before it is not split. Measured above: 4,000 list
  *  lines is 21.03 ms on the reviewer's machine and 10.20 ms here. Lines inside a fence are not counted - a
- *  2 KB note that is one fenced block with 2,000 blank lines inside it lexes in 0.16 ms - because a fence is
+ *  2 KB note that is one fenced block with 2,000 blank lines inside it lexes in 0.01 ms here, 0.16 ms on the reviewer's machine - because a fence is
  *  one token however many lines it holds. */
 export const MAX_LINES = 4_000;
 
@@ -49,11 +53,13 @@ export const MAX_LINES = 4_000;
  *  exists for. A lexing number, not the renderer's MAX_BRACKETS_PER_PARSE, which is about a full parse. */
 export const MAX_BRACKETS = 4_000;
 
-/** The most inline-link openers "](" a note may hold before it is not split. This is the shape whose cost is
- *  quadratic in the lexer: 500 is 1.39 ms here and 4.93 ms on the reviewer's machine, 1,000 is 13.66 ms
- *  there, 4,000 is 122.69 ms there. Capped where the cost is still small, and it leaves a wiki-link index
- *  note untouched, because "[[Note]]" has no "](" in it. */
-export const MAX_INLINE_LINKS = 500;
+/** The most "[" a note may hold that are not part of a "[[" pair, before it is not split. This is the shape
+ *  whose cost blows up, and the opener "](" is only one example of it: 4,000 lines of "[a]" is 73.70 ms and
+ *  2,000 lines of "[a][b]" is 70.38 ms on the reviewer's machine, neither of them holding a single "](". So
+ *  the counter is the bracket itself, with one character of lookback and one of lookahead: a "[" that neither
+ *  follows nor precedes another "[" counts, which makes a wiki-link note score zero (2,000 wiki links is
+ *  9.94 ms there) and every other bracket shape score its bracket count. */
+export const MAX_PLAIN_BRACKETS = 500;
 
 /** The most characters a note may hold before it is not split. A backstop, not the load-bearing bound: it has
  *  to stay above the 200,000-character single paragraph the plan requires live preview to open (one line,
@@ -69,20 +75,26 @@ const whole = (content: string): Block[] => [{ start: 0, end: content.length, ki
 /** One linear pass, no allocation, before any lexing: is this note too expensive to split at all?
  *
  *  Every bound here was measured, and the pass counts the shapes that cost: lines outside fences, "["
- *  characters, inline-link openers (the one shape whose cost is quadratic), and bytes as a backstop. Blank
- *  lines inside a fence are ignored, because a fence is one token and cheap however many blank lines it
- *  holds. */
+ *  characters, the "[" that are not part of a "[[" pair (the shape whose cost is quadratic), and bytes as a
+ *  backstop. Blank lines inside a fence are ignored, because a fence is one token and cheap however many
+ *  blank lines it holds. */
 function tooExpensive(content: string): boolean {
   if (content.length > MAX_CHARS) return true;
   let brackets = 0;
-  let inlineLinks = 0;
+  let plainBrackets = 0;
   let lines = 0;
   let inFence = false;
   let lineStart = true;
   for (let i = 0; i < content.length; i++) {
     const code = content.charCodeAt(i);
-    if (code === 91) brackets++;
-    else if (code === 93 && content.charCodeAt(i + 1) === 40) inlineLinks++;
+    // Fenced lines are one cheap token, so nothing inside a fence is counted: a code sample full of links
+    // or brackets must not refuse a note that lexes in a fraction of a millisecond.
+    if (!inFence && code === 91) {
+      brackets++;
+      // A "[" that is neither the second of a pair nor the first of one: the bracket shapes that cost are
+      // counted, and a wiki link, which is the shape this app is built on, is not.
+      if (content.charCodeAt(i - 1) !== 91 && content.charCodeAt(i + 1) !== 91) plainBrackets++;
+    }
     if (lineStart) {
       lineStart = false;
       const fence = fenceAt(content, i);
@@ -91,7 +103,7 @@ function tooExpensive(content: string): boolean {
     }
     if (code === 10) lineStart = true;
   }
-  return brackets > MAX_BRACKETS || inlineLinks > MAX_INLINE_LINKS || lines > MAX_LINES;
+  return brackets > MAX_BRACKETS || plainBrackets > MAX_PLAIN_BRACKETS || lines > MAX_LINES;
 }
 
 /** True when a line starting at `i` opens or closes a fence: three or more backticks or tildes. */

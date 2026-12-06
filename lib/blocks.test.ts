@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blocksOf, MAX_BLOCKS, MAX_BRACKETS, MAX_INLINE_LINKS, MAX_LINES, UNSPLIT } from "./blocks";
+import { blocksOf, MAX_BLOCKS, MAX_BRACKETS, MAX_LINES, MAX_PLAIN_BRACKETS, UNSPLIT } from "./blocks";
 import { MAX_BRACKETS_PER_PARSE, lexBlocks } from "./markdown";
 
 /**
@@ -180,7 +180,7 @@ describe("the budgets are checked before the work they bound", () => {
   });
 
   it("a fenced block full of blank lines is not refused", () => {
-    // 2,014 characters, 2,000 blank lines inside one fence, 0.16 ms to lex, three tokens. A blank-line count
+    // 2,014 characters, 2,000 blank lines inside one fence, 0.01 ms to lex here and 0.16 ms on the reviewer's machine, three tokens. A blank-line count
     // that does not skip fences refuses cheap input, which is the wrong refusal.
     const text = "```\n" + "\n".repeat(2000) + "```";
     const blocks = blocksOf(text);
@@ -219,23 +219,42 @@ describe("the budgets are checked before the work they bound", () => {
   });
 });
 
-describe("the inline-link cap, which targets the shape that actually blows up", () => {
-  it("allows one under and refuses one over, quickly", () => {
-    const allowed = "[a](b) ".repeat(MAX_INLINE_LINKS);
+describe("the plain-bracket cap, which counts brackets that are not wiki links", () => {
+  // The opener "](" was one example of the shape, not the shape: these three cost 70 to 74 ms on the
+  // reviewer's machine and only one of them contains "](".
+  for (const [name, line] of [["[a]", "[a]\n"], ["[a][b]", "[a][b]\n"], ["[a](b)", "[a](b)\n"]] as const) {
+    it(`refuses 4,000 lines of ${name}`, () => {
+      const text = line.repeat(4_000);
+      const started = performance.now();
+      const blocks = blocksOf(text);
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0].kind).toBe(UNSPLIT);
+      expect(performance.now() - started).toBeLessThan(20);
+    });
+  }
+
+  it("allows one under and refuses one over", () => {
+    const allowed = "[a]\n".repeat(MAX_PLAIN_BRACKETS);
     const blocks = blocksOf(allowed);
     expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
     expect(blocks.map((b) => allowed.slice(b.start, b.end)).join("")).toBe(allowed);
+    expect(blocksOf("[a]\n".repeat(MAX_PLAIN_BRACKETS + 1))[0].kind).toBe(UNSPLIT);
+  });
 
-    const started = performance.now();
-    const refused = blocksOf("[a](b) ".repeat(MAX_INLINE_LINKS + 1));
-    expect(refused).toHaveLength(1);
-    expect(refused[0].kind).toBe(UNSPLIT);
-    expect(performance.now() - started).toBeLessThan(20);
+  it("counts nothing inside a fence, which is one cheap token", () => {
+    // A code sample full of links or brackets must not refuse a note that lexes in a fraction of a
+    // millisecond: the lines counter already skips fenced lines, and the bracket counters do the same.
+    for (const body of ["[a](b)\n".repeat(600), "[".repeat(4_001)]) {
+      const text = "```\n" + body + "```";
+      const blocks = blocksOf(text);
+      expect(blocks.some((b) => b.kind === UNSPLIT), JSON.stringify(body.slice(0, 12))).toBe(false);
+      expect(blocks.map((b) => text.slice(b.start, b.end)).join("")).toBe(text);
+    }
   });
 
   it("leaves a wiki-link index note completely alone", () => {
-    // "[[Note]]" has no "](" in it, so the cap that guards inline links cannot touch the note this feature
-    // exists for: an index with 2,000 wiki links.
+    // A "[[" pair scores zero on this counter, so the note this feature exists for - an index with 2,000 wiki
+    // links - keeps its blocks whatever the cap is.
     const index = Array.from({ length: 2_000 }, (_, i) => `[[Note ${i}]]`).join(" ");
     const blocks = blocksOf(index);
     expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
