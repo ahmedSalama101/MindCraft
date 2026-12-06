@@ -58,6 +58,13 @@ const noteRows = (root: HTMLElement) =>
     // title, which is what a person reads first.
     (b.querySelector("span")?.textContent ?? b.textContent ?? "").trim(),
   );
+/** Switches the note to reading the way a person does: the bar's one mode control, which is named for the
+ *  surface it switches to. */
+const readMode = async (root: HTMLElement) => {
+  const button = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find((b) => (b.textContent ?? "").trim() === "Read");
+  if (!button) throw new Error("no Read control in the note's bar");
+  await act(async () => { button.click(); });
+};
 /** Types into a controlled input the way React hears it: the native setter, then an input event. */
 const typeInto = async (el: HTMLInputElement, text: string) => {
   await act(async () => {
@@ -147,7 +154,9 @@ describe("creating a note at the root", () => {
     await writeDoc(WORKSPACE_KEY, { notes: [note("Alpha", { content: "# Alpha\n\nsee [[Ghost note]]\n" })], folders: [] });
     await mount();
     await click(buttonWith(container, "Alpha"));
-    await click(buttonWith(container, "Read"));
+    // Reading is one of three surfaces now, picked from the note's own bar, so the test picks it the way a
+    // person does.
+    await readMode(container);
     const link = container.querySelector<HTMLElement>("[data-wiki]");
     expect(link, "the note should render its wiki link in Read").not.toBeNull();
     await click(link as HTMLElement);
