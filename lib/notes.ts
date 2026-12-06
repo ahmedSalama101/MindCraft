@@ -37,6 +37,44 @@ export function editableTitle(title: string, content: string): string {
   return DEFAULT_TITLE.test(title) && content === `# ${title}\n\n` ? "" : title;
 }
 
+/** A note is seeded with its title as the first heading, and the editor's header owns the title. Read mode
+ *  therefore drops that one heading - the one whose text is the note's own name - and nothing else: a `#
+ *  Something` further down, or a first heading that names something else, is the user's text and stays. */
+export function withoutTitleHeading(title: string, content: string): string {
+  const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*\r?\n/.exec(content);
+  if (!m) return content;
+  if (norm(m[1]) !== norm(title)) return content;
+  return content.slice(m[0].length).replace(/^\s*\n/, "");
+}
+
+/** The direction a piece of text reads in, decided by its first strong character. A note titled in Arabic
+ *  puts its meta line under the title's own edge; without this the title sits at the right of the sheet and
+ *  its date sits at the left, which reads as two unrelated lines. */
+export function textDirection(s: string): "rtl" | "ltr" {
+  const rtl = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.exec(s);
+  const ltr = /[A-Za-z\u00C0-\u024F]/.exec(s);
+  if (!rtl) return "ltr";
+  if (!ltr) return "rtl";
+  return rtl.index < ltr.index ? "rtl" : "ltr";
+}
+
+export type TitleSurface = "list" | "read" | "edit";
+
+/** The title renders exactly once on screen, on whichever surface is showing it. Read mode drops the
+ *  heading that repeats the name, so the header carries it; edit mode shows the source, and a source whose
+ *  first line is the note's own name carries the title itself, so the header drops it there instead. One
+ *  predicate, both modes, so the two can never disagree about who owns the name. */
+export function titleInHeader(mode: TitleSurface, title: string, content: string): boolean {
+  if (mode !== "edit") return true;
+  return withoutTitleHeading(title, content) === content;
+}
+
+/** The other half of the same rule: does the body itself show the title? Only in edit mode, and only when
+ *  the source's first line is the note's own name. */
+export function titleInBody(mode: TitleSurface, title: string, content: string): boolean {
+  return mode === "edit" && withoutTitleHeading(title, content) !== content;
+}
+
 export function snippet(content: string, q: string, len = 90) {
   const i = content.toLowerCase().indexOf(q.toLowerCase());
   const start = Math.max(0, i - 25);
@@ -56,7 +94,7 @@ Your notes live **on this device**. They work offline and nothing is uploaded.
 - Link notes with double brackets: [[Ideas]] or [[Ideas|an alias]]
 - Open a note's **Links** panel to see backlinks
 - Check the **Graph** tab to see how your notes connect
-- Use the search tab to find anything
+- Use the search field to find anything
 
 ## Markdown
 - [x] Headings, lists, tasks

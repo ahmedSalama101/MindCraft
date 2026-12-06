@@ -23,6 +23,7 @@
     "metrics:check": "node scripts/metrics.mjs --check"
   },
   "dependencies": {
+    "@radix-ui/react-dropdown-menu": "^2.2.2",
     "dompurify": "3.5.1",
     "katex": "0.19.1",
     "marked": "15.0.12",

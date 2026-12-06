@@ -31,7 +31,8 @@ if (typeof window.matchMedia !== "function") {
 
 const buttons = (root: HTMLElement) => Array.from(root.querySelectorAll("button"));
 const buttonWith = (root: HTMLElement, text: string) => {
-  const found = buttons(root).find((b) => (b.textContent ?? "").trim() === text);
+  // A row's text is its title and its preview line, so a row is matched by the title span it starts with.
+  const found = buttons(root).find((b) => ((b.querySelector("span")?.textContent ?? b.textContent) ?? "").trim() === text);
   if (!found) throw new Error(`no button reads "${text}"; the page reads: ${buttons(root).map((b) => (b.textContent ?? "").trim()).join(" | ")}`);
   return found;
 };
@@ -52,7 +53,11 @@ const buttonLabelled = (root: HTMLElement, label: string) => {
 };
 /** The sidebar's note rows: one per note, each carrying its title and nothing else. */
 const noteRows = (root: HTMLElement) =>
-  Array.from(root.querySelectorAll<HTMLButtonElement>('button[dir="auto"]')).map((b) => (b.textContent ?? "").trim());
+  Array.from(root.querySelectorAll<HTMLButtonElement>('button[dir="auto"]')).map((b) =>
+    // A row is a title and, since the preview line, a second span under it. The row is identified by the
+    // title, which is what a person reads first.
+    (b.querySelector("span")?.textContent ?? b.textContent ?? "").trim(),
+  );
 /** Types into a controlled input the way React hears it: the native setter, then an input event. */
 const typeInto = async (el: HTMLInputElement, text: string) => {
   await act(async () => {
@@ -62,6 +67,16 @@ const typeInto = async (el: HTMLInputElement, text: string) => {
   });
 };
 const click = async (el: Element) => { await act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }); };
+/** Creating a note the way these tests can drive it. The + is a Radix menu, which opens on pointerdown and
+ *  jsdom does not deliver one from a click, so creation goes through the palette - a real path a person
+ *  uses, and the one that stays reachable when the menu's plumbing changes. */
+const createFromPalette = async (root: HTMLElement) => {
+  await pressKey(document.body, "k");
+  const search = root.querySelector<HTMLInputElement>('input[placeholder="Search notes or run a command"]');
+  if (!search) throw new Error("the palette did not open");
+  await typeInto(search, "New note");
+  await click(paletteEntry(root, "New note", (t) => !t.startsWith("New note from template")));
+};
 const pressKey = async (target: EventTarget, key: string) => {
   await act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true })); });
 };
@@ -113,17 +128,17 @@ afterEach(async () => {
 });
 
 describe("creating a note at the root", () => {
-  it("makes a real note from the + Note button", async () => {
+  it("makes a real note from the palette, which is where the + menu's actions also live", async () => {
     await writeDoc(WORKSPACE_KEY, { notes: [], folders: [] });
     await mount();
-    await click(buttonLabelled(container, "New note"));
+    await createFromPalette(container);
     expect(noteRows(container)).toContain("Untitled");
   });
 
   it("makes a real note from the palette", async () => {
     await writeDoc(WORKSPACE_KEY, { notes: [], folders: [] });
     await mount();
-    await click(buttonLabelled(container, "Command palette"));
+    await pressKey(document.body, "k");
     await click(paletteEntry(container, "New note", (t) => !t.includes("template")));
     expect(noteRows(container)).toContain("Untitled");
   });
@@ -145,7 +160,7 @@ describe("creating a note at the root", () => {
       folders: ["Templates"],
     });
     await mount();
-    await click(buttonLabelled(container, "Command palette"));
+    await pressKey(document.body, "k");
     const search = container.querySelector<HTMLInputElement>('input[placeholder="Search notes or run a command"]');
     expect(search, "the palette should open with its search field").not.toBeNull();
     // The palette shows six commands before a query narrows them, so the template is reached by typing its
@@ -168,8 +183,8 @@ describe("one Cmd+Z is one step", () => {
   it("undoes exactly one of two creates when the key lands on the page", async () => {
     await writeDoc(WORKSPACE_KEY, { notes: [], folders: [] });
     await mount();
-    await click(buttonLabelled(container, "New note"));
-    await click(buttonLabelled(container, "New note"));
+    await createFromPalette(container);
+    await createFromPalette(container);
     expect(noteRows(container).length).toBe(2);
     await pressKey(document.body, "z");
     expect(noteRows(container).length).toBe(1);
@@ -178,8 +193,8 @@ describe("one Cmd+Z is one step", () => {
   it("leaves the app alone when the key lands in a text field, so the browser's own undo runs", async () => {
     await writeDoc(WORKSPACE_KEY, { notes: [], folders: [] });
     await mount();
-    await click(buttonLabelled(container, "New note"));
-    await click(buttonLabelled(container, "New note"));
+    await createFromPalette(container);
+    await createFromPalette(container);
     const textarea = container.querySelector("textarea");
     expect(textarea, "the editor should be open with a textarea").not.toBeNull();
     await pressKey(textarea as HTMLTextAreaElement, "z");

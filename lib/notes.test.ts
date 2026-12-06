@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adoptIncoming, backlinks, contentHash, editableTitle, findByTitle, IMPORTED_COPY_MARK, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
-  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, uid, uniqueTitle,
+  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, textDirection, titleInBody, titleInHeader, uid, uniqueTitle, withoutTitleHeading,
   type Note,
 } from "./notes";
 import { linkTargets } from "./links";
@@ -478,5 +478,43 @@ describe("what an import says about a collision", () => {
     expect(out.added).toHaveLength(0);
     expect(out.restored).toHaveLength(1);
     expect(out.restored[0].deletedAt).toBeUndefined();
+  });
+});
+
+describe("the body under a title", () => {
+  it("drops the heading that repeats the title, and only that one", () => {
+    expect(withoutTitleHeading("Shopping", "# Shopping\n\nmilk\n")).toBe("milk\n");
+    expect(withoutTitleHeading("Shopping", "# Shopping\r\n\r\nmilk")).toBe("milk");
+    expect(withoutTitleHeading("Shopping", "# Other\n\nmilk")).toBe("# Other\n\nmilk");
+    expect(withoutTitleHeading("Shopping", "milk\n\n# Shopping\n")).toBe("milk\n\n# Shopping\n");
+    expect(withoutTitleHeading("Shopping", "\uFEFF#  shopping \n\nmilk")).toBe("milk");
+    expect(withoutTitleHeading("Untitled", "# Untitled\n\n")).toBe("");
+  });
+});
+
+describe("the title renders exactly once", () => {
+  const cases = [
+    { name: "a source that starts with its own name", title: "Shopping", content: "# Shopping\n\nmilk" },
+    { name: "a source that starts with something else", title: "Shopping", content: "# Recipes\n\nmilk" },
+    { name: "a source with no heading at all", title: "Shopping", content: "milk" },
+  ];
+  for (const c of cases) {
+    for (const mode of ["list", "read", "edit"] as const) {
+      it(`${c.name}, in ${mode}`, () => {
+        const shown = Number(titleInHeader(mode, c.title, c.content)) + Number(titleInBody(mode, c.title, c.content));
+        expect(shown).toBe(1);
+      });
+    }
+  }
+});
+
+describe("the direction a title reads in", () => {
+  it("follows the first strong character", () => {
+    expect(textDirection("قائمة القراءة")).toBe("rtl");
+    expect(textDirection("Reading list")).toBe("ltr");
+    expect(textDirection("2026")).toBe("ltr");
+    expect(textDirection("Project قائمة")).toBe("ltr");
+    expect(textDirection("قائمة Project")).toBe("rtl");
+    expect(textDirection("")).toBe("ltr");
   });
 });
