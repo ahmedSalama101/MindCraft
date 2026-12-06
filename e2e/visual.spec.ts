@@ -62,6 +62,11 @@ async function seed(page: Page, theme: "dark" | "light", hotkeys?: Record<string
     });
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(["docs", "settings"], "readwrite");
+      // A device that holds only the fixture: the documents are cleared first, so the notebook below is the
+      // one the app starts on. Writing it beside a spaces index and a space record the app had already made
+      // would be two notebooks that disagree, which the migration refuses (correctly) and the screen would
+      // then photograph the starter notes instead of the fixture.
+      tx.objectStore("docs").clear();
       tx.objectStore("docs").put({ key: "workspace", value: workspace });
       // The theme is a saved choice, the way a person leaves it: the record the app reads on load.
       // A saved shortcut is a preference like the theme: the record a person's own rebinding writes, read on load.
@@ -116,10 +121,15 @@ const screens: Screen[] = [
     name: "notes-list-chord",
     hotkeys: { "palette.toggle": LONG_CHORD },
     show: async (page, size) => {
-      // The header chip for the command palette, carrying the longest label a person's own binding can give it.
-      // The chip is in the list header on both viewports, which is where it has to fit.
+      // The chip for the command palette, carrying the longest label a person's own binding can give it. It
+      // is drawn inside the search field, which is where it moved when the field replaced the header button.
+      // The chip is hidden below the md breakpoint, so the phone picture is the list with the field and no
+      // chip: the shortcut is a keyboard affordance and a phone has no keyboard to show it on.
       if (size === "phone") await goToSection(page, "Notes");
-      await expect(page.getByRole("button", { name: "Command palette", exact: true })).toHaveText("Shift Alt Cmd/Ctrl K");
+      await expect(page.getByRole("textbox", { name: "Search notes" })).toBeVisible();
+      if (size === "desktop") {
+        await expect(page.locator("kbd", { hasText: "Shift Alt Cmd/Ctrl K" }), "the field carries the chord").toBeVisible();
+      }
       await expect(page.getByRole("button", { name: /^Welcome to MindCraft/ })).toBeVisible();
     },
   },

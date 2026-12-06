@@ -48,16 +48,30 @@ export async function readWorkspace(page: Page): Promise<StoredWorkspace> {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
-    try {
-      return await new Promise<StoredWorkspace>((resolve, reject) => {
+    /** One document, in a transaction of its own: an IndexedDB transaction commits as soon as it is idle,
+     *  so a second read on the same one can find it already finished. */
+    const read = (key: string) =>
+      new Promise<unknown>((resolve, reject) => {
         const tx = db.transaction("docs", "readonly");
-        const get = tx.objectStore("docs").get("workspace");
-        get.onsuccess = () => {
-          const value = (get.result as { value?: StoredWorkspace } | undefined)?.value;
-          resolve(value ?? { notes: [], folders: [] });
-        };
+        const get = tx.objectStore("docs").get(key);
+        get.onsuccess = () => resolve((get.result as { value?: unknown } | undefined)?.value);
         get.onerror = () => reject(get.error);
       });
+    try {
+      // The notebook a build with spaces writes is the open space's own record; the `workspace` key is only
+      // the mirror an older build reads, written ten seconds behind the save. The space is the one the
+      // pointer names, and the first live one when there is no pointer - the same rule the app opens on.
+      const index = (await read("spaces")) as { spaces?: { id: string; deletedAt?: number }[] } | null;
+      const live = (index?.spaces ?? []).filter((space) => space.deletedAt === undefined);
+      let value: StoredWorkspace | undefined;
+      if (live.length > 0) {
+        const prefs = (await read("prefs")) as { currentSpaceId?: string } | null;
+        const space = live.find((candidate) => candidate.id === prefs?.currentSpaceId) ?? live[0];
+        value = (await read(`workspace:${space.id}`)) as StoredWorkspace | undefined;
+      }
+      // No index yet: a device the app has not started on, where the old key is all there is.
+      if (!value) value = (await read("workspace")) as StoredWorkspace | undefined;
+      return value ?? { notes: [], folders: [] };
     } finally {
       db.close();
     }
