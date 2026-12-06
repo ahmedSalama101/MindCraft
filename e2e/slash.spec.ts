@@ -20,20 +20,20 @@ test.describe("the slash menu", () => {
     await page.keyboard.press("Control+End");
     await body.type("/head");
 
-    // Filtered to the headings, with what each one inserts beside it.
+    // Filtered to the headings, with what each one inserts beside it. The menu offers all six, so the
+    // first row is the first level and it inserts exactly one hash.
     const menu = page.getByRole("listbox", { name: "Insert" });
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("option")).toHaveCount(2);
-    await expect(menu.getByRole("option").first()).toContainText("Heading");
-    await expect(menu.getByRole("option").first()).toContainText("## ");
+    await expect(menu.getByRole("option")).toHaveCount(6);
+    await expect(menu.getByRole("option").first()).toHaveText("Heading 1# ");
 
     await page.keyboard.press("Enter");
     await expect(menu).toHaveCount(0);
     // The query is gone, the prefix is in its place, and the caret is after it.
-    await expect(body).toHaveValue(/## $/);
+    await expect(body).toHaveValue(/# $/);
     await waitForWorkspace(
       page,
-      (workspace) => workspace.notes.some((note) => note.title === title && note.content.endsWith("## ")),
+      (workspace) => workspace.notes.some((note) => note.title === title && note.content.endsWith("# ")),
       "the heading prefix in the note",
     );
     expect((await readWorkspace(page)).notes.find((n) => n.title === title)?.content, "no /head left behind").not.toContain("/head");
