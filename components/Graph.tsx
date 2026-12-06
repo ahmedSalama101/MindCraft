@@ -118,7 +118,7 @@ export default function Graph({
     // once per theme change rather than once per frame. Hard-coded hex here was a second palette: it did
     // not move when the theme did, and the violet it painted is not in the brand system at all.
     let themed: string | null = null;
-    let colours = { edge: "", node: "", leaf: "", active: "", label: "" };
+    let colours = { edge: "", node: "", leaf: "", active: "", label: "", bg: "" };
     const palette = () => {
       const key = document.documentElement.className;
       if (key === themed) return colours;
@@ -131,6 +131,7 @@ export default function Graph({
         leaf: rgb("--dim"),
         active: rgb("--accent"),
         label: rgb("--ink"),
+        bg: rgb("--bg"),
       };
       return colours;
     };
@@ -174,10 +175,14 @@ export default function Graph({
       }
       const openNode = nodes.find((n) => n.id === active);
       if (openNode) {
+        // The ring says "you are here" and nothing else, so it takes as little of the node as it can: 1.5px,
+        // sitting on the fill rather than 3px outside it with a gap. At 2.5px with a 3px offset the gold fill
+        // was a small disc inside a blue circle and the open note read blue, which is the opposite of what
+        // the folder colour is for.
         ctx.strokeStyle = c.active;
-        ctx.lineWidth = 2.5 / v.zoom;
+        ctx.lineWidth = 1.5 / v.zoom;
         ctx.beginPath();
-        ctx.arc(openNode.x, openNode.y, 6 + Math.min(8, openNode.deg * 1.5) + 3 / v.zoom, 0, Math.PI * 2);
+        ctx.arc(openNode.x, openNode.y, 6 + Math.min(8, openNode.deg * 1.5) + 0.9 / v.zoom, 0, Math.PI * 2);
         ctx.stroke();
         ctx.lineWidth = 1;
       }
@@ -186,12 +191,23 @@ export default function Graph({
       ctx.font = `${12 / v.zoom}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.fillStyle = c.label;
+      // A label sits outside the node, which puts it in the path of the edges: an edge crossing a title
+      // struck through the letters. A halo in the canvas colour masks the line under the text instead, and
+      // costs one extra stroke per label. It scales with the font so it stays a few pixels at any zoom.
+      ctx.strokeStyle = c.bg;
+      ctx.lineWidth = 3.5 / v.zoom;
+      ctx.lineJoin = "round";
+      ctx.miterLimit = 2;
       for (const n of nodes) {
         if (v.zoom < 0.45 && nodes.length > 150 && n.id !== active) continue;
         if (!labelled.has(n.id) && n.id !== active) continue;
         const r = 6 + Math.min(8, n.deg * 1.5);
-        ctx.fillText(n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title, n.x, n.y + r + 13 / v.zoom);
+        const text = n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title;
+        const ty = n.y + r + 13 / v.zoom;
+        ctx.strokeText(text, n.x, ty);
+        ctx.fillText(text, n.x, ty);
       }
+      ctx.lineWidth = 1;
     }
 
     const frame = () => {
