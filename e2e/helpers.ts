@@ -236,25 +236,25 @@ export async function newNote(
 ): Promise<void> {
   if (!(await newNoteButton(page).isVisible())) await page.getByRole("button", { name: "Back to notes", exact: true }).click();
   await createNote(page);
-  // SETUP ONLY: the redesign hides the title field behind a matching H1. Use its
-  // actual Rename action to prepare named fixtures. This is NOT the intended new-note
-  // flow, which notes.spec.ts exercises separately and must not route through here.
+  // SETUP ONLY. Clear the generated H1, explicitly Rename, then enter fixture text.
+  // This preserves fixtures whose first heading intentionally differs from their name.
+  // The direct new-note naming regression does not use this helper.
   const body = page.getByPlaceholder(/Start writing/);
-  await expect(body).toBeVisible();
+  await body.fill("");
+  await waitForWorkspace(page, (w) => w.notes.some((n) => n.content === ""), "empty fixture before explicit Rename");
+  const stored = (await readWorkspace(page)).notes.find((n) => n.content === "")!;
   await page.getByRole("button", { name: "Back to notes", exact: true }).click();
-  const row = noteRow(page, "Untitled");
-  if (scriptedPages.has(page)) setupTitles.set(page, title);
-  else page.once("dialog", (dialog) => void dialog.accept(title));
-  await row.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Rename…", exact: true }).click();
-  await noteRow(page, title).click();
+  if (stored.title !== title) {
+    if (scriptedPages.has(page)) setupTitles.set(page, title);
+    else page.once("dialog", (dialog) => void dialog.accept(title));
+    await noteRow(page, stored.title).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Rename…", exact: true }).click();
+  }
   if (options.expectRow !== false) await expect(noteRow(page, title)).toBeVisible();
+  await noteRow(page, title).click();
   await body.fill(content);
-  await waitForWorkspace(
-    page,
-    (workspace) => workspace.notes.some((note) => note.title === title && note.content === content),
-    `note "${title}" with the text it was given`,
-  );
+  await waitForWorkspace(page, (workspace) => workspace.notes.some((note) => note.title === title && note.content === content), `fixture "${title}" with its exact body`);
+
 }
 
 export async function openNote(page: Page, title: string): Promise<Locator> {

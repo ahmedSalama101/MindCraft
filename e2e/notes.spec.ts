@@ -46,6 +46,19 @@ test.describe("notes", () => {
     expect((await readWorkspace(page)).notes.find((n) => n.content.includes(title))?.title).toBe(title);
   });
 
+  test("an explicit list rename stays named after reopening the editor", async ({ page }) => {
+    const title = uniqueTitle("Explicit rename");
+    await newNote(page, title, "A body without a title heading.\n");
+    await reloadApp(page);
+    const body = await openNote(page, title);
+    await expect(page.getByLabel("Note title")).toHaveValue(title);
+    await body.press("End");
+    await body.pressSequentially("More words.");
+    await waitForWorkspace(page, (w) => w.notes.some((n) => n.title === title && n.content.includes("More words.")), "the explicit name remains while typing");
+    await reloadApp(page);
+    await expect(noteRow(page, title)).toBeVisible();
+  });
+
   test("a created note reaches the device and survives a reload", async ({ page }) => {
     const title = uniqueTitle("Created note");
     const content = `# ${title}\n\nwritten by the browser suite\n`;
