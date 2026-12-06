@@ -125,7 +125,7 @@ describe("a stored mode that arrives after the editor is mounted", () => {
   const props = (n: Note) => ({
     note: n, notes: [n], folders: [], history: [], onRestoreVersion: () => {}, onChange: () => {},
     onApplyEdit: async () => ({ ok: true }), onRename: () => {}, onOpenTitle: () => {}, onOpen: () => {},
-    onDelete: () => {}, onBack: () => {}, cfg, onSetup: () => {}, onAttach: () => {},
+    onDelete: () => {}, onBack: () => {}, cfg, onSetup: () => {}, onAttach: async () => null,
   });
 
   it("takes the stored mode instead of the default", async () => {
