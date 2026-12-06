@@ -1,4 +1,5 @@
-import { maskNonProse, norm, scanLinks } from "./links";
+import { maskNonProse, norm } from "./links";
+import { preparedLibrary, preparedNote } from "./link-cache";
 import { findByTitle, type Note } from "./notes";
 
 /** One link the note makes, and the note it lands on if there is one. A target with no note is not an
@@ -13,11 +14,10 @@ export type OutboundLink = { title: string; note: Note | null };
 export function outboundLinks(notes: readonly Note[], note: Note): OutboundLink[] {
   const seen = new Set<string>();
   const out: OutboundLink[] = [];
-  for (const link of scanLinks(note.content)) {
-    const key = norm(link.target);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push({ title: link.target, note: findByTitle(notes as Note[], link.target) ?? null });
+  for (const link of preparedNote(note).links) {
+    if (!link.key || seen.has(link.key)) continue;
+    seen.add(link.key);
+    out.push({ title: link.raw, note: findByTitle(notes as Note[], link.raw) ?? null });
   }
   return out;
 }
@@ -39,24 +39,34 @@ export function outboundLinks(notes: readonly Note[], note: Note): OutboundLink[
 export function unlinkedMentions(notes: readonly Note[], note: Note, limit = 20): Note[] {
   const title = norm(note.title);
   if (title.length < 2) return [];
+  const pattern = mentionPattern(title);
+  const prepared = preparedLibrary(notes);
   const out: Note[] = [];
-  for (const other of notes) {
+  for (let i = 0; i < notes.length; i++) {
+    const other = notes[i];
     if (other.id === note.id) continue;
-    const { masked } = maskNonProse(other.content, { blankCodeSpans: true });
-    const chars = masked.split("");
-    for (const link of scanLinks(other.content)) {
-      for (let i = link.start; i < link.end && i < chars.length; i++) chars[i] = " ";
-    }
-    if (mentions(chars.join(""), title)) out.push(other);
+    // A note too large to keep its masked text falls back to masking it here, once.
+    const text = prepared[i].mentions ?? maskedText(other);
+    if (pattern.test(text)) out.push(other);
   }
   return out.sort((a, b) => a.title.localeCompare(b.title)).slice(0, limit);
+}
+
+/** The masked text of one note, for the notes the cache refuses to hold. */
+function maskedText(note: Note): string {
+  return maskNonProse(note.content, { blankCodeSpans: true }).masked;
 }
 
 /** Whether `text` says `title` as words, not as part of a longer word: "Reading list" is mentioned by
  *  "see the reading list", and not by "reading lists". */
 function mentions(text: string, title: string): boolean {
+  return mentionPattern(title).test(text);
+}
+
+/** The same rule as a pattern, built once per call instead of once per note. */
+function mentionPattern(title: string): RegExp {
   const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
   const before = /^[a-z0-9]/i.test(title) ? "(?<![a-z0-9])" : "";
   const after = /[a-z0-9]$/i.test(title) ? "(?![a-z0-9])" : "";
-  return new RegExp(`${before}${escaped}${after}`, "i").test(text);
+  return new RegExp(`${before}${escaped}${after}`, "i");
 }
