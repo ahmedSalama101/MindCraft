@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { blocksOf, MAX_BLOCKS } from "./blocks";
-import { MAX_BRACKETS_PER_PARSE } from "./markdown";
+import { blocksOf, MAX_BLOCKS, UNSPLIT } from "./blocks";
+import { MAX_BRACKETS_PER_PARSE, lexBlocks } from "./markdown";
 
 /**
  * The block split is the seam live preview splices text through: the active block's textarea holds
@@ -21,6 +21,9 @@ const CORPUS: { name: string; text: string }[] = [
   { name: "a note that is only a fence", text: "```\nonly code\n```" },
   { name: "a fence with no closing marker", text: "```js\nstill open" },
   { name: "CRLF line endings", text: "one\r\n\r\ntwo\r\n\r\n- three\r\n" },
+  { name: "CRLF with a fence", text: "before\r\n\r\n```js\r\nconst a = 1;\r\n\r\nconst b = 2;\r\n```\r\n\r\nafter" },
+  { name: "old-Mac CR line endings", text: "one\rtwo\r\rthree" },
+  { name: "display math", text: "before\n\n$$\nE=mc^2\n$$\n\nafter" },
   { name: "Arabic with embedded Latin and digits", text: "مرحبا بالعالم 123 and English\n\nسطر ثانٍ مع 42 رقمًا" },
   { name: "a wikilink and a transclusion", text: "See [[Ideas]] here.\n\n![[attach:abc123]]\n\n- [[Reading list|books]]" },
   { name: "leading and trailing whitespace", text: "\n\n  indented start\n\nend  \n\n" },
@@ -41,6 +44,14 @@ describe("blocksOf", () => {
       }
       expect(at, `the last block ends at the end of the note (${name})`).toBe(text.length);
       expect(blocks.map((b) => text.slice(b.start, b.end)).join("")).toBe(text);
+      // Tiling is guaranteed by construction, so on its own it proves only that no character was dropped.
+      // These two say the boundaries are the parser's: one block per token, and each block's text is that
+      // token's raw (compared on the normalised copy, because the lexer normalises line endings).
+      const raws = lexBlocks(text.replace(/\r\n?/g, "\n")).map((t) => t.raw ?? "").filter((r) => r.length > 0);
+      expect(blocks.length, `one block per token (${name})`).toBe(raws.length);
+      blocks.forEach((b, i) => {
+        expect(text.slice(b.start, b.end).replace(/\r\n?/g, "\n"), `block ${i} is its token's raw (${name})`).toBe(raws[i]);
+      });
     });
   }
 
@@ -55,9 +66,10 @@ describe("blocksOf", () => {
     expect(text.slice(fence!.start, fence!.end)).toBe("```js\nconst a = 1;\n\nconst b = 2;\n```");
   });
 
-  it("a block whose text starts with ![[ is a single block", () => {
-    // Transclusion (B) renders one block per embed, so an embed must not be split into an image token and
-    // the rest of the line: the block is the unit a person edits and the unit an embed replaces.
+  it("an embed alone in its paragraph is one block", () => {
+    // What transclusion (B) can rely on: an embed on its own is a block of its own. An embed sharing a
+    // paragraph with text is not - "![[Note]] more" is one paragraph block - and transclusion will render
+    // inline inside that block rather than replacing it.
     const text = "![[attach:abc123]]\n\ntext after";
     const first = blocksOf(text)[0];
     expect(text.slice(first.start, first.end)).toBe("![[attach:abc123]]");
@@ -78,14 +90,17 @@ describe("blocksOf on a note it cannot split", () => {
     const text = "[".repeat(MAX_BRACKETS_PER_PARSE + 1) + "x";
     const blocks = blocksOf(text);
     expect(blocks).toHaveLength(1);
-    expect(blocks[0]).toEqual({ start: 0, end: text.length, kind: "text" });
+    expect(blocks[0]).toEqual({ start: 0, end: text.length, kind: UNSPLIT });
   });
 
-  it("a note with more blocks than the editor can render is one block", () => {
+  it("a note with more blank-line separators than the cap allows is refused before it is lexed", () => {
     const text = "para\n\n".repeat(MAX_BLOCKS + 1);
+    const started = performance.now();
     const blocks = blocksOf(text);
     expect(blocks).toHaveLength(1);
-    expect(blocks[0]).toEqual({ start: 0, end: text.length, kind: "text" });
+    expect(blocks[0]).toEqual({ start: 0, end: text.length, kind: UNSPLIT });
+    // The point of the pre-check: the cost the cap exists to bound must not be paid and then thrown away.
+    expect(performance.now() - started).toBeLessThan(20);
   });
 
   it("the fallback still tiles the note", () => {
