@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle } from "./helpers";
+import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, seedNote, uniqueTitle } from "./helpers";
 
 /** A real 1x1 PNG, not four bytes with a PNG signature: the reader has only drawn the picture if the
  *  browser decoded it, and a broken file also produces an <img>. */
@@ -197,6 +197,33 @@ test.describe("writing island", () => {
     await page.getByRole("button", { name: "Read", exact: true }).click();
     await expect(tools).toHaveCount(0);
     await expect(page.getByRole("menu", { name: "Heading level" })).toHaveCount(0);
+  });
+
+  test("an image inserted at the very end of the note leaves the caret after the reference", async ({ page }) => {
+    // The case nine out of ten people hit: someone writing at the end of a note adds a picture. The note
+    // ends with the reference and a line ending, and a line ending is a unit of its own that no caret can
+    // live in, so the caret has to be clamped to the last block that can hold one.
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Island end");
+    await seedNote(page, title, `# ${title} before`);
+    const body = await openNote(page, title);
+    const tools = page.getByRole("toolbar", { name: "Formatting" });
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    const toLive = page.getByRole("button", { name: "Live preview", exact: true });
+    if (await toLive.isVisible().catch(() => false)) await toLive.click();
+    else await page.keyboard.press("Escape");
+    await body.click();
+    await page.keyboard.press("ControlOrMeta+End");
+    const chooserPromise = page.waitForEvent("filechooser");
+    await tools.getByRole("button", { name: "Image", exact: true }).click();
+    await (await chooserPromise).setFiles({ name: "end.png", mimeType: "image/png", buffer: PNG });
+    const noteText = async () => (await readWorkspace(page)).notes.find((n) => n.title === title)?.content ?? "";
+    await expect.poll(noteText, { message: "the reference is in the note" }).toMatch(/!\[\]\(attach:[A-Za-z0-9_-]+\)/);
+    await page.keyboard.type(" after");
+    await expect
+      .poll(noteText, { message: "typing after an insert at the end lands after the picture" })
+      .toMatch(/!\[\]\(attach:[A-Za-z0-9_-]+\)\n after/);
   });
 
   test("the Image tool attaches a picture, and the reader draws it", async ({ page }) => {
