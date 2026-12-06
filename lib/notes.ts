@@ -1,4 +1,5 @@
 import { linkTargets, norm, renameLinks } from "./links";
+import { indexableText } from "./index-text";
 import { NOTE_CONTENT_LIMIT } from "./limits";
 
 export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
@@ -40,11 +41,19 @@ export function editableTitle(title: string, content: string): string {
 /** A note is seeded with its title as the first heading, and the editor's header owns the title. Read mode
  *  therefore drops that one heading - the one whose text is the note's own name - and nothing else: a `#
  *  Something` further down, or a first heading that names something else, is the user's text and stays. */
-export function withoutTitleHeading(title: string, content: string): string {
+export function stripTitleHeading(title: string, content: string): { body: string; removed: number } {
   const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*\r?\n/.exec(content);
-  if (!m) return content;
-  if (norm(m[1]) !== norm(title)) return content;
-  return content.slice(m[0].length).replace(/^\s*\n/, "");
+  if (!m) return { body: content, removed: 0 };
+  if (norm(m[1]) !== norm(title)) return { body: content, removed: 0 };
+  const body = content.slice(m[0].length).replace(/^\s*\n/, "");
+  // The body is a suffix of the content, so what the cut took is the difference. A caller that maps an
+  // offset measured in the body back into the note adds this; recomputing it from the match above would be a
+  // second copy of the rule, and the two copies drift the first time the rule changes.
+  return { body, removed: content.length - body.length };
+}
+
+export function withoutTitleHeading(title: string, content: string): string {
+  return stripTitleHeading(title, content).body;
 }
 
 /** The direction a piece of text reads in, decided by its first strong character. A note titled in Arabic
@@ -76,9 +85,15 @@ export function titleInBody(mode: TitleSurface, title: string, content: string):
 }
 
 export function snippet(content: string, q: string, len = 90) {
+  // Cut from the indexable text, not the raw note: a snippet that quoted a `%%comment%%` would show what
+  // the note hides, and one that started inside the frontmatter block would show a property as body text.
+  // The mask keeps every offset, so the words a person sees are still the note's own.
+  content = indexableText(content);
   const i = content.toLowerCase().indexOf(q.toLowerCase());
   const start = Math.max(0, i - 25);
-  return (i < 0 ? content.slice(0, len) : content.slice(start, start + len)).replace(/\s+/g, " ");
+  // Trimmed, because the mask leaves spaces where a frontmatter block or a comment was, and a row that
+  // begins with a screenful of blank space says nothing about the note.
+  return (i < 0 ? content.slice(0, len) : content.slice(start, start + len)).replace(/\s+/g, " ").trim();
 }
 
 export const WELCOME: Omit<Note, "id" | "created" | "updated">[] = [

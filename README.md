@@ -48,6 +48,7 @@ The honest table. "Backend only" means the code and its tests exist in `services
 | --- | --- |
 | Notes, folders, `[[wiki links]]`, backlinks, rename updates links | Exists in the app |
 | Tags with counts and filtering | Exists in the app |
+| Callouts, frontmatter properties, footnotes, `==highlight==`, block references, `%%comments%%` | Exists in the app (ADR-0026) |
 | Search with `tag:`, `path:` and quoted phrases | Exists in the app |
 | Graph view with filters (title, folder, tag, orphans) | Exists in the app |
 | Attachments and images stored on the device | Exists in the app |

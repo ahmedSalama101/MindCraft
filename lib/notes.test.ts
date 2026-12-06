@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adoptIncoming, backlinks, contentHash, editableTitle, findByTitle, IMPORTED_COPY_MARK, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
-  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, textDirection, titleInBody, titleInHeader, uid, uniqueTitle, withoutTitleHeading,
+  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, stripTitleHeading, textDirection, titleInBody, titleInHeader, uid, uniqueTitle, withoutTitleHeading,
   type Note,
 } from "./notes";
 import { linkTargets } from "./links";
@@ -489,6 +489,19 @@ describe("the body under a title", () => {
     expect(withoutTitleHeading("Shopping", "milk\n\n# Shopping\n")).toBe("milk\n\n# Shopping\n");
     expect(withoutTitleHeading("Shopping", "\uFEFF#  shopping \n\nmilk")).toBe("milk");
     expect(withoutTitleHeading("Untitled", "# Untitled\n\n")).toBe("");
+    // The length the cut took is what puts a task box's marker offset back into the note: a body offset plus
+    // what was removed is the note offset, and the box would flip the wrong characters without it.
+    for (const [title, content] of [
+      ["Shopping", "# Shopping\n\nmilk\n"],
+      ["Shopping", "# Shopping\r\n\r\nmilk"],
+      ["Shopping", "\uFEFF#  shopping \n\n- [ ] milk"],
+      ["Shopping", "# Other\n\nmilk"],
+      ["Untitled", "# Untitled\n\n"],
+    ] as const) {
+      const cut = stripTitleHeading(title, content);
+      expect(cut.body).toBe(withoutTitleHeading(title, content));
+      expect(content.slice(cut.removed)).toBe(cut.body);
+    }
   });
 });
 

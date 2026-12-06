@@ -1,11 +1,13 @@
 "use client";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
-import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInBody, titleInHeader, withoutTitleHeading } from "@/lib/notes";
+import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInBody, titleInHeader, stripTitleHeading } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
 import { headingsIn } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
+import { scrollToHeading } from "@/lib/anchors";
+import { toggleTaskAt } from "@/lib/tasks";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
@@ -257,14 +259,36 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // carries the fallback button.
   // Read mode draws the body without its title heading: the header above it already says the title, and two
   // large copies of one name was the note looking like two notes. Edit mode keeps the raw line, because that
-  // is the text the user is editing.
-  const body = useMemo(() => withoutTitleHeading(note.title, note.content), [note.title, note.content]);
+  // is the text the user is editing. The cut is measured, not recomputed: a task box carries the offset of
+  // its own marker in the note, so an offset taken in the body has to move back by what the cut removed.
+  const { body, removed } = useMemo(() => stripTitleHeading(note.title, note.content), [note.title, note.content]);
   const chunks = useMemo(() => renderChunks(body), [body]);
+  // Where each part starts in the note. A task checkbox carries the offset of its own marker, so a part
+  // that numbered from its first character would point the click at the wrong marker.
+  const chunkStarts = useMemo(() => {
+    const starts: number[] = [];
+    for (let i = 0, at = 0; i < chunks.length; i++) {
+      starts.push(at);
+      at += chunks[i].length;
+    }
+    return starts;
+  }, [chunks]);
   const [shownCount, showAtLeast] = useProgressiveChunks(chunks.length, note.id);
   const html = useMemo(
-    () => (mode === "read" ? chunks.slice(0, shownCount).map((c) => renderMarkdown(c, notes)).join("") : ""),
-    [mode, chunks, shownCount, notes],
+    () =>
+      mode === "read"
+        ? chunks
+            .slice(0, shownCount)
+            .map((c, i) => renderMarkdown(c, notes, { charOffset: removed + chunkStarts[i], tasks: "live" }))
+            .join("")
+        : "",
+    [mode, chunks, chunkStarts, removed, shownCount, notes],
   );
+  /** The reading container, which is what a heading link scrolls and what a task click edits through. */
+  const readRef = useRef<HTMLDivElement>(null);
+  /** A heading named by a link to another note. The note has to be on screen before there is anything to
+   *  scroll to, so the jump waits for the next render of the container. */
+  const pendingHeading = useRef<string | null>(null);
 
   // [[ autocomplete
   const before = note.content.slice(0, sel);

@@ -49,16 +49,34 @@ export type SlashItem = {
 };
 
 export const SLASH_ITEMS: SlashItem[] = [
+  // Every heading level, because only two of the six could be written from the menu at all.
+  { id: "title", label: "Heading 1", hint: "# ", keywords: "h1 title top", insert: { kind: "line", prefix: "# " } },
   { id: "heading", label: "Heading", hint: "## ", keywords: "h2 title section", insert: { kind: "line", prefix: "## " } },
   { id: "subheading", label: "Subheading", hint: "### ", keywords: "h3 section", insert: { kind: "line", prefix: "### " } },
+  { id: "h4", label: "Heading 4", hint: "#### ", keywords: "h4", insert: { kind: "line", prefix: "#### " } },
+  { id: "h5", label: "Heading 5", hint: "##### ", keywords: "h5", insert: { kind: "line", prefix: "##### " } },
+  { id: "h6", label: "Heading 6", hint: "###### ", keywords: "h6", insert: { kind: "line", prefix: "###### " } },
   { id: "bullet", label: "Bullet list", hint: "- ", keywords: "ul unordered point", insert: { kind: "line", prefix: "- " } },
   { id: "number", label: "Numbered list", hint: "1. ", keywords: "ol ordered step", insert: { kind: "line", prefix: "1. " } },
   { id: "task", label: "Task", hint: "- [ ] ", keywords: "todo checkbox check", insert: { kind: "line", prefix: "- [ ] " } },
   { id: "quote", label: "Quote", hint: "> ", keywords: "blockquote cite", insert: { kind: "line", prefix: "> " } },
+  // A callout is written as a blockquote whose first line names the type; the caret lands after the
+  // marker so the title can be typed straight away, and the body line is already there to write on.
+  { id: "callout", label: "Callout", hint: "> [!note]", keywords: "admonition note warning tip info danger box", insert: { kind: "block", text: "> [!note] \n> ", caretOffset: 10 } },
   { id: "code", label: "Code block", hint: "```", keywords: "fence snippet", insert: { kind: "block", text: "```\n\n```", caretOffset: 4 } },
+  { id: "math", label: "Math", hint: "$ $", keywords: "formula latex inline equation", insert: { kind: "wrap", left: "$", right: "$", placeholder: "x^2" } },
+  { id: "mathblock", label: "Math block", hint: "$$", keywords: "formula latex display equation", insert: { kind: "block", text: "$$\n\n$$", caretOffset: 3 } },
   { id: "table", label: "Table", hint: "2 x 2", keywords: "grid rows columns", insert: { kind: "block", text: "| | |\n| --- | --- |\n| | |", caretOffset: 2 } },
   { id: "divider", label: "Divider", hint: "---", keywords: "rule line horizontal", insert: { kind: "block", text: "---", caretOffset: 3 } },
+  { id: "highlight", label: "Highlight", hint: "== ==", keywords: "mark marker", insert: { kind: "wrap", left: "==", right: "==", placeholder: "highlight" } },
+  { id: "strike", label: "Strikethrough", hint: "~~ ~~", keywords: "strike delete crossed out", insert: { kind: "wrap", left: "~~", right: "~~", placeholder: "strike" } },
   { id: "link", label: "Link to a note", hint: "[[ ]]", keywords: "wiki internal", insert: { kind: "wrap", left: "[[", right: "]]" } },
+  { id: "embed", label: "Embed a note", hint: "![[ ]]", keywords: "transclusion include", insert: { kind: "wrap", left: "![[", right: "]]" } },
+  // The attachment id is what makes an image render at all, so the caret lands inside `attach:` where the
+  // id goes rather than offering an image tag that cannot show anything.
+  { id: "image", label: "Image", hint: "![](attach:)", keywords: "picture photo attachment", insert: { kind: "wrap", left: "![](attach:", right: ")" } },
+  { id: "footnote", label: "Footnote", hint: "[^1]", keywords: "reference note cite", insert: { kind: "wrap", left: "[^", right: "]", placeholder: "1" } },
+  { id: "blockref", label: "Block reference", hint: "((id))", keywords: "block link anchor", insert: { kind: "wrap", left: "((", right: "))", placeholder: "id" } },
   { id: "bold", label: "Bold", hint: "** **", keywords: "strong", insert: { kind: "wrap", left: "**", right: "**", placeholder: "bold" } },
   { id: "italic", label: "Italic", hint: "* *", keywords: "em", insert: { kind: "wrap", left: "*", right: "*", placeholder: "italic" } },
 ];

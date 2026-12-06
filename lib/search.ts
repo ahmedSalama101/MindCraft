@@ -1,5 +1,6 @@
 import { Note, norm } from "./notes";
 import { tagsIn } from "./tags";
+import { indexableText } from "./index-text";
 
 export type Query = { words: string[]; exact: string[]; tags: string[]; paths: string[] };
 
@@ -61,7 +62,10 @@ export function runSearch(notes: Note[], q: string): Note[] {
   const p = parseQuery(q);
   if (!p.words.length && !p.exact.length && !p.tags.length && !p.paths.length) return [];
   return notes.filter((n) => {
-    const title = norm(n.title), body = n.content.toLowerCase(), folder = n.folder.toLowerCase();
+    // The body is the note without its frontmatter block and without its comments: a property value is
+    // metadata, not prose, and a comment is text the note deliberately hides (ADR-0026). Both masks keep
+    // the note's length, so nothing else about the match changes.
+    const title = norm(n.title), body = indexableText(n.content).toLowerCase(), folder = n.folder.toLowerCase();
     if (p.tags.length && !p.tags.every((t) => tagsIn(n.content).includes(t))) return false;
     // The query keeps a path's case so a person sees what they typed; the comparison is the part that
     // does not care about case, because a folder in the tree and a name typed into a search box are the
