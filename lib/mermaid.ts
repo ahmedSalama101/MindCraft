@@ -67,6 +67,13 @@ export function mermaidTheme(isLight: boolean): "dark" | "default" {
   return isLight ? "default" : "dark";
 }
 
+/** The one colour the library's own theme gets wrong here: an edge label is drawn on its own background
+ *  chip, which the dark theme leaves light, so "yes" on an arrow reads as a stray light box on a dark
+ *  sheet. It is the sunken field of the theme in use (app/globals.css), so the chip sits on the sheet. */
+export function mermaidThemeVariables(isLight: boolean): Record<string, string> {
+  return { edgeLabelBackground: isLight ? "#F5F4F0" : "#1B1E24" };
+}
+
 /** The SVG without the `<style>` element mermaid put in it, and that element's rules on their own. */
 export function stripDiagramStyle(svg: string): { svg: string; css: string } {
   const doc = new DOMParser().parseFromString(svg, "text/html");
@@ -127,6 +134,7 @@ export async function renderDiagram(source: string, isLight: boolean, id: string
     startOnLoad: false,
     securityLevel: "strict",
     theme,
+    themeVariables: mermaidThemeVariables(isLight),
     // A source mermaid cannot parse is this app's error to show, in this app's words: it must not draw its
     // own error diagram into the page and then throw as well.
     suppressErrorRendering: true,
