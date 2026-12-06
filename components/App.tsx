@@ -46,6 +46,25 @@ import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
 import NoteMenu, { type NoteMenuItem } from "./NoteMenu";
+
+/** The preview line under a row's title: the note's text with headings and fences stripped, cut to 96
+ *  characters. Cached per note object. Notes are replaced rather than mutated, so an identity hit is a
+ *  fresh answer, and a list of a few thousand rows stops running four regular expressions over every
+ *  note each time it is rebuilt. */
+const previewCache = new WeakMap<Note, string>();
+const previewOf = (n: Note) => {
+  const hit = previewCache.get(n);
+  if (hit !== undefined) return hit;
+  const text = n.content
+    .replace(/^#{1,6}\s.*$/gm, "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[*_`>#[\]]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 96);
+  previewCache.set(n, text);
+  return text;
+};
 import { NoteResultRow } from "./NoteResultRow";
 import type { MenuVia } from "./useRowMenu";
 import { createSession } from "@/lib/commands/session";
@@ -1145,10 +1164,10 @@ export default function App() {
   };
 
   const activeFolder = live.find((n) => n.id === activeId)?.folder ?? "";
-  const previewOf = (content: string) =>
-    content.replace(/^#{1,6}\s.*$/gm, "").replace(/```[\s\S]*?```/g, " ").replace(/[*_`>#[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 96);
-
-  const tree = (
+  /** The tree is built only when it is on screen. It used to be built on every render, including the
+   *  renders a keystroke in the search field causes, and the results pane is what shows while there is a
+   *  query - so every letter typed paid for a list nobody was looking at. */
+  const tree = () => (
     <div className="flex-1 overflow-auto px-2 pb-4">
       {(() => {
         const loose = live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title));
@@ -1162,7 +1181,7 @@ export default function App() {
               </span>
               <span className="text-[10px] text-dim">{loose.length}</span>
             </div>
-            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n.content)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })()}
@@ -1185,7 +1204,7 @@ export default function App() {
                 <span className="text-[10px] text-dim">{items.length}</span>
               </span>
             </div>
-            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n.content)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })}
@@ -1214,7 +1233,7 @@ export default function App() {
       {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
       {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
     </div>
-  ) : tree;
+  ) : null;
 
   /** What is in the field, shown in place of the tree while there is a query. */
   const resultsPane = (
@@ -1453,7 +1472,7 @@ export default function App() {
               ))}
             </div>
         </div>
-        {tab === "bookmarks" ? bookmarksPane : <div className="flex min-h-0 flex-1 flex-col">{q ? resultsPane : <>{filteredTree}{tagsPane}</>}</div>}
+        {tab === "bookmarks" ? bookmarksPane : <div className="flex min-h-0 flex-1 flex-col">{q ? resultsPane : <>{tagFilter ? filteredTree : tree()}{tagsPane}</>}</div>}
         <div className="mt-auto flex items-center justify-between border-t border-line px-[var(--gap-4)] py-[var(--gap-1)] text-xs text-dim">
           <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Trash ({trashed.length})</button>
           <button onClick={() => setTab("settings")} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Settings</button>
