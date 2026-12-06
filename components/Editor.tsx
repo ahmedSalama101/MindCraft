@@ -110,22 +110,37 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   useEffect(() => {
     const el = readRef.current;
     if (!el || mode !== "read") return;
-    // After the frame, not during it: a block the browser skipped reports the estimate rather than a
-    // height until it has been drawn, so measuring in the same commit measures the guess.
     // Two frames: the first lets the browser lay the note out, the second runs after it has drawn the
     // blocks near the top of it, which is when their heights are real.
     let inner = 0;
     const frame = requestAnimationFrame(() => {
       inner = requestAnimationFrame(() => {
-      let sum = 0;
-      let n = 0;
-      for (const child of Array.from(el.children).slice(0, 12)) {
-        const h = (child as HTMLElement).getBoundingClientRect().height;
-        if (h > 0) { sum += h; n += 1; }
-      }
-      if (!n) return;
-      const estimate = Math.min(600, Math.max(24, Math.round(sum / n)));
-      el.style.setProperty("--read-block-h", `${estimate}px`);
+        const kids = Array.from(el.children) as HTMLElement[];
+        const byTag = new Map<string, { sum: number; n: number }>();
+        let total = 0;
+        let totalN = 0;
+        // The first screenful is read from the top, so it is never skipped: a block that is on screen when
+        // the note opens must be its real height, or the note moves under the reader as it is drawn.
+        const windowHeight = el.clientHeight;
+        const base = el.getBoundingClientRect().top;
+        for (const kid of kids) {
+          const h = kid.getBoundingClientRect().height;
+          if (h <= 0) continue;
+          const top = kid.getBoundingClientRect().top - base;
+          if (top < windowHeight) kid.style.contentVisibility = "visible";
+          total += h;
+          totalN += 1;
+          const tag = kid.tagName.toLowerCase();
+          const slot = byTag.get(tag) ?? { sum: 0, n: 0 };
+          slot.sum += h;
+          slot.n += 1;
+          byTag.set(tag, slot);
+        }
+        if (!totalN) return;
+        el.style.setProperty("--read-block-h", `${Math.min(600, Math.max(24, Math.round(total / totalN)))}px`);
+        for (const [tag, slot] of byTag) {
+          el.style.setProperty(`--read-h-${tag}`, `${Math.min(600, Math.max(16, Math.round(slot.sum / slot.n)))}px`);
+        }
       });
     });
     return () => { cancelAnimationFrame(frame); cancelAnimationFrame(inner); };

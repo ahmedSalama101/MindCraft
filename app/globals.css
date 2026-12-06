@@ -213,6 +213,15 @@ body :focus-visible {
    with `auto` keeps the height it last measured, so the scrollbar does not change as blocks arrive.
    5em is the estimate only for a block that has never been drawn: about three lines at the body size. */
 .prose-md.read-blocks > * { content-visibility: auto; contain-intrinsic-size: auto var(--read-block-h, 5em); }
+/* A code block is not the height of a paragraph, so each kind carries its own estimate. Editor.tsx fills
+   these from blocks of the same kind that are already on screen. */
+.prose-md.read-blocks > p { contain-intrinsic-size: auto var(--read-h-p, var(--read-block-h, 5em)); }
+.prose-md.read-blocks > pre { contain-intrinsic-size: auto var(--read-h-pre, var(--read-block-h, 5em)); }
+.prose-md.read-blocks > li { contain-intrinsic-size: auto var(--read-h-li, var(--read-block-h, 5em)); }
+.prose-md.read-blocks > blockquote { contain-intrinsic-size: auto var(--read-h-blockquote, var(--read-block-h, 5em)); }
+.prose-md.read-blocks > h1 { contain-intrinsic-size: auto var(--read-h-h1, var(--read-block-h, 5em)); }
+.prose-md.read-blocks > h2 { contain-intrinsic-size: auto var(--read-h-h2, var(--read-block-h, 5em)); }
+.prose-md.read-blocks > h3 { contain-intrinsic-size: auto var(--read-h-h3, var(--read-block-h, 5em)); }
 .prose-md h1 { font-size: 1.75rem; font-weight: 700; margin: 1.2rem 0 .6rem; }
 .prose-md h2 { font-size: 1.4rem; font-weight: 700; margin: 1.1rem 0 .5rem; }
 .prose-md h3 { font-size: 1.2rem; font-weight: 600; margin: 1rem 0 .4rem; }
