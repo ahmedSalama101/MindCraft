@@ -198,19 +198,6 @@ function NumberGlyph() {
   );
 }
 
-/** Share: an arrow leaving a tray, in the same 20 box and the same single stroke as the rest of the
- *  family - not a rounded square with a plus, which is what it replaced. */
-function ShareGlyph() {
-  return (
-    <Glyph>
-      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
-        <path d="M10 2.9v9.3M6.7 6.2 10 2.9l3.3 3.3" {...STROKE} />
-        <path d="M5.3 9.7H3.7v7.4h12.6V9.7h-1.6" {...STROKE} />
-      </svg>
-    </Glyph>
-  );
-}
-
 /** A letter, drawn as a letter: bold, italic and headings are read as letters everywhere. It sits in the
  *  same 20x20 box as the drawn marks so the row has one optical line. */
 function LetterGlyph({ children, nudge = 0 }: { children: React.ReactNode; nudge?: number }) {
@@ -413,15 +400,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     syncTitleFromHeading(content);
     if (caret !== undefined) pendingSelection.current = { start: caret, end: caretEnd ?? caret };
   };
-  // Share is a sheet, not a second row of icons: the row stays seven. A link to a note would need a
-  // route that opens a note by id and this app has none, so the sheet carries the note's text and its
-  // .md file, and the phone's own share sheet only where the browser has one.
-  const [share, setShare] = useState(false);
+  // Copying the note as Markdown lives in the More menu, which is the one place a note's own actions
+  // live: a second button for it on the row offered the same two things the menu already had.
   const [copied, setCopied] = useState(false);
-  const [canShare, setCanShare] = useState(false);
-  useEffect(() => {
-    setCanShare(typeof navigator !== "undefined" && typeof navigator.share === "function");
-  }, []);
   const copyMarkdown = async () => {
     try {
       await navigator.clipboard.writeText(note.content);
@@ -431,11 +412,6 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       setCopied(false);
     }
   };
-  const nativeShare = () => {
-    if (typeof navigator === "undefined" || typeof navigator.share !== "function") return;
-    navigator.share({ title: note.title, text: note.content }).catch(() => {});
-  };
-
   const insert = (left: string, right = "", placeholder = "") => {
     const el = ta.current!; const s = el.selectionStart, e = el.selectionEnd;
     const mid = note.content.slice(s, e) || placeholder;
@@ -817,13 +793,6 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
               </div>
             </div>
           )}
-          {share && (
-            <div role="dialog" aria-label="Share note" className="mb-1.5 flex flex-col gap-0.5 border-b border-line pb-1.5">
-              <button onClick={copyMarkdown} className={MENUITEM}>{copied ? "Copied" : "Copy as Markdown"}</button>
-              <button onClick={() => { download(); setShare(false); }} className={MENUITEM}>Export .md</button>
-              {canShare && <button onClick={nativeShare} className={MENUITEM}>Share…</button>}
-            </div>
-          )}
           <div className="flex items-center justify-between gap-[var(--gap-1)]">
             <button onClick={onBack} aria-label="Back to notes" className={NAVBTN}><BackIcon size={20} /></button>
             {/* Undo is beside Back and only exists when there is something to undo, so it can never sit
@@ -832,15 +801,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 pushed Read off the edge of a 390 screen. */}
             {mode === "edit" && onUndo && <button onClick={onUndo} aria-label="Undo last change" className={NAVBTN}>↶</button>}
             <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`${NAVBTN} ${outline ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
-            {/* Share is a reading action; in write mode its slot goes to the writing set, so the row
-                stays one row at 390 in both modes. */}
-            {mode === "read" && (
-              <button onClick={() => { setShare(!share); setMenu(false); }} aria-label="Share note" aria-expanded={share} className={`${NAVBTN} ${share ? ONSTATE : "text-dim"}`}><ShareGlyph /></button>
-            )}
             <button onClick={() => setAi(true)} aria-label="AI assist" className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
             <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="flex h-11 shrink-0 items-center rounded-full bg-accent px-[var(--gap-3)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90">{mode === "edit" ? "Read" : "Edit"}</button>
             <div className="relative shrink-0">
-              <button onClick={() => { setMenu(!menu); setShare(false); }} aria-label="More actions" aria-expanded={menu} className={`${NAVBTN} ${menu ? ONSTATE : "text-dim"}`}><MoreIcon size={18} /></button>
+              <button onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu} className={`${NAVBTN} ${menu ? ONSTATE : "text-dim"}`}><MoreIcon size={18} /></button>
               {menu && (
                 <div className="absolute bottom-[calc(100%+var(--gap-2))] end-0 z-30 w-60 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
                   {/* Read mode carries note management only. Nothing here inserts Markdown or edits the
