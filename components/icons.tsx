@@ -120,12 +120,19 @@ const STAR = "M12 1.6C12.7 8.2 15.8 11.3 22.4 12C15.8 12.7 12.7 15.8 12 22.4C11.
 
 export function AIMark({ size = 28, className, animate = true }: { size?: number; className?: string; animate?: boolean }) {
   const id = useId().replace(/[:]/g, "");
-  const stars: [number, number, number][] = [
-    // size, cx, cy - one silhouette, two satellites, so the mark survives at 20px
-    [12.2, 11.5, 12],
-    [6.6, 17.6, 5.2],
-    [4.4, 6.6, 17.2],
-  ];
+  // THE OPTICAL STEP. Below 25px a satellite rasterises into five lit pixels with no readable shape, so the
+  // mark loses its satellites rather than drawing them badly: one star, centred on the field. At 26px and
+  // above the three stars have room and the mark is the constellation. Same path, same gradient at both
+  // sizes, so the small mark is the large one with less of it. The boundary is read from the rendered size
+  // rather than passed in, because a caller that forgets the prop is a header full of debris.
+  const single = size <= 24;
+  const stars: [number, number, number][] = single
+    ? [[15.6, 12, 12]]
+    : [
+        [12.2, 12, 12],
+        [7.3, 17.6, 6.4],
+        [7.3, 6.4, 17.6],
+      ];
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className={className}>
       <defs>

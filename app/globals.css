@@ -260,6 +260,22 @@ body :focus-visible {
      keeps kerning. */
   font-kerning: none;
 }
+
+/* Each block resolves its own direction from its own first strong character, rather than inheriting the
+   container's. Without this an English sentence inside an Arabic note takes the Arabic paragraph's
+   direction and its full stop moves to the left end of the line, which reads as a typo in the note.
+   `plaintext` is the CSS spelling of "decide per paragraph", which is what `dir="auto"` does per element
+   and not per line. */
+.prose-md p,
+.prose-md li,
+.prose-md blockquote,
+.prose-md h1,
+.prose-md h2,
+.prose-md h3,
+.prose-md td,
+.prose-md th {
+  unicode-bidi: plaintext;
+}
 .prose-md h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -.02em; margin: 1.4rem 0 .6rem; }
 .prose-md h2 { font-size: 1.22rem; font-weight: 650; letter-spacing: -.012em; margin: 1.2rem 0 .5rem; }
 .prose-md h3 { font-size: 1.05rem; font-weight: 600; margin: 1rem 0 .4rem; }
