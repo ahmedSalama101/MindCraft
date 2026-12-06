@@ -157,6 +157,16 @@ test.describe("writing island", () => {
     await expect(page.locator('input[type="file"][accept="image/*"]')).toHaveCount(1);
     await chooser.setFiles({ name: "pixel.png", mimeType: "image/png", buffer: PNG });
     await expect(body, "the reference lands where the caret was, not at the end of the note").toHaveValue(/^before\n\n!\[\]\(attach:[A-Za-z0-9_-]+\)\nafter\n$/);
+    // The caret is just past the reference, so what is typed next is written after the picture.
+    const where = await body.evaluate((el) => {
+      const area = el as HTMLTextAreaElement;
+      const found = /!\[\]\(attach:[A-Za-z0-9_-]+\)\n/.exec(area.value);
+      return { caret: area.selectionStart, afterReference: found ? found.index + found[0].length : -1 };
+    });
+    expect(where.afterReference, "the note holds the reference").toBeGreaterThan(0);
+    expect(where.caret, "the caret sits immediately after the reference").toBe(where.afterReference);
+    await page.keyboard.type("typed ");
+    await expect(body, "typing after the insert lands after the picture").toHaveValue(/^before\n\n!\[\]\(attach:[A-Za-z0-9_-]+\)\ntyped after\n$/);
     await page.getByRole("button", { name: "Read", exact: true }).click();
     const img = page.locator("img.attach-img").first();
     await expect(img).toBeVisible();
