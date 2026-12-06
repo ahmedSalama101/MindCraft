@@ -227,6 +227,25 @@ describe("an older record is migrated on disk, not only in memory", () => {
     expect(((await readRecord<{ schemaVersion: number }>("settings", "prefs"))!).schemaVersion).toBe(3);
   });
 
+  it("keeps a shortcut the reader repairs on disk, so the row that explains it survives the upgrade", async () => {
+    // validateSettings drops a shortcut the app cannot allow, and says so on the row. The migration must not
+    // write that repair back: the value stays on disk until the person resets it, or the first load of the
+    // new version deletes a shortcut they never chose to remove and never see why.
+    await putRaw({ schemaVersion: 2, rev: 7, hotkeys: { "edit.undo": "Mod+K" } });
+    const read = await readAndMigrateSettings();
+    expect(read.settings.hotkeys, "the default applies while the record is read").toEqual({});
+    expect(problemFields(read.problems)).toEqual(["hotkeys.edit.undo"]);
+    const stored = (await readRecord<{ schemaVersion: number; rev: number; hotkeys: Record<string, string> }>("settings", "prefs"))!;
+    expect(stored, "the unusable shortcut is still on disk to be reported").toMatchObject({
+      schemaVersion: 3,
+      rev: 8,
+      hotkeys: { "edit.undo": "Mod+K" },
+    });
+    const second = await readAndMigrateSettings();
+    expect(problemFields(second.problems), "the row keeps showing after the upgrade").toEqual(["hotkeys.edit.undo"]);
+    expect((await readRecord<{ rev: number }>("settings", "prefs"))!.rev, "and the record is not written again").toBe(8);
+  });
+
   it("does not write when there is no record, or the record is current", async () => {
     expect((await readAndMigrateSettings()).found).toBe(false);
     expect(await readRecord("settings", "prefs")).toBeNull();

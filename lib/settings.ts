@@ -131,6 +131,30 @@ const oneOf = <T extends string>(
   return raw as T;
 };
 
+/** The accent hue an older record is holding, as the value the upgrade writes for it. Both rules are about
+ *  the *shipped default* of their time, not about a value somebody chose, because the record does not say
+ *  which it is:
+ *
+ *  Version 1 carried `accentHue: 265` as a placeholder that nothing ever painted with - the app has always
+ *  shown the lime at hue 70.5 (#c5d86d). The picker in version 2 makes the field real, so a record still
+ *  holding the placeholder keeps the colour it has always shown rather than turning purple on upgrade.
+ *
+ *  Version 3 moves the accent family to the direction's blue (ADR-0025). A record written by version 1 or 2
+ *  that still holds hue 70 is holding the *old shipped default*, which is what every device that never
+ *  touched the slider carries, so it moves to the new default with the rest of the brand.
+ *
+ *  It cannot be told apart from someone who deliberately picked that lime: the record stores the hue and
+ *  nothing about whether it was chosen, so a chosen 70 is lost here too. That is the accepted cost of the
+ *  change, and it is written down rather than papered over.
+ *
+ *  Used by the reader *and* by the migration, so the colour the app paints and the colour the upgrade
+ *  writes cannot drift apart. */
+function migratedAccentHue(schemaVersion: number, accentHue: unknown): number | undefined {
+  if (schemaVersion === 1 && accentHue === 265) return DEFAULT_SETTINGS.accentHue;
+  if (schemaVersion <= 2 && accentHue === 70) return DEFAULT_SETTINGS.accentHue;
+  return undefined;
+}
+
 /** Turns anything that was stored into a settings record that is safe to run the app on.
  *
  *  Every field is checked, a missing field takes its default, an unknown key is dropped, and every repair
@@ -200,27 +224,14 @@ export function validateSettings(raw: unknown): ValidatedSettings {
   if (schemaVersion > SETTINGS_SCHEMA_VERSION) {
     problems.push({ field: "schemaVersion", message: `was written by a version this build does not know (${schemaVersion}), so the defaults are being used` });
   }
-  /** Version 1 carried `accentHue: 265` as a placeholder that nothing ever painted with - the app has always
-   *  shown the lime at hue 70.5 (#c5d86d). The picker in version 2 makes the field real, so a record still holding the
-   *  placeholder keeps the colour it has always shown rather than turning purple on upgrade. */
-  const legacyAccent = schemaVersion === 1 && raw.accentHue === 265;
-  /** Version 3 moves the accent family to the direction's blue (ADR-0025). A record written by version 1 or 2
-   *  that still holds hue 70 is holding the *old shipped default*, which is what every device that never touched
-   *  the slider carries, so it moves to the new default with the rest of the brand.
-   *
-   *  It cannot be told apart from someone who deliberately picked that lime: the record stores the hue and
-   *  nothing about whether it was chosen, so a chosen 70 is lost here too. That is the accepted cost of the
-   *  change, and it is written down rather than papered over. */
-  const inheritedAccent = schemaVersion <= 2 && raw.accentHue === 70;
+  const migratedHue = migratedAccentHue(schemaVersion, raw.accentHue);
 
   return {
     settings: {
       schemaVersion: SETTINGS_SCHEMA_VERSION,
       rev: number(raw.rev, "rev", 0, 0, Number.MAX_SAFE_INTEGER, problems),
       theme: oneOf(raw.theme, "theme", defaults.theme, ["dark", "light", "system"] as const, problems),
-      accentHue: legacyAccent || inheritedAccent
-        ? defaults.accentHue
-        : number(raw.accentHue, "accentHue", defaults.accentHue, 0, 360, problems, (v) => Math.round(v * 10) / 10),
+      accentHue: migratedHue ?? number(raw.accentHue, "accentHue", defaults.accentHue, 0, 360, problems, (v) => Math.round(v * 10) / 10),
       uiFontSize: number(raw.uiFontSize, "uiFontSize", defaults.uiFontSize, 12, 20, problems),
       editorFontSize: number(raw.editorFontSize, "editorFontSize", defaults.editorFontSize, 12, 24, problems),
       lineWidth: number(raw.lineWidth, "lineWidth", defaults.lineWidth, 480, 1200, problems),
@@ -254,14 +265,14 @@ export class SettingsConflict extends Error {
 
 /** The record as stored, validated. `found` is false when there is no record yet, which is not a problem:
  *  a device that has never changed a preference starts on the defaults. */
-export async function readSettings(): Promise<{ settings: Settings; problems: SettingsProblem[]; found: boolean; stale: boolean }> {
+export async function readSettings(): Promise<{ settings: Settings; problems: SettingsProblem[]; found: boolean; stale: boolean; raw: unknown }> {
   const raw = await readRecord<unknown>(SETTINGS_STORE, SETTINGS_KEY);
   const found = raw !== null && raw !== undefined;
   const { settings, problems } = validateSettings(raw ?? undefined);
   // `stale` is a record written by an older schema: validateSettings has migrated it in memory, and the
   // stored copy still says the old version until something writes it back.
   const stale = found && isObject(raw) && typeof raw.schemaVersion === "number" && raw.schemaVersion < SETTINGS_SCHEMA_VERSION;
-  return { settings, problems, found, stale };
+  return { settings, problems, found, stale, raw };
 }
 
 /** Reads the record and, when it was written by an older schema, writes the migrated copy back, so the
@@ -272,12 +283,42 @@ export async function readAndMigrateSettings(): Promise<{ settings: Settings; pr
   const read = await readSettings();
   if (!read.stale) return read;
   try {
-    const settings = await writeSettings(read.settings, read.settings.rev);
-    return { settings, problems: read.problems, found: true };
+    // The record written back is the one that was *read*, with only the version and the migrated hue
+    // replaced - never the validated settings. validateSettings repairs a record in memory (a shortcut it
+    // cannot allow, a number out of range, an unknown key), and those repairs are meant to stay repairs:
+    // the Settings screen shows a row explaining why the default is in force, and the stored value stays
+    // until the person clears it. Writing the validated copy here would launder every repair into the
+    // record on upgrade, so an unusable shortcut would vanish on the first load of the new version and
+    // nobody would ever see the row that explains it.
+    await writeMigratedRecord(migratedRecord(read.raw as Record<string, unknown>), read.settings.rev);
+    return { settings: read.settings, problems: read.problems, found: true };
   } catch (err) {
     if (err instanceof SettingsConflict) return { ...(await readSettings()), persistError: undefined };
     return { settings: read.settings, problems: read.problems, found: true, persistError: err };
   }
+}
+
+/** The stored record an upgrade writes: the one that was read, with the schema version moved to this
+ *  build's and the accent hue replaced when the upgrade moves it. Nothing else is touched, so every other
+ *  value stays exactly as the person left it, including the ones the reader repairs in memory. */
+function migratedRecord(raw: Record<string, unknown>): Record<string, unknown> {
+  const from = typeof raw.schemaVersion === "number" ? raw.schemaVersion : 0;
+  const next: Record<string, unknown> = { ...raw, schemaVersion: SETTINGS_SCHEMA_VERSION };
+  const hue = migratedAccentHue(from, raw.accentHue);
+  if (hue !== undefined) next.accentHue = hue;
+  return next;
+}
+
+/** Persists a migrated record without validating it. `writeSettings` runs the whole record through
+ *  validateSettings on the way out, which is right for a change the app makes and wrong for a migration:
+ *  it would drop the repairs instead of keeping them on disk. The revision compare is the same one, so two
+ *  tabs upgrading at once still cannot overwrite each other. */
+function writeMigratedRecord(next: Record<string, unknown>, expectedRev: number): Promise<void> {
+  return updateRecord<Record<string, unknown>>(SETTINGS_STORE, SETTINGS_KEY, (current) => {
+    const { settings } = validateSettings(current ?? undefined);
+    if (settings.rev !== expectedRev) throw new SettingsConflict();
+    return { ...next, rev: settings.rev + 1 };
+  }).then(() => undefined);
 }
 
 /** Changes preferences through one transaction: read, change, write, with the revision bumped. Two tabs
