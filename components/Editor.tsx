@@ -232,16 +232,25 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   };
 
   return (
-    <div className="flex h-full flex-col bg-bg">
-      <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2">
+    <div className="flex h-full flex-col bg-panel">
+      <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2 md:items-end md:border-b-0 md:px-6 md:pb-2 md:pt-5">
         <button onClick={onBack} aria-label="Back" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:hidden">←</button>
-        <input
-          value={title} dir="auto" aria-label="Note title" placeholder="Untitled"
-          onChange={(e) => setTitle(e.target.value)}
-          onBlur={() => { if (title.trim() && title !== note.title) onRename(title.trim()); else setTitle(note.title); }}
-          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-          className="min-w-[6rem] flex-1 bg-transparent px-2 text-lg font-semibold outline-none"
-        />
+        <div className="min-w-0 flex-1">
+          <input
+            value={title} dir="auto" aria-label="Note title" placeholder="Untitled"
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => { if (title.trim() && title !== note.title) onRename(title.trim()); else setTitle(note.title); }}
+            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+            className="title-display w-full min-w-[6rem] bg-transparent px-2 font-semibold outline-none md:px-0"
+          />
+          {/* The line under the title: where the note lives and when it last changed. Wide screens only -
+              on a phone the title keeps the size it has today, and the phone's own pass gives it the rest. */}
+          <div className="meta-line mt-1 hidden items-center gap-2 px-2 md:flex md:px-0">
+            <span dir="auto">{note.folder || "Unfiled"}</span>
+            <span aria-hidden="true">·</span>
+            <span>edited {new Date(note.updated).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+          </div>
+        </div>
         <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:px-3">{mode === "edit" ? "Read" : "Edit"}</button>
         <button onClick={() => setAi(true)} aria-label="AI" className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm text-accent active:bg-line md:px-3">✦</button>
         <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:px-3 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
@@ -387,7 +396,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // arrows move a selection the reader never hears. `aria-controls` names the list being driven.
             aria-activedescendant={linkOpen ? linkOptionId(linkCursor) : undefined}
             aria-controls={linkOpen ? linkMenuId : undefined}
-            className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none"
+            className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none md:px-6"
           />
           {slash && slashList.length > 0 && (
             <div className="max-h-56 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
@@ -452,7 +461,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           </div>
         )}
         <div
-          className="prose-md min-h-0 flex-1 overflow-auto p-4" dir="auto"
+          className="prose-md min-h-0 flex-1 overflow-auto p-4 md:px-6" dir="auto"
           onClick={(e) => {
             const el = (e.target as HTMLElement).closest("[data-wiki]");
             const w = el?.getAttribute("data-wiki");
