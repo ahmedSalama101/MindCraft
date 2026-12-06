@@ -161,6 +161,43 @@ let state: RenderState | null = null;
 const renderState = (): RenderState =>
   (state ??= { footnotes: createFootnoteState(), headingId: headingIdFactory() });
 
+/** The `data-task` offsets this render is handing out, in the order the checkboxes will be drawn, and
+ *  whether a box may be ticked at all. Both belong to one `renderMarkdown` call and are put back
+ *  afterwards for the same reason `state` is: an embed renders its target through this module. */
+let taskQueue: number[] | null = null;
+let tasksLive = false;
+
+/** The offset of every task item's `[`, in the note it is being rendered from.
+ *
+ *  A ticked box has to write back to the three characters it came from, and marked gives no positions, so
+ *  they are recovered here: a token's `raw` is a contiguous slice of its parent's `raw`, in order, which
+ *  places every list item exactly. Only the containers that can hold a list item are walked, so a long note
+ *  pays for its lists rather than for every inline token it has. */
+const TASK_CONTAINERS = new Set(["list", "list_item", "blockquote"]);
+
+function taskOffsets(tokens: Tokens.Generic[], text: string, base: number): number[] {
+  const found: number[] = [];
+  const walk = (list: Tokens.Generic[], parentRaw: string, parentStart: number) => {
+    let cursor = 0;
+    for (const t of list) {
+      const raw = typeof t.raw === "string" ? t.raw : "";
+      const hit = raw ? parentRaw.indexOf(raw, cursor) : -1;
+      const at = hit < 0 ? cursor : hit;
+      cursor = at + raw.length;
+      const start = parentStart + at;
+      if (t.type === "list_item" && t.task) {
+        // The first `[` in a task item is its checkbox: the marker comes before any content.
+        const bracket = raw.indexOf("[");
+        if (bracket >= 0) found.push(base + start + bracket);
+      }
+      const kids = (t.items ?? t.tokens) as Tokens.Generic[] | undefined;
+      if (Array.isArray(kids) && TASK_CONTAINERS.has(t.type)) walk(kids, raw, start);
+    }
+  };
+  walk(tokens, text, 0);
+  return found;
+}
+
 /** `> [!type] Title` and its body.
  *
  *  Read before markdown reads the blockquote, because the first line decides whether this is a callout at
@@ -313,6 +350,17 @@ md.use({
     },
   }],
   renderer: {
+    /** A task checkbox, with the offset of its own marker when this render asked for tickable ones.
+     *
+     *  The offset is taken from the queue `taskOffsets` filled, in the order the boxes are drawn, so a
+     *  checkbox never has to be matched back to a line by its text. Without a live render there is no queue
+     *  and the box is drawn the way it always was: `disabled`, with no offset on it. */
+    checkbox(t: { checked?: boolean }) {
+      const at = taskQueue && taskQueue.length ? taskQueue.shift() : null;
+      const checked = t.checked ? ` checked=""` : "";
+      if (at === null || at === undefined) return `<input${checked} disabled="" type="checkbox">`;
+      return `<input${checked} type="checkbox" data-task="${at}">`;
+    },
     html(t: Tokens.HTML | Tokens.Tag) { return esc(t.text); },
     heading(t: Tokens.Heading) {
       // The id is what `[[Note#Heading]]` and a block reference jump to, so it comes from the one slug
@@ -520,7 +568,13 @@ function hook() {
       // DOMPurify drops `type` before this hook runs, so decide by where an input can come from: raw
       // HTML in a note is escaped as text by the renderer, so the only input left is a task checkbox.
       el.setAttribute("type", "checkbox");
-      el.setAttribute("disabled", "");
+      // A box is tickable only where a click can be written back: a live render, on a box that carries the
+      // offset of its marker, outside an embed (whose marker belongs to another note - ADR-0022). Every
+      // other box stays disabled, because a box that looks live and does nothing is worse than an honest
+      // disabled one.
+      const live = tasksLive && el.hasAttribute("data-task") && el.closest(".embed") === null;
+      if (live) el.removeAttribute("disabled");
+      else el.setAttribute("disabled", "");
     }
     // An id is an anchor a link lands on. Only the elements this renderer gives one may keep it, and only
     // in the shape it produces, so a note cannot name an id the app's own markup already uses.
@@ -543,6 +597,7 @@ function hook() {
     const isMathSpan = tag === "SPAN" && el.classList.contains("math");
     const keepData = (name: string) =>
       inSvg() ||
+      (tag === "INPUT" && name === "data-task") ||
       (tag === "SPAN" && (name === "data-wiki" || name === "data-wiki-heading") && el.classList.contains("wikilink")) ||
       (isMathSpan && (name === "data-tex" || name === "data-display")) ||
       (tag === "PRE" && name === "data-hl") ||
@@ -671,7 +726,18 @@ export const lexBlocks = (src: string) => {
   return (md.lexer(src) as Tokens.Generic[]).map(stripInline);
 };
 
-export function renderMarkdown(content: string, notes: Note[]): string {
+export type RenderOptions = {
+  /** Where this content starts in the note it was cut from, for a note drawn in parts: `data-task` carries
+   *  an offset into the whole note, and a chunk that numbered from its own first character would point at
+   *  the wrong marker. */
+  charOffset?: number;
+  /** `live` lets a task checkbox be ticked. Only the note's own reader asks for it, because only there is a
+   *  handler that writes the marker back; an AI answer, an embed and every other render get `inert`, which
+   *  is also the default. */
+  tasks?: "live" | "inert";
+};
+
+export function renderMarkdown(content: string, notes: Note[], options: RenderOptions = {}): string {
   hook();
   ctx = notes;
   // An embed renders its target through this same function, so the outermost call is where a render pass
@@ -684,6 +750,8 @@ export function renderMarkdown(content: string, notes: Note[]): string {
   // footnotes would land in the host's list.
   const outerMathOff = mathOff;
   const outerState = state;
+  const outerQueue = taskQueue;
+  const outerLive = tasksLive;
   try {
     // The frontmatter block is the note's properties, not its body. It is drawn as a block of its own and
     // never parsed as prose: a `---` under a line of text is a setext heading, which is how `title: Hi`
@@ -693,7 +761,13 @@ export function renderMarkdown(content: string, notes: Note[]): string {
     const text = maskComments(front ? front.body : content);
     mathOff = tooManyDollars(text);
     state = { footnotes: createFootnoteState(), headingId: headingIdFactory() };
-    const html = md.parse(text) as string;
+    // Lexed once and parsed from those tokens rather than through `md.parse`, because the task offsets
+    // have to be attached to the very tokens the renderer will see. The output is identical: marked's own
+    // `parse` is `parser.parse(lexer(src))`.
+    const tokens = md.lexer(text) as Tokens.Generic[];
+    tasksLive = options.tasks === "live";
+    taskQueue = tasksLive ? taskOffsets(tokens, text, (options.charOffset ?? 0) + (front ? front.bodyStart : 0)) : null;
+    const html = md.parser(tokens) as string;
     const out = (front && front.properties.length ? renderProperties(front.properties) : "") + html + renderFootnoteList(state.footnotes);
     return DOMPurify.sanitize(out, {
       ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: true, ALLOW_ARIA_ATTR: true,
@@ -709,6 +783,8 @@ export function renderMarkdown(content: string, notes: Note[]): string {
   } finally {
     mathOff = outerMathOff;
     state = outerState;
+    taskQueue = outerQueue;
+    tasksLive = outerLive;
     end();
   }
 }

@@ -139,9 +139,18 @@ copy of a note's data, or a parser that can disagree with another parser.
 
 ## Consequences
 
-- **What this does not do.** Ticking a task checkbox from Read mode, the toolbar half of the insert gaps, and
-  the click handler that calls `scrollToHeading` all live in `components/Editor.tsx`, which another change is
-  rewriting. The renderer side of each is in place and tested; the last wire is not.
+- **Task checkboxes.** A box carries the offset of its own `[` in `data-task`, and only a render that asked
+  for tickable ones carries it: the note's reader does, and every other render - an AI answer, a preview, an
+  embed - draws `disabled` boxes with no offset, so a box that cannot be written back never looks live.
+  Ticking writes three characters through `toggleTaskAt`, which checks that the offset really is a task
+  marker at the start of a list item and writes nothing otherwise; the write goes through the command layer,
+  so it is one undo entry like any other edit. An embed's boxes stay inert in the render and are stripped
+  again by `lib/embed.ts`, because that offset belongs to another note (ADR-0022).
+- **Links to a heading.** `[[Note#Heading]]` carries `data-wiki-heading` beside `data-wiki`. The reader
+  scrolls to the section when the note is the one on screen, and otherwise opens the note and lands on the
+  section once it has rendered, drawing the rest of a long note first if the section is in a part not drawn
+  yet. A section that is not there is not invented: the note opens and nothing is scrolled.
+- **What this does not do.** The toolbar half of the insert gaps is still the app's to build.
 - `lexBlocks` (the live preview's entry point) strips inline tokens all the way down, so a callout comes
   back as a block of type `callout` with its header and without its body tokens. That is the existing
   contract rather than a choice made here; a preview that needs the body will have to keep container tokens.

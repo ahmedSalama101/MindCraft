@@ -6,6 +6,8 @@ import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
 import { headingsIn } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
+import { scrollToHeading } from "@/lib/anchors";
+import { toggleTaskAt } from "@/lib/tasks";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
@@ -91,11 +93,32 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // an ordinary long note is not something the reader has to unlock; the bar only reports progress and
   // carries the fallback button.
   const chunks = useMemo(() => renderChunks(note.content), [note.content]);
+  // Where each part starts in the note. A task checkbox carries the offset of its own marker, so a part
+  // that numbered from its first character would point the click at the wrong marker.
+  const chunkStarts = useMemo(() => {
+    const starts: number[] = [];
+    for (let i = 0, at = 0; i < chunks.length; i++) {
+      starts.push(at);
+      at += chunks[i].length;
+    }
+    return starts;
+  }, [chunks]);
   const [shownCount, showAtLeast] = useProgressiveChunks(chunks.length, note.id);
   const html = useMemo(
-    () => (mode === "read" ? chunks.slice(0, shownCount).map((c) => renderMarkdown(c, notes)).join("") : ""),
-    [mode, chunks, shownCount, notes],
+    () =>
+      mode === "read"
+        ? chunks
+            .slice(0, shownCount)
+            .map((c, i) => renderMarkdown(c, notes, { charOffset: chunkStarts[i], tasks: "live" }))
+            .join("")
+        : "",
+    [mode, chunks, chunkStarts, shownCount, notes],
   );
+  /** The reading container, which is what a heading link scrolls and what a task click edits through. */
+  const readRef = useRef<HTMLDivElement>(null);
+  /** A heading named by a link to another note. The note has to be on screen before there is anything to
+   *  scroll to, so the jump waits for the next render of the container. */
+  const pendingHeading = useRef<string | null>(null);
 
   // [[ autocomplete
   const before = note.content.slice(0, sel);
