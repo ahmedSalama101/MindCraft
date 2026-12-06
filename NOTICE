@@ -22,9 +22,9 @@ a change of those terms. Versions are pinned in package.json and in
 services/api/requirements.txt.
 
 MIT:
-  Next.js (Vercel), React, React DOM (Meta), marked, FastAPI, Starlette,
-  SQLAlchemy, Alembic, Pydantic, pydantic-settings, PyJWT, argon2-cffi,
-  pytest, httpx
+  Next.js (Vercel), React, React DOM (Meta), marked, mermaid, FastAPI,
+  Starlette, SQLAlchemy, Alembic, Pydantic, pydantic-settings, PyJWT,
+  argon2-cffi, pytest, httpx
 
 BSD-3-Clause:
   uvicorn

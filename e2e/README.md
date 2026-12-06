@@ -17,6 +17,7 @@ should not, data that does not survive a reload. Unit tests cannot see those. Th
 | `trash.spec.ts` | Delete moves the note to the trash (still on the device, stamped), restore brings it back with its text intact, and emptying the trash purges only when **both** confirmations are answered yes: answering the first yes and the second no leaves the note on the device. The purged note is gone after a reload. |
 | `tabs.spec.ts` | Two tabs on one workspace: a note written in one tab must not disappear when another tab saves, and both tabs must agree with the device after a reload. **Red until the two-tab fix lands**, see below. |
 | `persistence-failure.spec.ts` | A write that fails is shown as a banner and never as "Saved", and Retry writes the text on screen once storage recovers. An edit made just before the page is hidden reaches the device before the 250ms debounce, which is the only protection for the end of a phone session. |
+| `mermaid.spec.ts` | A ```mermaid fence draws a diagram rather than a code block, the diagram is legible on both themes (contrast measured from the painted colours), a note with no diagram fetches nothing new while a note with one fetches the library, and a source mermaid cannot read falls back to the code block with a reason and leaves the note readable. |
 | `mobile.spec.ts` | Phone layout (Pixel 5 project): attaching a file from the editor menu, the bytes on the device, a reload, and a working link in Read mode. |
 
 ## The device is the source of truth
