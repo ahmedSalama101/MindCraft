@@ -143,17 +143,20 @@ export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, o
         )}
       </div>
       )}
-      <div className="mt-1 flex items-center gap-2 px-1 text-xs text-dim">
-        <label className="flex items-center gap-1">
+      {/* On a phone the three switches and the pattern-mode note do not fit on one line: without the wrap the
+          row runs past the bar and takes the replace buttons with it. The note gets its own line below them,
+          where it is readable instead of squeezed into a column. */}
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-dim">
+        <label className="flex items-center gap-1 whitespace-nowrap">
           <input type="checkbox" checked={find.caseSensitive} onChange={() => setFind(toggleCase(find))} /> Match case
         </label>
-        <label className={`flex items-center gap-1 ${find.regex ? "opacity-50" : ""}`}>
+        <label className={`flex items-center gap-1 whitespace-nowrap ${find.regex ? "opacity-50" : ""}`}>
           <input type="checkbox" checked={find.wholeWord} disabled={find.regex} onChange={() => setFind(toggleWholeWord(find))} /> Whole word
         </label>
-        <label className="flex items-center gap-1">
+        <label className="flex items-center gap-1 whitespace-nowrap">
           <input type="checkbox" checked={find.regex} onChange={() => setFind(toggleRegex(find))} /> Regex
         </label>
-        <span>{find.regex ? "Pattern mode: $1 and $& expand, $$ is a dollar. A slow pattern can still freeze the tab." : "Literal search, no patterns."}</span>
+        <span className="w-full sm:w-auto">{find.regex ? "Pattern mode: $1 and $& expand, $$ is a dollar. A slow pattern can still freeze the tab." : "Literal search, no patterns."}</span>
       </div>
       {regexError && (
         <p id="find-error" role="alert" className="mt-1 px-1 text-xs text-[rgb(var(--danger))]">{regexError}</p>
