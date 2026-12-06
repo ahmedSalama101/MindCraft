@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Note } from "@/lib/notes";
+import { folderColor } from "@/lib/folders";
 import {
   GRAPH_DEFAULTS,
   type GraphNode,
@@ -35,9 +36,15 @@ export default function Graph({
   activeId,
   onOpen,
   depth = 0,
+  folderHues,
 }: {
   notes: Note[];
   activeId: string | null;
+  /** The folder colours the person set, exactly the map the list dot and the note's edge tab read.
+   *  A node is not given a colour of its own: a note in a folder takes the folder's hue from
+   *  `folderColor`, so changing a folder's colour changes its nodes at the same moment it changes its
+   *  dot. A note with no folder keeps the graph's own colouring (leaf, hub, open). */
+  folderHues?: Record<string, number>;
   onOpen: (id: string) => void;
   depth?: number;
 }) {
@@ -143,17 +150,19 @@ export default function Graph({
       ctx.stroke();
       // One path per colour: leaves, hubs, and the one note that is open. At 2,000 notes a call per node
       // was most of the frame.
-      const groups: [string, GraphNode[]][] = [
-        [c.leaf, []],
-        [c.node, []],
-        [c.active, []],
-      ];
+      // One bucket per colour, so a folder is one fill rather than one fill per node. A note inside a
+      // folder takes the folder's hue - the same value the list dot and the note's edge tab read - and a
+      // note with no folder keeps the graph's own colouring. The open note keeps its folder colour and is
+      // marked with a ring instead, so "which note am I in" never has to compete with "which folder".
+      const folderOf = new Map(notes.map((n) => [n.id, n.folder]));
+      const groups = new Map<string, GraphNode[]>();
       for (const n of nodes) {
-        const bucket = n.id === active ? groups[2] : n.deg ? groups[1] : groups[0];
-        bucket[1].push(n);
+        const folder = folderOf.get(n.id) ?? "";
+        const colour = folder ? folderColor(folder, folderHues) : n.deg ? c.node : c.leaf;
+        const bucket = groups.get(colour);
+        if (bucket) bucket.push(n); else groups.set(colour, [n]);
       }
       for (const [colour, group] of groups) {
-        if (!group.length) continue;
         ctx.fillStyle = colour;
         ctx.beginPath();
         for (const n of group) {
@@ -162,6 +171,15 @@ export default function Graph({
           ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
         }
         ctx.fill();
+      }
+      const openNode = nodes.find((n) => n.id === active);
+      if (openNode) {
+        ctx.strokeStyle = c.active;
+        ctx.lineWidth = 2.5 / v.zoom;
+        ctx.beginPath();
+        ctx.arc(openNode.x, openNode.y, 6 + Math.min(8, openNode.deg * 1.5) + 3 / v.zoom, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1;
       }
       // A label is the expensive part of a frame and unreadable in a hairball: a large graph labels its
       // hubs and the note on screen, a small one labels everything. Zoomed far out, no label is legible.
