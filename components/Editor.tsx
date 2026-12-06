@@ -333,10 +333,15 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const splitUnits = useMemo(() => unitsOf(note.content, split.blocks), [note.content, split]);
   // An empty note has no units and still has to be typeable, so it gets one empty unit: the same textarea
   // source mode would show, in the place the first block will be.
-  const units = useMemo<Unit[]>(
-    () => (splitUnits.length ? splitUnits : [{ start: 0, end: 0, kind: "paragraph" }]),
-    [splitUnits],
-  );
+  const units = useMemo<Unit[]>(() => {
+    if (!splitUnits.length) return [{ start: 0, end: 0, kind: "paragraph" }];
+    // A note of nothing but whitespace is as untypeable as an empty one: its units are blank lines, so the
+    // block in source is a space unit, and typing into one splices at its edges while the caret stays put,
+    // which puts each character in front of the last. It gets the shape an empty note has, one unit holding
+    // the whole note.
+    if (splitUnits.every((u) => u.kind === SPACE)) return [{ start: 0, end: note.content.length, kind: "paragraph" }];
+    return splitUnits;
+  }, [splitUnits, note.content]);
   /** Units in the order they are drawn, with the items of one list kept under one list element: a note of
    *  four hundred bullets is four hundred units and one `<ul>`, not four hundred one-item lists. */
   const groups = useMemo(() => {

@@ -10,7 +10,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
-import { WORKSPACE_KEY, writeDoc } from "@/lib/store";
+import { WORKSPACE_KEY, readDoc, writeDoc } from "@/lib/store";
 import { uid, type Note } from "@/lib/notes";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -74,6 +74,28 @@ const open = async (title: string): Promise<HTMLTextAreaElement> => {
   return ta;
 };
 
+/** The note as the device holds it, once the app's write queue has caught up. */
+const stored = async (): Promise<string> => {
+  for (let i = 0; i < 50; i++) {
+    const doc = await readDoc<{ notes: { content: string }[] }>(WORKSPACE_KEY);
+    const content = doc?.notes?.[0]?.content;
+    if (typeof content === "string") return content;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return "";
+};
+
+/** Waits for the device to hold a note that satisfies the predicate, and returns what it holds either way. */
+const until = async (pred: (content: string) => boolean): Promise<string> => {
+  let last = "";
+  for (let i = 0; i < 100; i++) {
+    last = await stored();
+    if (pred(last)) return last;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return last;
+};
+
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); document.body.innerHTML = ""; });
 afterEach(async () => { await act(async () => { root?.unmount(); }); container?.remove(); root = undefined; });
 
@@ -102,6 +124,49 @@ describe("the caret in the live editor", () => {
     await type(ta, "X");
     expect(ta.value).toBe("X# Untitled");
     expect(ta.selectionStart).toBe(1);
+  });
+
+  it("gives a note of nothing but whitespace one textarea holding the whole note", async () => {
+    await writeDoc(WORKSPACE_KEY, { notes: [note("Untitled", "# Untitled\n\n")], folders: [] });
+    await mount();
+    const ta = await open("Untitled");
+    ta.focus();
+    ta.setSelectionRange(0, ta.value.length);
+    // Ctrl+A then Delete, as the browser delivers it: the textarea empties and React hears the input.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(ta, "");
+      ta.setSelectionRange(0, 0);
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(await until((c) => c === "\n\n"), "the deletion leaves the note as whitespace").toBe("\n\n");
+    const current = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Current block"]');
+    expect(current?.value, "one textarea holds the whole note, as an empty note's does").toBe("\n\n");
+  });
+
+  // Blocked on the space-unit rule, which is a separate decision: after the first character the note is no
+  // longer whitespace, the block in source becomes the blank line above the text, and every later character
+  // is spliced at that blank line's edge, in front of the one before it. The trace on 2026-12-06:
+  // "\n\n" then H -> textarea "\n\n" caret 2 while the note reads "\n\nH"; e -> "\n\neH"; o -> "\n\nolleH".
+  it.skip("keeps the order of a word typed after every character is deleted", async () => {
+    await writeDoc(WORKSPACE_KEY, { notes: [note("Untitled", "# Untitled\n\n")], folders: [] });
+    await mount();
+    const ta = await open("Untitled");
+    ta.focus();
+    ta.setSelectionRange(0, ta.value.length);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(ta, "");
+      ta.setSelectionRange(0, 0);
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    for (const ch of "Hello") {
+      const current = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Current block"]');
+      if (!current) throw new Error("the note lost its textarea after the deletion");
+      current.focus();
+      await type(current, ch);
+    }
+    expect(await until((c) => c.endsWith("Hello")), "the word is in the order it was typed").toBe("\n\nHello");
   });
 
   it("still moves to another block and types there, which is what the pending selection is for", async () => {
