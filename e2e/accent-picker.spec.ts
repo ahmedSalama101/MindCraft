@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { exportBackup, goToSection, importBackup, openApp, reloadApp, scriptDialogs } from "./helpers";
+import { SETTINGS_SCHEMA_VERSION } from "../lib/settings";
 
 /**
  * The accent picker, end to end. The claims: moving the slider repaints the accent at once, the choice is
@@ -84,7 +85,7 @@ test.describe("accent picker", () => {
     for (let hue = 100; hue <= 160; hue += 2) await setHue(page, hue, false);
     expect(await page.evaluate(() => (window as unknown as { __settingsPuts: number }).__settingsPuts), "nothing is written while the slider is moving").toBe(0);
     await page.getByRole("slider", { name: "Accent hue" }).blur();
-    await expect.poll(() => storedHue(page)).toMatchObject({ hue: 160, schemaVersion: 3 });
+    await expect.poll(() => storedHue(page)).toMatchObject({ hue: 160, schemaVersion: SETTINGS_SCHEMA_VERSION });
     expect(await page.evaluate(() => (window as unknown as { __settingsPuts: number }).__settingsPuts)).toBe(1);
   });
 
@@ -133,7 +134,7 @@ test.describe("accent picker", () => {
       });
     });
     await reloadApp(page);
-    await expect.poll(() => storedHue(page), { message: "the migrated record is written back" }).toEqual({ hue: 227.3, schemaVersion: 3 });
+    await expect.poll(() => storedHue(page), { message: "the migrated record is written back" }).toEqual({ hue: 227.3, schemaVersion: SETTINGS_SCHEMA_VERSION });
   });
 
   test("the slider's range gives text at 4.5:1 or better in the blue band that used to fail", async ({ page }) => {

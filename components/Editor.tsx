@@ -498,9 +498,13 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   useLayoutEffect(() => {
     const pending = pendingSelection.current;
     if (!pending || !ta.current) return;
-    pendingSelection.current = null;
     // In live mode the textarea holds one unit, so a note offset is that offset less the unit's start.
     const base = mode === "live" ? activeUnit?.start ?? 0 : 0;
+    // An offset that belongs to another block must not be applied to this one: the browser clamps it to
+    // this block's edge, and the caret lands at the end of the wrong line - which is a picture inserted
+    // at the end of a line being typed in front of. It waits for the block it was armed for.
+    if (mode === "live" && activeUnit && (pending.start < activeUnit.start || pending.start > activeUnit.end)) return;
+    pendingSelection.current = null;
     ta.current.focus();
     ta.current.setSelectionRange(pending.start - base, pending.end - base);
     setSel(pending.start);
@@ -513,24 +517,32 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  once the insert is in, so the caret is never placed against text that has not taken it yet. */
   const [caretAfterAttach, setCaretAfterAttach] = useState<{ target: number; length: number } | null>(null);
   useEffect(() => {
-    if (!caretAfterAttach || note.content.length !== caretAfterAttach.length) return;
+    // The stored note can come back a character or two longer than the insert alone (a note keeps its
+    // trailing line ending), so waiting for the lengths to be equal waits forever and the caret never
+    // moves: that is the caret left in front of a picture inserted at the end of a line.
+    if (!caretAfterAttach || note.content.length < caretAfterAttach.length) return;
     const { target } = caretAfterAttach;
     if (mode === "live") {
-      // The textarea holds one block, so the caret is placed in the block that holds the offset. When that
-      // is not the block on screen, the pending selection puts it there once the block is.
+      // The textarea holds one block, so the caret is placed in the block that holds the offset. A line
+      // ending between two blocks is a unit too, and an offset inside one belongs to the block that ends
+      // there: the caret goes to the end of that block, never to a neighbour's edge.
       const index = units.findIndex((u) => target >= u.start && target <= u.end);
       if (index < 0) return;
       const unit = units[index];
+      const local = Math.min(Math.max(target - unit.start, 0), unit.end - unit.start);
+      const at = unit.start + local;
+      // The block on screen follows caretAfterWrite, not `active`: leaving it on the offset the caret came
+      // from drags the source back to that line, which is a picture inserted at the end of a line being
+      // typed in front of. It moves with the caret, and the block follows on the next render.
+      caretAfterWrite.current = at;
       if (index === shownActive && ta.current) {
-        const local = target - unit.start;
         ta.current.focus();
         ta.current.setSelectionRange(local, local);
-        setSel(target);
+        setSel(at);
+        setCaretAfterAttach(null);
       } else {
         setActive(index);
-        pendingSelection.current = { start: target, end: target };
       }
-      setCaretAfterAttach(null);
       return;
     }
     if (!ta.current) return;
