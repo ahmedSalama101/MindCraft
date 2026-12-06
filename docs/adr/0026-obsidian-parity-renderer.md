@@ -139,18 +139,25 @@ copy of a note's data, or a parser that can disagree with another parser.
 
 ## Consequences
 
-- **Task checkboxes.** A box carries the offset of its own `[` in `data-task`, and only a render that asked
-  for tickable ones carries it: the note's reader does, and every other render - an AI answer, a preview, an
-  embed - draws `disabled` boxes with no offset, so a box that cannot be written back never looks live.
-  Ticking writes three characters through `toggleTaskAt`, which checks that the offset really is a task
-  marker at the start of a list item and writes nothing otherwise; the write goes through the command layer,
-  so it is one undo entry like any other edit. An embed's boxes stay inert in the render and are stripped
-  again by `lib/embed.ts`, because that offset belongs to another note (ADR-0022).
-- **Links to a heading.** `[[Note#Heading]]` carries `data-wiki-heading` beside `data-wiki`. The reader
-  scrolls to the section when the note is the one on screen, and otherwise opens the note and lands on the
-  section once it has rendered, drawing the rest of a long note first if the section is in a part not drawn
-  yet. A section that is not there is not invented: the note opens and nothing is scrolled.
-- **What this does not do.** The toolbar half of the insert gaps is still the app's to build.
+- **Task checkboxes: the renderer half only.** A box carries the offset of its own `[` in `data-task`, and
+  only a render that asked for tickable ones carries it: the note's reader asks, and every other render - an
+  AI answer, a preview, an embed - draws `disabled` boxes with no offset, so a box that cannot be written
+  back never looks live. An embed's boxes stay inert in the render and are stripped again by `lib/embed.ts`,
+  because that offset belongs to another note (ADR-0022). `toggleTaskAt` is the other half of the pair: it
+  flips those three characters and refuses unless the offset really is a task marker at the start of a list
+  item, so a click on a link's brackets writes nothing.
+
+  **The click handler that calls it is not in this branch.** `components/Editor.tsx` passes
+  `tasks: "live"` and holds the reader ref, and it imports `toggleTaskAt`, but nothing reads `data-task` on
+  a click, so a box renders tickable and does nothing. The wiring belongs to the change that owns that file.
+  `e2e/tasks.spec.ts` is written against the markup this renderer emits and has not been run: there is no
+  browser in this environment. It is an acceptance test for the wiring, not evidence that the wiring exists.
+- **Links to a heading: the renderer half only.** `[[Note#Heading]]` carries `data-wiki-heading` beside
+  `data-wiki`, and `scrollToHeading` is in `lib/anchors.ts`, tested against a DOM. The read container does
+  not read the attribute yet, so a heading link still opens its note and does not scroll. The same
+  `e2e/tasks.spec.ts` covers it for the same reason and with the same caveat.
+- **What this does not do.** The toolbar half of the insert gaps, and the click handlers above, are the
+  app's side to build.
 - `lexBlocks` (the live preview's entry point) strips inline tokens all the way down, so a callout comes
   back as a block of type `callout` with its header and without its body tokens. That is the existing
   contract rather than a choice made here; a preview that needs the body will have to keep container tokens.

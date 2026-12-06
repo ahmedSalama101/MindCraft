@@ -62,7 +62,8 @@ test.describe("a link to a heading", () => {
     await expect(section).toHaveCount(1);
     await expect(section, "the section starts below the fold").not.toBeInViewport();
 
-    await page.locator(".prose-md .wikilink", { hasText: `${title}#Later section` }).first().click();
+    // The link's text is the target's name; the section it means is the attribute beside it.
+    await page.locator(`.prose-md [data-wiki="${title}"][data-wiki-heading="Later section"]`).click();
     await expect(section, "the section is what the link lands on").toBeInViewport();
     // Jumping is not opening: the note that was on screen is still the note on screen.
     expect((await readWorkspace(page)).notes.filter((note) => note.title === title)).toHaveLength(1);
@@ -77,7 +78,7 @@ test.describe("a link to a heading", () => {
     await newNote(page, source, `# ${source}\n\n[[${target}#Target section]]\n`);
     await readMode(page);
 
-    await page.locator(".prose-md .wikilink", { hasText: `${target}#Target section` }).first().click();
+    await page.locator(`.prose-md [data-wiki="${target}"][data-wiki-heading="Target section"]`).click();
     const section = page.locator("#h-target-section");
     await expect(section, "the note that opened is the one the link named").toHaveCount(1);
     await expect(section, "and it is scrolled to the section").toBeInViewport();
@@ -94,7 +95,7 @@ test.describe("a heading link with no section to land on", () => {
     await newNote(page, source, `# ${source}\n\n[[${target}#No such section]]\n`);
     await readMode(page);
 
-    await page.locator(".prose-md .wikilink", { hasText: `${target}#No such section` }).first().click();
+    await page.locator(`.prose-md [data-wiki="${target}"][data-wiki-heading="No such section"]`).click();
     await expect(page.locator("#h-no-such-section")).toHaveCount(0);
     const notes = (await readWorkspace(page)).notes;
     expect(notes.filter((note) => note.title === target), "no second note was created").toHaveLength(1);
