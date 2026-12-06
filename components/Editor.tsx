@@ -521,7 +521,17 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             if (!edge) return;
             const at = e.key === "End" ? edge.end : edge.start;
             setActive(target);
-            pendingSelection.current = { start: at, end: at };
+            // The target is often the block already in source, and then setActive changes nothing, so the
+            // layout effect that applies a pending selection never runs: the ref stays armed and the next
+            // keystroke's render applies the old offset, which lands the caret one character behind what
+            // was just typed. Applying it here when there is already a textarea avoids the stale arm.
+            if (target === shownActive && ta.current) {
+              const local = at - edge.start;
+              ta.current.setSelectionRange(local, local);
+              setSel(at);
+            } else {
+              pendingSelection.current = { start: at, end: at };
+            }
             return;
           }
           if (e.key === "Backspace" && from === 0 && to === 0 && unit.start > 0) {
