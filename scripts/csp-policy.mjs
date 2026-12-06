@@ -7,6 +7,9 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
 export const providers = JSON.parse(readFileSync("lib/allowed-hosts.json", "utf8"));
+/** The one host a bookmark's page title is read through (lib/page-title.ts). Its own file, because it is not
+ *  a model provider: a host added here is a host the app will talk to for something other than AI. */
+export const previewHosts = JSON.parse(readFileSync("lib/preview-hosts.json", "utf8"));
 
 /** SHA-256 of every inline script in a page, which is how the policy allows Next.js's bootstrap
  *  without ever using 'unsafe-inline'. */
@@ -27,7 +30,7 @@ export function csp(hashes, { header = false } = {}) {
     "style-src-attr 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    `connect-src 'self' ${providers.map((h) => "https://" + h).join(" ")}`.trim(),
+    `connect-src 'self' ${[...providers, ...previewHosts].map((h) => "https://" + h).join(" ")}`.trim(),
     "manifest-src 'self'",
     "worker-src 'self'",
     "base-uri 'none'",

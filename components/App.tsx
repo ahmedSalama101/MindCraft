@@ -42,6 +42,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon, StarIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { BOOKMARKS_FOLDER, favouriteCount, favouriteGroups, isBookmark } from "@/lib/favourites";
+import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
 import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, switchSpace, workspaceKey, type Space } from "@/lib/spaces";
 import { toggleFavourite } from "@/lib/commands/note-commands";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
@@ -77,6 +78,7 @@ import { afterCommand, afterTyping, undoRoute } from "@/lib/editor/undo-routing"
 import HotkeySettings from "./HotkeySettings";
 import RescueSection from "./RescueSection";
 import SpaceMenu from "./SpaceMenu";
+import BookmarkDialog, { type BookmarkDraft } from "./BookmarkDialog";
 import { DAMAGED_LIST, indexIsDamaged } from "@/lib/rescue-view";
 import type { CommandCall } from "@/lib/commands/types";
 
@@ -217,7 +219,7 @@ const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
  *  list draw this row, so a bookmark looks the same wherever it is listed. Opening it opens the note; the
  *  arrow opens the link in a new tab. */
 function BookmarkRow({ note, onOpen }: { note: Note; onOpen: (id: string) => void }) {
-  const url = (note.content.match(/https?:\/\/[^\s)]+/) ?? [])[0];
+  const url = firstLink(note.content);
   let domain = "";
   try { domain = url ? new URL(url).hostname.replace(/^www\./, "") : ""; } catch { domain = ""; }
   return (
@@ -272,6 +274,8 @@ export default function App() {
   /** What the switcher draws. State, not a read per open: a create, a rename, a delete and a restore all
    *  have to redraw the bar and the menu, and the list is cheap to hold. */
   const [spaceList, setSpaceList] = useState<{ live: Space[]; deleted: Space[] }>({ live: [], deleted: [] });
+  /** The Add-a-bookmark dialog, which the + menu, the palette and the empty Bookmarks pane all open. */
+  const [bookmarkOpen, setBookmarkOpen] = useState(false);
   /** The row the space menu anchors to, and the fact that it is open. */
   const [spaceMenuAt, setSpaceMenuAt] = useState<HTMLElement | null>(null);
   const refreshSpaces = useCallback(async () => {
@@ -659,7 +663,7 @@ export default function App() {
     { id: "trash", label: "Move to Trash", danger: true, onSelect: () => remove(n.id) },
   ];
 
-  const create = (title?: string, folder = "", content?: string): string | null => {
+  const create = (title?: string, folder = "", content?: string, options: { open?: boolean } = {}): string | null => {
     // A note that cannot be saved is a note that vanishes on the next reload, so it is not made at all
     // while the start is failed: the person is told, and the editor never opens on it.
     const refused = refuseWrite();
@@ -671,8 +675,33 @@ export default function App() {
     // A refused command must not open a note: the id is only a note once the command applied it, and
     // opening it regardless is how a person ends up looking at a note that does not exist.
     if (!out.ok) { setToast(out.reason); return null; }
-    openNote(id);
+    // A bookmark is the one create that does not open the editor: the person stays in the list, which is
+    // where the new row appears.
+    if (options.open !== false) openNote(id);
     return id;
+  };
+
+  /** A bookmark is a note in the Bookmarks folder whose body is the link (lib/favourites.ts), so adding one is
+   *  the ordinary create with two fields filled in. The page's title, if it arrives, renames the note only
+   *  while the note still carries the name this function gave it - a rename the person made is never
+   *  overwritten. */
+  const addBookmark = (draft: BookmarkDraft) => {
+    const title = draft.name || bookmarkNameFrom(draft.url);
+    const id = create(title, BOOKMARKS_FOLDER, draft.url, { open: false });
+    if (!id) return;
+    setBookmarkOpen(false);
+    setTab("bookmarks");
+    setOpen(false);
+    setToast(`Added “${title}”.`);
+    if (draft.name) return;
+    // The command makes a title unique, so the baseline is what the note is actually called now.
+    const baseline = workspace.current.notes.find((note) => note.id === id)?.title ?? title;
+    void draft.title.then((pageTitle) => {
+      if (!pageTitle) return;
+      const current = workspace.current.notes.find((note) => note.id === id);
+      if (!current || current.title !== baseline) return;
+      session.run(renameNote({ noteId: id, title: pageTitle }));
+    });
   };
   const patch = (id: string, p: Partial<Note>) => {
     // The editor reports one field at a time, so each field goes to the command that owns it and gets an
@@ -1103,6 +1132,7 @@ export default function App() {
     { id: "undo", label: session.undoLabel() ? `Undo ${session.undoLabel()}` : "Undo", hint: "session", shortcut: labelFor("edit.undo", bindings) ?? undefined, run: () => { session.undo(); } },
     { id: "redo", label: session.redoLabel() ? `Redo ${session.redoLabel()}` : "Redo", hint: "session", shortcut: labelFor("edit.redo", bindings) ?? undefined, run: () => { session.redo(); } },
     { id: "new", label: "New note", hint: "note", run: () => create() },
+    { id: "bookmark", label: "Add bookmark…", hint: "link", run: () => setBookmarkOpen(true) },
     { id: "folder", label: "New folder", run: newFolder },
     { id: "today", label: "Open today's daily note", hint: dayTitle(), run: openDaily },
     { id: "theme", label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, run: toggleTheme },
@@ -1545,7 +1575,7 @@ export default function App() {
           <BookmarksIcon size={22} className="text-line-strong" />
           <p className="text-sm font-medium">Nothing saved yet</p>
           <p className="max-w-[13rem] text-xs text-dim">Paste a link into any note, or save one here to read later.</p>
-          <button onClick={() => create("Untitled bookmark", "Bookmarks", "https://")} className="mt-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[rgb(var(--on-accent))]">Save a link</button>
+          <button onClick={() => setBookmarkOpen(true)} className="mt-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[rgb(var(--on-accent))]">Save a link</button>
         </div>
       ) : (
         bookmarkNotes.map((n) => <BookmarkRow key={n.id} note={n} onOpen={openNote} />)
@@ -1657,6 +1687,14 @@ export default function App() {
         if (!n) return null;
         return <NoteMenu title={n.title} items={menuItems(n)} trigger={noteMenu.trigger} guardLift={noteMenu.via === "touch"} onClose={() => setNoteMenu(null)} />;
       })()}
+      {bookmarkOpen && (
+        <BookmarkDialog
+          notes={notes}
+          onClose={() => setBookmarkOpen(false)}
+          onOpenExisting={(id) => { setBookmarkOpen(false); openNote(id); }}
+          onAdd={addBookmark}
+        />
+      )}
       {spaceMenuAt && (
         <SpaceMenu
           live={spaceList.live}
@@ -1712,6 +1750,7 @@ export default function App() {
               <DropdownMenu.Portal>
                 <DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-[15rem] rounded-xl border border-line bg-panel p-1.5 text-sm shadow-[var(--shadow-island)]">
                   <DropdownMenu.Item onSelect={() => create()} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">New note</DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={() => setBookmarkOpen(true)} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">New bookmark…</DropdownMenu.Item>
                   <DropdownMenu.Item onSelect={newFolder} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">New folder</DropdownMenu.Item>
                   <DropdownMenu.Item onSelect={newTemplate} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">New template</DropdownMenu.Item>
                   {templates.map((t) => (
