@@ -205,7 +205,7 @@ describe("the pre-paint mirror", () => {
 describe("an older record is migrated on disk, not only in memory", () => {
   const putRaw = (value: unknown) => updateRecord<unknown>("settings", "prefs", () => value);
 
-  it("writes a version 1 record back as version 2 with the migrated hue, once", async () => {
+  it("writes a version 1 record back at the current version with the migrated hue, once", async () => {
     await putRaw({ schemaVersion: 1, rev: 4, accentHue: 265, theme: "light" });
     expect((await readSettings()).stale, "readSettings alone does not write").toBe(true);
     expect(((await readRecord<{ schemaVersion: number }>("settings", "prefs")) as { schemaVersion: number }).schemaVersion).toBe(1);
