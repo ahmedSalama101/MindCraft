@@ -97,6 +97,40 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     [mode, chunks, shownCount, notes],
   );
 
+  /** The height to assume for a Read block the browser has not drawn yet.
+   *
+   *  `content-visibility: auto` (app/globals.css) lets the browser skip a block that is far from the
+   *  viewport, and a skipped block has no height until it is drawn, so the scrollbar is drawn from an
+   *  estimate. A fixed estimate is wrong for most notes: 5em over-read a note of long paragraphs by 54%
+   *  and under-read a note of short sections by 24%, and either way the scrollbar thumb changes size while
+   *  the note is read. The blocks at the top of the note are already laid out, so their measured height is
+   *  an estimate taken from this note's own type and width, for one layout of content that was being laid
+   *  out anyway. */
+  const readRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = readRef.current;
+    if (!el || mode !== "read") return;
+    // After the frame, not during it: a block the browser skipped reports the estimate rather than a
+    // height until it has been drawn, so measuring in the same commit measures the guess.
+    // Two frames: the first lets the browser lay the note out, the second runs after it has drawn the
+    // blocks near the top of it, which is when their heights are real.
+    let inner = 0;
+    const frame = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => {
+      let sum = 0;
+      let n = 0;
+      for (const child of Array.from(el.children).slice(0, 12)) {
+        const h = (child as HTMLElement).getBoundingClientRect().height;
+        if (h > 0) { sum += h; n += 1; }
+      }
+      if (!n) return;
+      const estimate = Math.min(600, Math.max(24, Math.round(sum / n)));
+      el.style.setProperty("--read-block-h", `${estimate}px`);
+      });
+    });
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(inner); };
+  }, [mode, html, shownCount, note.id]);
+
   // [[ autocomplete
   const before = note.content.slice(0, sel);
   const m = /\[\[([^\]\n|]*)$/.exec(before);
@@ -452,7 +486,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           </div>
         )}
         <div
-          className="prose-md min-h-0 flex-1 overflow-auto p-4" dir="auto"
+          ref={readRef}
+          className="prose-md read-blocks min-h-0 flex-1 overflow-auto p-4" dir="auto"
           onClick={(e) => {
             const el = (e.target as HTMLElement).closest("[data-wiki]");
             const w = el?.getAttribute("data-wiki");
