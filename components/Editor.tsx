@@ -268,6 +268,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const [hist, setHist] = useState(openHistory ?? false);
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
+  /** The caret the last write in the live editor left behind, as a note offset. It is kept apart from `sel`
+   *  because a textarea's own select events report the caret of the block that is on screen, and after a
+   *  write that block can be one the caret has already left. Only a write sets it, and anything that moves
+   *  the source on purpose clears it. */
+  const caretAfterWrite = useRef<number | null>(null);
   /** Which row of the `/` menu is under the arrow keys, and the query Escape closed it for. Keyed by where
    *  the slash is and what has been typed after it, so another line's `/`, or one more character, opens the
    *  menu again: Escape dismisses this command, not the feature. */
@@ -358,9 +363,20 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // The first unit is in source when a note opens, so the note can be typed into at once instead of waiting
   // for a tap. Blurring it, or tapping another block, moves the source to wherever the caret went.
   const [active, setActive] = useState<number | null>(0);
+  // A write can leave the caret outside the block it was typed into: the note is re-split around the new
+  // text, and the block at `active` can turn out to be the blank line above what was just typed. A block
+  // that does not hold the caret cannot be typed into, because the characters splice at its edge and land in
+  // front of each other, so the source follows the caret instead. A caret at a block's own end belongs to
+  // that block: that is where typing appends. `unitAt` picks the block for a caret on a boundary, and the
+  // last block for one past the end of the note.
+  const holdsCaret = (i: number) =>
+    caretAfterWrite.current !== null && units[i] !== undefined && caretAfterWrite.current >= units[i].start && caretAfterWrite.current <= units[i].end;
+  const caretUnit = caretAfterWrite.current === null ? -1 : unitAt(units, caretAfterWrite.current);
   // An empty note is always in source: there is nothing to render, and a note with no textarea in it cannot
   // be typed into at all.
-  const shownActive = active ?? (note.content.length === 0 ? 0 : null);
+  const shownActive = active === null
+    ? (note.content.length === 0 ? 0 : null)
+    : caretAfterWrite.current === null || holdsCaret(active) || caretUnit < 0 ? active : caretUnit;
   const activeUnit: Unit | null = shownActive !== null ? units[shownActive] ?? null : null;
   const refused = split.blocks.length === 1 && split.blocks[0].kind === UNSPLIT;
   /** The reading container, which is what a heading link scrolls and what a task click edits through. */
@@ -504,7 +520,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           const v = e.target.value;
           onChange({ content: note.content.slice(0, unit.start) + v + note.content.slice(unit.end) });
           syncTitleFromHeading(note.content.slice(0, unit.start) + v + note.content.slice(unit.end));
-          setSel(unit.start + e.target.selectionStart);
+          const caret = unit.start + e.target.selectionStart;
+          caretAfterWrite.current = caret;
+          // The write moves the caret, and the block that ends up in source may not be the one it was typed
+          // into, so the caret is put back where the write left it once the new block is on screen.
+          pendingSelection.current = { start: caret, end: caret };
+          setSel(caret);
         }}
         onSelect={(e) => setSel(unit.start + (e.target as HTMLTextAreaElement).selectionStart)}
         onKeyDown={(e) => {
@@ -525,6 +546,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             const edge = units[target];
             if (!edge) return;
             const at = e.key === "End" ? edge.end : edge.start;
+            caretAfterWrite.current = null;
             setActive(target);
             // The target is often the block already in source, and then setActive changes nothing, so the
             // layout effect that applies a pending selection never runs: the ref stays armed and the next
@@ -555,7 +577,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           onBodyKeyDown(e);
         }}
         onPaste={onBodyPaste} onDrop={onBodyDrop} onDragOver={onBodyDragOver}
-        onBlur={() => setActive(null)}
+        onBlur={() => { caretAfterWrite.current = null; setActive(null); }}
         aria-label="Current block"
         placeholder="Start writing… link notes with [[double brackets]]"
         className="block w-full resize-none bg-transparent font-mono text-[15px] leading-7 outline-none"
@@ -717,6 +739,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     if (mode === "read") setMode("live");
     const index = unitAt(units, start);
     const unit = units[index];
+    caretAfterWrite.current = null;
     setActive(index >= 0 ? index : null);
     requestAnimationFrame(() => {
       ta.current?.focus();
@@ -745,6 +768,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const activate = (index: number, x: number, y: number) => {
     const unit = units[index];
     if (!unit) return;
+    caretAfterWrite.current = null;
     setActive(index);
     const at = caretIn(unit, x, y);
     requestAnimationFrame(() => {

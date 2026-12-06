@@ -144,11 +144,7 @@ describe("the caret in the live editor", () => {
     expect(current?.value, "one textarea holds the whole note, as an empty note's does").toBe("\n\n");
   });
 
-  // Blocked on the space-unit rule, which is a separate decision: after the first character the note is no
-  // longer whitespace, the block in source becomes the blank line above the text, and every later character
-  // is spliced at that blank line's edge, in front of the one before it. The trace on 2026-12-06:
-  // "\n\n" then H -> textarea "\n\n" caret 2 while the note reads "\n\nH"; e -> "\n\neH"; o -> "\n\nolleH".
-  it.skip("keeps the order of a word typed after every character is deleted", async () => {
+  it("keeps the order of a word typed after every character is deleted", async () => {
     await writeDoc(WORKSPACE_KEY, { notes: [note("Untitled", "# Untitled\n\n")], folders: [] });
     await mount();
     const ta = await open("Untitled");
@@ -164,9 +160,45 @@ describe("the caret in the live editor", () => {
       const current = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Current block"]');
       if (!current) throw new Error("the note lost its textarea after the deletion");
       current.focus();
+      // The browser puts the caret at the end of a textarea whose value the app has just replaced, which is
+      // where the person's caret is after the deletion.
+      if (ch === "H") current.setSelectionRange(current.value.length, current.value.length);
       await type(current, ch);
     }
     expect(await until((c) => c.endsWith("Hello")), "the word is in the order it was typed").toBe("\n\nHello");
+  });
+
+
+  it("keeps the source in the paragraph a character is typed at the end of", async () => {
+    await writeDoc(WORKSPACE_KEY, { notes: [note("Two blocks", "first\n\nsecond")], folders: [] });
+    await mount();
+    const ta = await open("Two blocks");
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    await type(ta, "X");
+    expect(ta.value, "the character goes where the caret was, in the same block").toBe("firstX");
+    expect(ta.dataset.unit, "and the source does not move to the block after it").toBe("0");
+    expect(await until((c) => c === "firstX\n\nsecond")).toBe("firstX\n\nsecond");
+  });
+
+  it("keeps typing in the block a line break leaves the caret in", async () => {
+    await writeDoc(WORKSPACE_KEY, { notes: [note("Two blocks", "first\n\nsecond")], folders: [] });
+    await mount();
+    const ta = await open("Two blocks");
+    ta.focus();
+    ta.setSelectionRange(2, 2);
+    await act(async () => {
+      const value = ta.value;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(ta, value.slice(0, 2) + "\n" + value.slice(2));
+      ta.setSelectionRange(3, 3);
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    const current = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Current block"]');
+    if (!current) throw new Error("the line break took the textarea away");
+    current.focus();
+    await type(current, "Z");
+    expect(await until((c) => c.includes("Z")), "the character goes where the line break left the caret").toBe("fi\nZrst\n\nsecond");
   });
 
   it("still moves to another block and types there, which is what the pending selection is for", async () => {
