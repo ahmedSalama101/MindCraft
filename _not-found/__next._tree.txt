@@ -1,4 +1,4 @@
 :HL["/MindCraft/_next/static/chunks/0kbuc_qv-1w1n.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"/_not-found","h":96,"c":"$Q2"}]]
-0:{"b":"eXinP5oq_MtJm7PXF3U9v","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"5nHEWZ3wznA2sFazMdQhY","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
