@@ -69,7 +69,7 @@ const previewOf = (n: Note) => {
 import { NoteResultRow } from "./NoteResultRow";
 import type { MenuVia } from "./useRowMenu";
 import { createSession } from "@/lib/commands/session";
-import { appendCapture, appendToNote, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
+import { appendCapture, appendToNote, createFolder, createNote, deleteNote, insertText, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
 import { effectiveBindings, labelFor, resolve } from "@/lib/commands/keymap";
 import { afterCommand, afterTyping, undoRoute } from "@/lib/editor/undo-routing";
 import HotkeySettings from "./HotkeySettings";
@@ -915,9 +915,18 @@ export default function App() {
     { id: "trash", label: `Trash (${trashed.length})`, hint: "deleted notes", run: () => { setTrashOpen(true); setOpen(false); setTab("notes"); } },
   ];
 
-  const attachTo = async (id: string, files: File[]) => {
+  /** Stores the files and writes the references into the note.
+   *
+   *  `index` is where the references go. A drop, a paste and the menu's Attach item pass nothing and the
+   *  reference lands at the end of the note, which is what they have always done; the toolbar's Image tool
+   *  passes the caret, because someone writing in the middle of a note who presses Image expects the
+   *  picture there and not at the bottom of the page.
+   *
+   *  Returns how many characters it inserted at `index`, so the caller can put the caret after them, or
+   *  null when nothing was written (a refusal, a file that could not be stored, an append). */
+  const attachTo = async (id: string, files: File[], index?: number): Promise<number | null> => {
     const refused = refuseWrite();
-    if (refused) { setToast(refused); return; }
+    if (refused) { setToast(refused); return null; }
     // Storing the bytes can fail (a full phone, a browser that refuses storage). Nothing may be written
     // into the note until it has not: a reference to bytes that are not here is a broken note, and the
     // rejection used to escape unhandled, so the person was told nothing at all.
@@ -944,16 +953,20 @@ export default function App() {
     }
     const said = [...tooLarge, ...(failed.length ? [failed.length === 1 ? `"${failed[0]}" could not be attached.` : `${failed.length} files could not be attached: ${failed.join(", ")}.`] : [])];
     if (said.length) setToast(said.join(" "));
-    if (!parts.length) return;
+    if (!parts.length) return null;
     // Through the command layer, so the reference is one more thing Undo can take back with everything
     // else. The bytes stay in the file store when an undo removes the reference: they are unreferenced,
     // not lost, and dropping them here is how an undo would become data loss.
-    const out = session.run(appendToNote({ noteId: id, text: parts.join(""), at: Date.now() }));
-    if (!out.ok) { setToast(out.reason); return; }
+    const text = parts.join("");
+    const out = index === undefined
+      ? session.run(appendToNote({ noteId: id, text, at: Date.now() }))
+      : session.run(insertText({ noteId: id, index, text, at: Date.now() }));
+    if (!out.ok) { setToast(out.reason); return null; }
     // The attach used to succeed in silence, so the only Undo on screen was the one in the command palette.
     // Naming it here puts the toast bar's Undo one tap away, with the reference it would take back. When a
     // file in the same paste was refused, that message stays: it is the one that needs reading.
     if (!said.length) setToast(parts.length === 1 ? "Attachment added" : `${parts.length} attachments added`);
+    return index === undefined ? null : text.length;
   };
 
   async function exportAll() {
@@ -1569,7 +1582,7 @@ export default function App() {
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}
-            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
+            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}

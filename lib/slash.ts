@@ -121,3 +121,21 @@ export function applySlash(
   const { text: block, caretOffset } = item.insert;
   return { text: before + block + after, caret: slash.start + caretOffset, caretEnd: slash.start + caretOffset };
 }
+
+/** The note and caret after putting heading `level` on the caret's line.
+ *
+ *  A heading is a property of the line, so choosing Heading 2 on a line that already says `# ` has to
+ *  replace that marker rather than stack a second one: the toolbar's old H1/H2/H3 buttons prepended, so
+ *  pressing H2 on a heading left `## # Title`, which renders as a heading whose text starts with `#`.
+ *  Levels are clamped to 1..6 because the renderer knows no seventh, and the line's own marker is the only
+ *  thing that changes: the words and every other line stay exactly as they were. */
+export function applyHeading(text: string, caret: number, level: number): { text: string; caret: number } {
+  const prefix = "#".repeat(Math.min(6, Math.max(1, Math.round(level)))) + " ";
+  const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
+  const existing = /^#{1,6}[ \t]+/.exec(text.slice(lineStart));
+  const oldLen = existing ? existing[0].length : 0;
+  const next = text.slice(0, lineStart) + prefix + text.slice(lineStart + oldLen);
+  // The caret keeps its place in the line, and never lands inside the new marker when it was at the start.
+  const moved = Math.max(lineStart + prefix.length, caret + prefix.length - oldLen);
+  return { text: next, caret: moved };
+}

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_SETTINGS,
   MIRROR_KEY,
+  SETTINGS_SCHEMA_VERSION,
   type Settings,
   SettingsConflict,
   parseMirror,
@@ -213,7 +214,7 @@ describe("an older record is migrated on disk, not only in memory", () => {
     expect(first.settings.accentHue).toBe(DEFAULT_SETTINGS.accentHue);
     expect(first.settings.theme).toBe("light");
     const stored = (await readRecord<{ schemaVersion: number; accentHue: number; rev: number }>("settings", "prefs"))!;
-    expect(stored).toMatchObject({ schemaVersion: 3, accentHue: DEFAULT_SETTINGS.accentHue, rev: 5 });
+    expect(stored).toMatchObject({ schemaVersion: SETTINGS_SCHEMA_VERSION, accentHue: DEFAULT_SETTINGS.accentHue, rev: 5 });
 
     const second = await readAndMigrateSettings();
     const again = (await readRecord<{ rev: number }>("settings", "prefs"))!;
@@ -224,7 +225,33 @@ describe("an older record is migrated on disk, not only in memory", () => {
   it("leaves a version 1 record that holds a real hue at that hue", async () => {
     await putRaw({ schemaVersion: 1, rev: 1, accentHue: 200 });
     expect((await readAndMigrateSettings()).settings.accentHue).toBe(200);
-    expect(((await readRecord<{ schemaVersion: number }>("settings", "prefs"))!).schemaVersion).toBe(3);
+    expect(((await readRecord<{ schemaVersion: number }>("settings", "prefs"))!).schemaVersion).toBe(SETTINGS_SCHEMA_VERSION);
+  });
+
+  it("moves a stored editor mode of \"edit\" to live once, because live is what the app opens on now", async () => {
+    await putRaw({ schemaVersion: 3, rev: 2, editor: { mode: "edit", spellcheck: true } });
+    expect(validateSettings({ schemaVersion: 3, editor: { mode: "edit" } }).settings.editor.mode, "read as live before anything is written").toBe("live");
+    const read = await readAndMigrateSettings();
+    expect(read.settings.editor.mode).toBe("live");
+    const stored = (await readRecord<{ schemaVersion: number; editor: { mode: string; spellcheck?: boolean } }>("settings", "prefs"))!;
+    expect(stored, "the record on disk says live, and the rest of the editor block is kept").toMatchObject({
+      schemaVersion: SETTINGS_SCHEMA_VERSION,
+      editor: { mode: "live", spellcheck: true },
+    });
+
+    // Picking Source after the upgrade writes "edit" against the new version, and the migration never runs
+    // again: the person's choice is the one that stays.
+    await updateRecord("settings", "prefs", (current) => ({ ...(current as object), editor: { ...(current as { editor: object }).editor, mode: "edit" } }));
+    const after = await readAndMigrateSettings();
+    expect(after.settings.editor.mode, "a choice made after the upgrade is not migrated away").toBe("edit");
+  });
+
+  it("leaves a stored mode of read or live alone", async () => {
+    for (const mode of ["read", "live"] as const) {
+      await putRaw({ schemaVersion: 3, rev: 3, editor: { mode } });
+      expect((await readAndMigrateSettings()).settings.editor.mode).toBe(mode);
+      expect(((await readRecord<{ editor: { mode: string } }>("settings", "prefs"))!).editor.mode).toBe(mode);
+    }
   });
 
   it("keeps a shortcut the reader repairs on disk, so the row that explains it survives the upgrade", async () => {
@@ -237,7 +264,7 @@ describe("an older record is migrated on disk, not only in memory", () => {
     expect(problemFields(read.problems)).toEqual(["hotkeys.edit.undo"]);
     const stored = (await readRecord<{ schemaVersion: number; rev: number; hotkeys: Record<string, string> }>("settings", "prefs"))!;
     expect(stored, "the unusable shortcut is still on disk to be reported").toMatchObject({
-      schemaVersion: 3,
+      schemaVersion: SETTINGS_SCHEMA_VERSION,
       rev: 8,
       hotkeys: { "edit.undo": "Mod+K" },
     });

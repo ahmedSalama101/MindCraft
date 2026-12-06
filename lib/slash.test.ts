@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "./slash";
+import { SLASH_ITEMS, applyHeading, applySlash, slashAt, slashItems } from "./slash";
 
 const heading = SLASH_ITEMS.find((i) => i.id === "heading")!;
 const task = SLASH_ITEMS.find((i) => i.id === "task")!;
@@ -125,5 +125,43 @@ describe("the inserts that already rendered but could not be inserted", () => {
 
   it("keeps every id unique, since the menu is keyed by it", () => {
     expect(new Set(SLASH_ITEMS.map((i) => i.id)).size).toBe(SLASH_ITEMS.length);
+  });
+});
+
+describe("choosing a heading from the toolbar's menu", () => {
+  it("puts the marker on the caret's line, and nowhere else", () => {
+    const out = applyHeading("first\nsecond\nthird", 9, 2);
+    expect(out.text).toBe("first\n## second\nthird");
+    expect(out.caret).toBe(12);
+  });
+
+  it("replaces a marker the line already has instead of stacking a second one", () => {
+    const out = applyHeading("# Title", 7, 3);
+    expect(out.text).toBe("### Title");
+    expect(out.caret).toBe(9);
+  });
+
+  it("changes level six ways, each to its own marker", () => {
+    for (let level = 1; level <= 6; level += 1) {
+      expect(applyHeading("## Title", 8, level).text).toBe(`${"#".repeat(level)} Title`);
+    }
+  });
+
+  it("keeps a caret that sat at the line start after the marker, not inside it", () => {
+    expect(applyHeading("Title", 0, 2)).toEqual({ text: "## Title", caret: 3 });
+  });
+
+  it("keeps a caret further into the line on the same character", () => {
+    expect(applyHeading("### Ti tle", 8, 1)).toEqual({ text: "# Ti tle", caret: 6 });
+  });
+
+  it("clamps a level the renderer cannot draw, so nothing writes seven hashes", () => {
+    expect(applyHeading("x", 0, 9).text).toBe("###### x");
+    expect(applyHeading("x", 0, 0).text).toBe("# x");
+  });
+
+  it("leaves a line that only looks like a heading alone, and every other line with it", () => {
+    expect(applyHeading("#hashtag\nbody", 3, 2).text).toBe("## #hashtag\nbody");
+    expect(applyHeading("body\n\n# Head", 0, 4).text).toBe("#### body\n\n# Head");
   });
 });

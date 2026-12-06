@@ -451,6 +451,19 @@ body :focus-visible {
 .prose-md .math-block { display: block; margin: .8rem 0; text-align: center; }
 .prose-md .math-error { color: rgb(var(--danger)); font-family: ui-monospace, Menlo, monospace; font-size: .9em; white-space: pre-wrap; }
 
+/* ---- Diagrams (a ```mermaid fence, lib/mermaid-hydrate.ts) --------------------------------------
+   The box holds the drawn diagram and, hidden while it is showing, the code block the fence came from.
+   The SVG keeps its own aspect ratio so it scales down on a phone, and a diagram wider than the note
+   scrolls inside its own box instead of pushing the page sideways. No colour is set here: mermaid draws
+   with its own theme, chosen for the theme in use, and its rules are installed per theme (lib/mermaid.ts).
+   `[hidden]` is spelled out because a display rule on `pre` would otherwise win over the attribute. */
+.prose-md .mermaid-block { margin: .8rem 0; overflow-x: auto; }
+.prose-md .mermaid-block .mermaid-diagram { display: block; }
+.prose-md .mermaid-block svg { max-width: 100%; height: auto; }
+.prose-md .mermaid-block[data-mermaid="pending"] .mermaid-diagram { min-height: 1.5rem; }
+.prose-md .mermaid-block pre[hidden] { display: none; }
+.prose-md .mermaid-error { color: rgb(var(--danger)); font-family: ui-monospace, Menlo, monospace; font-size: .9em; white-space: pre-wrap; margin: .2rem 0 .5rem; }
+
 /* ---- The display title -------------------------------------------------------------------------
    The note title is the one place the app raises its voice, so it is a named style rather than a
    Tailwind size: the leading and the tracking are part of the size, and both change in Arabic. */
