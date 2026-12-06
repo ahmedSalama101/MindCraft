@@ -19,7 +19,16 @@ const DB_VERSION = 2;
 export const DOCS = "docs";
 export const SETTINGS_STORE = "settings";
 
+/** The notebook of a device that has not been split into spaces yet. It is the key the migration reads,
+ *  proves, and deletes (lib/spaces.ts), and nothing writes it again: a record written here after the move
+ *  would be a second notebook the app no longer opens. */
 export const WORKSPACE_KEY = "workspace";
+/** The index of spaces: one record naming them, so the app knows which notebooks exist before it reads any
+ *  of them (ADR-0024). */
+export const SPACES_KEY = "spaces";
+/** One notebook per space, in the same { notes, folders } shape the single notebook always had. Scoping is
+ *  by construction: a surface is handed one space's array and cannot reach another's. */
+export const workspaceKey = (spaceId: string) => `workspace:${spaceId}`;
 export const AI_KEY = "ai";
 
 export type Workspace = { notes: Note[]; folders: string[] };
