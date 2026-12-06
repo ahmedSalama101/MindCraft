@@ -75,6 +75,8 @@ import { appendCapture, appendToNote, createFolder, createNote, deleteNote, inse
 import { effectiveBindings, labelFor, resolve } from "@/lib/commands/keymap";
 import { afterCommand, afterTyping, undoRoute } from "@/lib/editor/undo-routing";
 import HotkeySettings from "./HotkeySettings";
+import RescueSection from "./RescueSection";
+import { DAMAGED_LIST, indexIsDamaged } from "@/lib/rescue-view";
 import type { CommandCall } from "@/lib/commands/types";
 
 /** Direct writers that are not commands: the known bypasses of the command layer.
@@ -318,9 +320,18 @@ export default function App() {
       if (cancelled) return;
       const opened = spaces.status === "failed" ? null : await openCurrentSpace();
       if (cancelled) return;
+      // The refusal is the honest one, but when the list of notebooks is damaged its sentence carries the
+      // validator's own lines ("spaces is not a list"), and that is not something a person can act on. Those
+      // lines stay in the rescue section's Details; the banner says what happened. A device that cannot be
+      // read at all throws here and keeps the sentence the start already made for it.
+      let damagedList = false;
+      if (spaces.status === "failed") {
+        try { damagedList = await indexIsDamaged(); } catch { damagedList = false; }
+      }
+      if (cancelled) return;
       const failure =
         spaces.status === "failed"
-          ? spaces.error
+          ? damagedList ? DAMAGED_LIST : spaces.error
           : opened === null
             ? "The spaces on this device could not be read."
             : opened.status === "failed"
@@ -1522,6 +1533,8 @@ export default function App() {
         <p className="text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders, attached files and your preferences, so restoring it on a new phone brings everything back.</p>
       </div>
 
+      <RescueSection failed={loadFailed} />
+
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">This device</h3>
       <div className="mb-3 space-y-3">
         <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette ({labelFor("palette.toggle", bindings) ?? "no shortcut"})</button>
@@ -1555,6 +1568,9 @@ export default function App() {
         <SaveBanner
           message={save.state === "error" ? `Not saved. ${save.error}` : `Storage problem: ${storageProblem}`}
           onRetry={retrySave}
+          // A storage problem that is not a failed write is not fixed by trying again: the way out is in
+          // Settings, and the banner is the only thing on screen while the start is refusing.
+          action={storageProblem ? { label: "What now?", onClick: () => { setOpen(false); setTrashOpen(false); setTab("settings"); } } : undefined}
         />
       )}
       {noteMenu && (() => {
