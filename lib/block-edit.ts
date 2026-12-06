@@ -18,11 +18,6 @@ const CODE = "code";
 /** The kind of block whose first two lines decide whether it is one at all. */
 const TABLE = "table";
 
-/** The kind of block whose extent depends on the indentation of the lines after it: an item grows to take in
- *  an indented block below a blank line, and shrinks when the indent stops matching. No single line's text
- *  certifies that, so a list never takes the fast path. */
-const LIST = "list";
-
 /** The kind of block that holds only the line endings between two blocks. It is not editable: a caret that
  *  lands here is moved to the nearest block with text in it. */
 export const SPACE = "space";
@@ -172,7 +167,10 @@ export function restep(prev: Split, next: string): Restep {
   const lineStart = oneBlock && plain ? lineOf(prev.text, prefix).start : 0;
   const prefixOld = oneBlock && plain ? prefixAt(prev.text, prefix) : "";
   const prefixNew = oneBlock && plain ? prefixAt(next, prefix) : "";
-  const keepsPrefix = oneBlock && plain && prefix >= lineStart + prefixOld.length && prefixOld === prefixNew;
+  // Strictly after the prefix, not at its end: a character typed at the first content character of a line is
+  // what the line now starts with, and for a list item that is enough to change what the parser makes of the
+  // lines below it. One character further in, the line's opening bytes are the ones it had.
+  const keepsPrefix = oneBlock && plain && prefix > lineStart + prefixOld.length && prefixOld === prefixNew;
   // And the block that comes out has to be one the splitter would produce: not empty (a caret cannot land in
   // one), not whitespace only, and not ending in a line ending - a block's text never does, the trailing line
   // endings are a `space` block of their own.
@@ -203,7 +201,7 @@ export function restep(prev: Split, next: string): Restep {
   const prefixFence = !line || /[`~]{3,}/.test(prev.text.slice(line.start, line.start + prefixOld.length));
 
   if (keepsText && tableSafe && linePlain && lineEndSafe && lineProse && !prefixFence) {
-    if (block.kind !== SPACE && block.kind !== CODE && block.kind !== UNSPLIT && block.kind !== LIST) {
+    if (block.kind !== SPACE && block.kind !== CODE && block.kind !== UNSPLIT) {
       const blocks = prev.blocks.slice();
       blocks[first] = { start: block.start, end: block.end + delta, kind: block.kind };
       for (let k = first + 1; k < blocks.length; k++) {

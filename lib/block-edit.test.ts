@@ -58,12 +58,24 @@ describe("restep: ordinary typing inside one block", () => {
   it("a replacement of the same length keeps every offset where it was", () => {
     const text = "alpha\n\nbeta\n\ngamma";
     const before = split(text);
-    const at = text.indexOf("beta");
-    const next = text.slice(0, at) + "BETA" + text.slice(at + 4);
+    // One character in, not at the line's first character: an edit that starts on the first character of a
+    // line is the case the next test covers, and it is a window on purpose.
+    const at = text.indexOf("beta") + 1;
+    const next = text.slice(0, at) + "ETA" + text.slice(at + 3);
     const { blocks, lexed } = restep(before, next);
     expect(lexed).toBe(0);
     expect(blocks).toEqual(before.blocks);
     tiles(next, blocks);
+  });
+
+  it("a character typed at a line's first character is a window, because that is what the line now starts with", () => {
+    const text = "alpha\n\nbeta\n\ngamma";
+    const at = text.indexOf("beta");
+    const next = text.slice(0, at) + "#" + text.slice(at);
+    const { blocks, lexed } = restep(split(text), next);
+    expect(lexed).toBeGreaterThan(0);
+    tiles(next, blocks);
+    agreesWithFullSplit(next, blocks);
   });
 
   it("deleting a character inside a block moves the boundary back by one", () => {
@@ -295,13 +307,15 @@ describe("restep: a single character can change what a line is", () => {
     });
   }
 
-  it("typing inside a list item is a window, because a list's extent depends on the lines after it", () => {
+  it("typing inside a list item keeps the fast path, because the marker's whitespace is the prefix", () => {
     const text = "alpha\n\n- one\n- two";
     const before = split(text);
-    const at = text.indexOf("- one") + 2;
+    // After "- o", so the line's opening bytes are untouched: the item's content indent, which is what decides
+    // where the list ends, is set by the whitespace after the marker and cannot have moved.
+    const at = text.indexOf("- one") + 4;
     const next = text.slice(0, at) + "x" + text.slice(at);
     const { blocks, lexed } = restep(before, next);
-    expect(lexed).toBeGreaterThan(0);
+    expect(lexed).toBe(0);
     tiles(next, blocks);
     agreesWithFullSplit(next, blocks);
   });
@@ -383,6 +397,29 @@ describe("a refusal is sticky only while the note is still past a cap", () => {
     expect(lexed).toBe(next.length);
     expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
     tiles(next, blocks);
+  });
+});
+
+describe("a list takes the fast path, because its boundary lives in the line prefix", () => {
+  // The over-correction this replaces made a long list the slow case: with every list edit on the window
+  // path, one keystroke in a 4,000-item list re-lexed the whole list three times over, 100 ms against 7.6 ms
+  // before the marker fix. The marker's whitespace is part of the line's prefix, so an edit after the prefix
+  // cannot move the list's boundary, and the prefix rule is the whole guard.
+  it("typing inside an item of a four-thousand-item list parses nothing", () => {
+    const text = Array.from({ length: 4_000 }, (_, i) => `- item ${i}`).join("\n") + "\n";
+    const before = split(text);
+    const at = text.indexOf("- item 2,000") + "- item 2".length;
+    const next = text.slice(0, at) + "x" + text.slice(at);
+    const { blocks, lexed } = restep(before, next);
+    expect(lexed).toBe(0);
+    tiles(next, blocks);
+    agreesWithFullSplit(next, blocks);
+  });
+
+  it("a space typed straight after the marker is not the fast path", () => {
+    const text = "- one\n- two\n";
+    const next = "-  one\n- two\n";
+    expect(restep(split(text), next).lexed).toBeGreaterThan(0);
   });
 });
 
