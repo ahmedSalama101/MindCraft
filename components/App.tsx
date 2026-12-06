@@ -1212,13 +1212,13 @@ export default function App() {
       </nav>
 
       <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:border-r md:border-line ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
-        <div className="safe-t flex items-center justify-between gap-2 px-4 pb-2 pt-4">
-          <div className="flex items-baseline gap-2">
+        <div className="safe-t flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 pb-2 pt-4">
+          <div className="flex shrink-0 items-baseline gap-2">
             <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
             <SaveStatus state={save} />
           </div>
-          <div className="flex min-w-0 gap-1">
-            <button onClick={() => setPalette(true)} aria-label="Command palette" title={`Command palette (${labelFor("palette.toggle", bindings) ?? "no shortcut"})`} className="min-w-0 max-w-[5.5rem] shrink truncate rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{labelFor("palette.toggle", bindings) === labelFor("palette.toggle") ? "⌘K" : (labelFor("palette.toggle", bindings) ?? "Palette")}</button>
+          <div className="flex gap-1">
+            <button onClick={() => setPalette(true)} aria-label="Command palette" title={`Command palette (${labelFor("palette.toggle", bindings) ?? "no shortcut"})`} className="max-w-[6rem] shrink-0 truncate rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{labelFor("palette.toggle", bindings) === labelFor("palette.toggle") ? "⌘K" : (labelFor("palette.toggle", bindings) ?? "Palette")}</button>
             <button onClick={newFolder} aria-label="New folder" className="shrink-0 whitespace-nowrap rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
             <button onClick={() => create()} aria-label="New note" className="shrink-0 whitespace-nowrap rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
           </div>
