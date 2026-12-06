@@ -161,6 +161,10 @@ test.describe("renderer: code highlighting and math", () => {
     await expect(page.locator(".prose-md")).toContainText("after");
   });
 
+  // These two measure wall-clock time on the built app, so they must not share the box with each other:
+  // a render that is racing another render reports the race, not the app.
+  test.describe.configure({ mode: "serial" });
+
   test("a 5,000-line note with code blocks still renders in usable time", async ({ page }) => {
     const parts: string[] = [];
     for (let i = 0; i < 70; i++) {
