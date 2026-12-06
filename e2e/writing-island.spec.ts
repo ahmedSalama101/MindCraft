@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { newNote, openApp, openNote, reloadApp, scriptDialogs, uniqueTitle } from "./helpers";
 
+/** A real 1x1 PNG, not four bytes with a PNG signature: the reader has only drawn the picture if the
+ *  browser decoded it, and a broken file also produces an <img>. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
 test.describe("writing island", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -27,8 +34,19 @@ test.describe("writing island", () => {
       expect(row.font).toBeGreaterThanOrEqual(12);
     }
     expect(await tools.evaluate((el) => el.scrollWidth <= el.clientWidth), "no horizontal toolbar scroll").toBe(true);
+    // The bar's geometry is a contract, not an accident: two rows, 342 wide, 160 tall, every tool 44x44. A
+    // seventh control per row and a Heading menu are what fits inside it; a fourth row is what does not.
+    const islandBox = (await tools.locator("..").boundingBox())!;
+    expect(Math.round(islandBox.width), "the island is 342 wide").toBe(342);
+    expect(Math.round(islandBox.height), "the island is 160 tall").toBe(160);
+    for (const row of rows) {
+      expect(row.width, `${row.name} is a 44px target`).toBe(44);
+      expect(row.height, `${row.name} is a 44px target`).toBe(44);
+    }
     const body = page.getByPlaceholder(/Start writing/);
-    const names = await tools.getByRole("button").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-label") || b.textContent || ""));
+    // Image opens the file picker and Heading opens the six-level menu, so neither writes into the note on
+    // its own; both have their own test below. Every other tool is one tap that must change the note.
+    const names = (await tools.getByRole("button").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-label") || b.textContent || ""))).filter((n) => n !== "Image" && n !== "Heading");
     for (const name of names) {
       await body.fill("plain text\n");
       await body.focus();
@@ -87,5 +105,61 @@ test.describe("writing island", () => {
     await page.getByRole("button", { name: "More actions", exact: true }).click();
     await page.getByRole("button", { name: "Code block", exact: true }).click();
     await expect(body).toHaveValue(/```\ncode\n```/);
+  });
+
+  test("one Heading control carries all six levels and replaces a marker instead of stacking one", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Island headings");
+    await newNote(page, title, "plain text\n", { expectRow: false });
+    const tools = page.getByRole("toolbar", { name: "Formatting" });
+    const body = page.getByPlaceholder(/Start writing/);
+    const heading = tools.getByRole("button", { name: "Heading", exact: true });
+    await expect(heading).toHaveAttribute("aria-haspopup", "menu");
+    await expect(heading).toHaveAttribute("aria-expanded", "false");
+    await body.click();
+    await body.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(0, 0));
+    await heading.click();
+    const menu = page.getByRole("menu", { name: "Heading level" });
+    await expect(menu).toBeVisible();
+    await expect(heading).toHaveAttribute("aria-expanded", "true");
+    await expect(menu.getByRole("menuitem")).toHaveCount(6);
+    await menu.getByRole("menuitem", { name: "Heading 3", exact: true }).click();
+    await expect(body).toHaveValue("### plain text\n");
+    await expect(menu).toHaveCount(0);
+    // The same line at another level: the marker is replaced, not doubled.
+    await heading.click();
+    await menu.getByRole("menuitem", { name: "Heading 5", exact: true }).click();
+    await expect(body).toHaveValue("##### plain text\n");
+    await heading.click();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await heading.click();
+    await expect(menu).toBeVisible();
+    await body.click();
+    await expect(menu).toHaveCount(0);
+  });
+
+  test("the Image tool attaches a picture, and the reader draws it", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Island image");
+    await newNote(page, title, "plain text\n", { expectRow: false });
+    const tools = page.getByRole("toolbar", { name: "Formatting" });
+    const body = page.getByPlaceholder(/Start writing/);
+    await body.click();
+    const chooserPromise = page.waitForEvent("filechooser");
+    await tools.getByRole("button", { name: "Image", exact: true }).click();
+    const chooser = await chooserPromise;
+    // The button offers pictures, not every file: the attach item in the menu is the general one.
+    await expect(page.locator('input[type="file"][accept="image/*"]')).toHaveCount(1);
+    await chooser.setFiles({ name: "pixel.png", mimeType: "image/png", buffer: PNG });
+    await expect(body, "the note holds the reference the reader resolves").toHaveValue(/!\[\]\(attach:[A-Za-z0-9_-]+\)/);
+    await page.getByRole("button", { name: "Read", exact: true }).click();
+    const img = page.locator("img.attach-img").first();
+    await expect(img).toBeVisible();
+    await expect
+      .poll(async () => img.evaluate((el) => (el as HTMLImageElement).naturalWidth), { message: "the browser decoded the picture, so the reader drew it" })
+      .toBeGreaterThan(0);
   });
 });
