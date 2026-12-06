@@ -5,6 +5,7 @@ import { Note, findByTitle, norm, uniqueTitle } from "@/lib/notes";
 import { noteBlock, rank } from "@/lib/retrieval";
 import { renderMarkdown } from "@/lib/markdown";
 import AISetup from "./AISetup";
+import BackButton from "./BackButton";
 
 type Turn = { role: "user" | "assistant"; content: string; sources?: Note[]; note?: string; error?: boolean };
 type Sub = "ask" | "draft" | "setup";
@@ -21,9 +22,9 @@ const DRAFT_SYSTEM = `You write a new Markdown note for the user. Use the provid
 - Link related source notes with [[Exact Note Title]] where natural.
 - Reply with the note only, no preamble, no code fences.`;
 
-export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, createNote }: {
+export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, createNote, onBack }: {
   notes: Note[]; cfg: AIConfig; setCfg: (c: AIConfig) => void; activeId: string | null;
-  openNote: (id: string) => void; createNote: (title: string, content: string) => void;
+  openNote: (id: string) => void; createNote: (title: string, content: string) => void; onBack: () => void;
 }) {
   const [sub, setSub] = useState<Sub>(hasKey(cfg) ? "ask" : "setup");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -92,6 +93,7 @@ export default function AIPanel({ notes, cfg, setCfg, activeId, openNote, create
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="safe-t flex items-center gap-1 px-3 pb-2 pt-[max(1rem,var(--safe-top))]">
+        <BackButton onClick={onBack} />
         <h2 className="mr-2 text-lg font-bold">MindCraft AI</h2>
         {(["ask", "draft", "setup"] as Sub[]).map((s) => (
           <button key={s} onClick={() => setSub(s)} className={`rounded-md px-3 py-2 text-sm ${sub === s ? "bg-line text-accent" : "text-dim active:bg-line"}`}>{s === "ask" ? "Ask" : s === "draft" ? "Draft" : "Setup"}</button>
