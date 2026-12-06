@@ -36,6 +36,7 @@
   --ai-glow-1: 255 255 255;
   --ai-glow-2: 142 99 255;
   --ai-glow-alpha: 0.30;
+  --ai-glow-reach: 70%;
   --on-accent-2: 12 13 16;
   --accent-2-ink: 169 155 199;
   /* status */
@@ -91,9 +92,13 @@
   --ai-field-3: #ff2e9a;
   /* The AI mark's aura, painted inside its disc. In light it is a warm bloom of the field's own hue at
      low alpha; a grey aura on a white sheet reads as a smudge, which is the failure this avoids. */
-  --ai-glow-1: 255 46 154;
-  --ai-glow-2: 123 75 255;
-  --ai-glow-alpha: 0.20;
+  /* Light: the aura is a violet core inside the disc, not a wash over it. Pink at 0.20 lifted the warm
+     grey fill to near-white and the button stopped reading as a surface; violet at 0.16 deepens the fill
+     instead, and the reach stops short of the edge so the disc keeps a ring of its own colour. */
+  --ai-glow-1: 123 75 255;
+  --ai-glow-2: 255 46 154;
+  --ai-glow-alpha: 0.16;
+  --ai-glow-reach: 54%;
   --on-accent-2: 19 21 26;
   --accent-2-ink: 107 92 140;
   --danger: 179 38 30;
@@ -419,7 +424,7 @@ body :focus-visible {
 .ai-breathe { animation: ai-breathe 3.6s ease-in-out infinite; transform-origin: 50% 50%; }
 .ai-aura {
   position: absolute; inset: 0; border-radius: 9999px; pointer-events: none;
-  background: radial-gradient(circle at 50% 48%, rgb(var(--ai-glow-1) / var(--ai-glow-alpha)) 0%, rgb(var(--ai-glow-2) / calc(var(--ai-glow-alpha) * 0.55)) 42%, transparent 70%);
+  background: radial-gradient(circle at 50% 48%, rgb(var(--ai-glow-1) / var(--ai-glow-alpha)) 0%, rgb(var(--ai-glow-2) / calc(var(--ai-glow-alpha) * 0.45)) calc(var(--ai-glow-reach) * 0.62), transparent var(--ai-glow-reach));
   animation: ai-aura 3.6s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) { .ai-breathe, .ai-aura { animation: none; } .ai-aura { opacity: 0.8; } }
