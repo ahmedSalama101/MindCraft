@@ -64,6 +64,47 @@ export async function readWorkspace(page: Page): Promise<StoredWorkspace> {
   }, DB_NAME);
 }
 
+/** The workspace reduced to what a poll needs: each note's title, how long its content is, and the first
+ *  few characters of it.
+ *
+ *  Reading a 2 MB note back out of the page on every poll costs more than the import being waited for,
+ *  and the claim in those places is about the title and the size, not the body. The reduction happens
+ *  inside the page, so only a few hundred bytes cross back per poll. */
+export async function readWorkspaceSummary(
+  page: Page,
+): Promise<{ title: string; contentLength: number; head: string }[]> {
+  return page.evaluate(async (dbName: string) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(dbName);
+      request.onupgradeneeded = () => {
+        const opened = request.result;
+        if (!opened.objectStoreNames.contains("docs")) opened.createObjectStore("docs", { keyPath: "key" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise<{ title: string; contentLength: number; head: string }[]>((resolve, reject) => {
+        const tx = db.transaction("docs", "readonly");
+        const get = tx.objectStore("docs").get("workspace");
+        get.onsuccess = () => {
+          const value = (get.result as { value?: StoredWorkspace } | undefined)?.value;
+          resolve(
+            (value?.notes ?? []).map((note) => ({
+              title: note.title,
+              contentLength: note.content.length,
+              head: note.content.slice(0, 200),
+            })),
+          );
+        };
+        get.onerror = () => reject(get.error);
+      });
+    } finally {
+      db.close();
+    }
+  }, DB_NAME);
+}
+
 /** Waits until the workspace committed to the device satisfies `predicate`.
  *
  *  The app debounces its writes by 250ms, so a change made in the UI is not on the device the instant
@@ -257,6 +298,60 @@ export async function newNote(
 
 }
 
+/** Puts one note straight on the device and reloads, so the app reads it as one of its own.
+ *
+ *  SETUP ONLY, for fixtures whose body is too big to type. What those specs measure is what the app does
+ *  when it opens the note; filling a few thousand lines through the textarea measures the textarea, and
+ *  on a slow machine it can outlast the whole test before the thing being measured has started. */
+export async function seedNote(page: Page, title: string, content: string): Promise<void> {
+  await openApp(page);
+  await waitForWorkspace(page, (w) => w.notes.length > 0, "the initial seed write before adding the fixture");
+  await page.evaluate(
+    async ({ dbName, title, content }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(dbName);
+        request.onupgradeneeded = () => {
+          const opened = request.result;
+          if (!opened.objectStoreNames.contains("docs")) opened.createObjectStore("docs", { keyPath: "key" });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        const workspace = await new Promise<StoredWorkspace>((resolve, reject) => {
+          const tx = db.transaction("docs", "readonly");
+          const get = tx.objectStore("docs").get("workspace");
+          get.onsuccess = () => {
+            const value = (get.result as { value?: StoredWorkspace } | undefined)?.value;
+            resolve(value ?? { notes: [], folders: [] });
+          };
+          get.onerror = () => reject(get.error);
+        });
+        const now = Date.now();
+        workspace.notes.push({
+          id: `seed${now}`,
+          title,
+          folder: workspace.notes[0]?.folder ?? "",
+          content,
+          created: now,
+          updated: now,
+        });
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction("docs", "readwrite");
+          tx.objectStore("docs").put({ key: "workspace", value: workspace });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    },
+    { dbName: DB_NAME, title, content },
+  );
+  await reloadApp(page);
+  await expect(noteRow(page, title)).toBeVisible();
+}
+
 export async function openNote(page: Page, title: string): Promise<Locator> {
   await noteRow(page, title).first().click();
   const body = page.getByPlaceholder(/Start writing/);
@@ -266,7 +361,7 @@ export async function openNote(page: Page, title: string): Promise<Locator> {
 
 /** The editor's ⋯ menu, where delete and download live. */
 export async function openEditorMenu(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
 }
 
 /** Exports from the More tab and returns the file the browser actually wrote. */
@@ -351,8 +446,9 @@ export async function attachFile(
   page: Page,
   file: { name: string; mimeType: string; buffer: Buffer },
 ): Promise<string> {
+  await openEditorMenu(page);
   const chooserPromise = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Attach file" }).first().click();
+  await page.getByRole("button", { name: "Attach file", exact: true }).click();
   const chooser = await chooserPromise;
   await chooser.setFiles(file);
   const body = page.getByPlaceholder(/Start writing/);

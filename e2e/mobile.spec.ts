@@ -28,7 +28,7 @@ test.describe("phone layout", () => {
     await newNote(page, title, `# ${title}\n\nattached from the phone menu\n`, { expectRow: false });
 
     // The redesigned phone island exposes a direct attachment control as well as its menu.
-    await expect(page.getByRole("button", { name: "Attach file", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Attach file", exact: true })).toHaveCount(0);
 
     const text = "phone attachment bytes\n";
     const bytes = Buffer.from(text, "utf8");

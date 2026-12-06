@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { goToSection, newNote, openApp, openNote, uniqueTitle } from "./helpers";
+import { goToSection, newNote, openApp, openNote, seedNote, uniqueTitle } from "./helpers";
 
 /** Code highlighting and formulas, in the real built app, in both themes.
  *
@@ -172,7 +172,7 @@ test.describe("renderer: code highlighting and math", () => {
 
     await openApp(page);
     const title = uniqueTitle("Large note");
-    await newNote(page, title, note);
+    await seedNote(page, title, note);
     await openNote(page, title);
     const started = Date.now();
     await page.getByRole("button", { name: "Read", exact: true }).click();
@@ -190,7 +190,7 @@ test.describe("renderer: code highlighting and math", () => {
     // because a unit test on the HTML cannot see a layout cost.
     await openApp(page);
     const title = uniqueTitle("Dollars");
-    await newNote(page, title, "$".repeat(200_000));
+    await seedNote(page, title, "$".repeat(200_000));
     await openNote(page, title);
     const started = Date.now();
     await page.getByRole("button", { name: "Read", exact: true }).click();

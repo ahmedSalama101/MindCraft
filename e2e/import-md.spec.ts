@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { goToSection, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace } from "./helpers";
+import {
+  goToSection,
+  openApp,
+  readWorkspace,
+  readWorkspaceSummary,
+  scriptDialogs,
+  uniqueTitle,
+  waitForWorkspace,
+} from "./helpers";
 
 /**
  * A plain .md file becomes a note, and a note has a size limit.
@@ -19,12 +27,6 @@ test.describe("importing a plain markdown file", () => {
     const path = testInfo.outputPath(`${title}.md`);
     await writeFile(path, text, "utf8");
 
-    await goToSection(page, "More");
-    const chooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: "Import backup or .md file" }).click();
-    const chooser = await chooserPromise;
-    await chooser.setFiles(path);
-
     // The message is watched for rather than queried once: it is a toast, and a toast can come and go
     // between two polls. The record is a flag the page sets the moment the words appear.
     await page.evaluate(() => {
@@ -37,12 +39,24 @@ test.describe("importing a plain markdown file", () => {
 
     // The claim is about the message and the device, not about a row that a 2 MB note can take a moment to
     // appear in: poll the device, which is the thing the import is actually about.
+
+    await goToSection(page, "More");
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Import backup or .md file" }).click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles(path);
+
+    // The claim is the title and the size, not the body: reading a 2 MB note back out of the page on
+    // every poll costs more than the import being waited for. The poll asks for the length, and the
+    // opening line proves the file came in from its start.
     await expect
-      .poll(
-        async () => (await readWorkspace(page)).notes.some((note) => note.title === title),
-        { message: "the oversized note committed to the device", timeout: 25_000 },
-      )
-      .toBe(true);
+      .poll(async () => (await readWorkspaceSummary(page)).find((note) => note.title === title)?.contentLength ?? -1, {
+        message: "the oversized note committed to the device, cut at the note limit",
+        timeout: 25_000,
+      })
+      .toBe(2_000_000);
+    const stored = (await readWorkspaceSummary(page)).find((note) => note.title === title)!;
+    expect(stored.head.startsWith(`# ${title}`), "the file landed from its first line").toBe(true);
     await expect
       .poll(async () => page.evaluate(() => (window as unknown as { __cutSeen?: boolean }).__cutSeen), {
         message: "the import must say the end was cut off",
