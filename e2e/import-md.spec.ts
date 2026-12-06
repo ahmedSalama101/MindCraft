@@ -96,7 +96,7 @@ test.describe("importing a plain markdown file", () => {
       const originalPut = IDBObjectStore.prototype.put as (...args: unknown[]) => IDBRequest;
       IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: unknown[]) {
         const record = args[0] as { key?: string; value?: { notes?: { title?: string }[] } } | undefined;
-        if (record?.key === "workspace") {
+        if (record?.key?.startsWith("workspace")) {
           w.__writes!.push({ at: performance.now(), titles: (record.value?.notes ?? []).map((n) => n.title ?? "") });
         }
         return originalPut.apply(this, args);

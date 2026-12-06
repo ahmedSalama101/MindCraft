@@ -369,7 +369,7 @@ test.describe("backup", () => {
       IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: unknown[]) {
         const record = args[0] as { key?: string } | undefined;
         const failing = (window as unknown as { __failWorkspaceWrites?: boolean }).__failWorkspaceWrites;
-        if (failing && record?.key === "workspace") {
+        if (failing && record?.key?.startsWith("workspace")) {
           throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
         }
         return original.apply(this, args);
