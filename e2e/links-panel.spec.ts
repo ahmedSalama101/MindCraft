@@ -34,7 +34,7 @@ test("the links panel shows what this note links to, and who names it without li
 
   // And the row opens the note that names it.
   await targetPanel.getByRole("button", { name: mentioner, exact: true }).click();
-  await expect(page.getByLabel("Note title")).toHaveValue(mentioner);
+  await expect(page.getByPlaceholder(/Start writing/)).toHaveValue(new RegExp(`^# ${mentioner}`));
 });
 
 test("a note that links here is a backlink, not a mention", async ({ page }) => {
@@ -49,7 +49,7 @@ test("a note that links here is a backlink, not a mention", async ({ page }) => 
   await page.getByRole("button", { name: "Links" }).click();
   const panel = page.getByRole("region", { name: "Links" });
   await expect(panel.getByText("Linked from")).toBeVisible();
-  await expect(panel.getByRole("button", { name: linker, exact: true })).toBeVisible();
+  await expect(panel.getByRole("button").filter({ has: page.getByText(linker, { exact: true }) })).toBeVisible();
   // It is listed once, under backlinks, and not again as a mention.
   await expect(panel.getByText("No other note names this one without linking to it.")).toBeVisible();
 });

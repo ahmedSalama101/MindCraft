@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace } from "./helpers";
+import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace , waitForReady , createNote } from "./helpers";
 
 /**
  * The two ways the last write can go wrong without the person noticing.
@@ -164,7 +164,7 @@ test.describe("the last write", () => {
     });
     await page.evaluate(() => sessionStorage.setItem("e2e:fail-reads", "1"));
     await page.reload();
-    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+    await waitForReady(page);
 
     const problem = page.getByRole("alert").filter({ hasText: "Storage problem" });
     await expect(problem, "a failed start has to be on screen, not swallowed").toBeVisible();
@@ -192,7 +192,7 @@ test.describe("the last write", () => {
 
     // A note started on this screen is not opened at all: it could not be saved, and a note that
     // vanishes on the next reload is worse than one that was never started.
-    await page.getByRole("button", { name: "New note", exact: true }).click();
+    await createNote(page);
     await expect(page.getByLabel("Note title"), "a note that cannot reach the device must not be opened").toHaveCount(0);
 
     // The store is readable again, so a reload proves the notes were never replaced by the seed.

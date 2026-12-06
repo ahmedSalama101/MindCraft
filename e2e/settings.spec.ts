@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { exportBackup, goToSection, importBackup, openApp, reloadApp, scriptDialogs, waitForWorkspace } from "./helpers";
+import { exportBackup, goToSection, importBackup, openApp, reloadApp, scriptDialogs, waitForWorkspace , waitForReady } from "./helpers";
 
 /**
  * The preferences, end to end: they survive a reload, they are painted before the app is, a record the app
@@ -143,7 +143,7 @@ test.describe("preferences", () => {
     await reloadApp(page);
 
     // The app opened, on the defaults, and the notes are still there.
-    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+    await waitForReady(page);
     expect(await isLight(page), "the record wins over the mirror, and its theme is unreadable, so the default is painted").toBe(false);
     await goToSection(page, "More");
     await expect(page.getByText(/Some saved preferences could not be read/)).toBeVisible();

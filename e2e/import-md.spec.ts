@@ -80,7 +80,7 @@ test.describe("importing a plain markdown file", () => {
       const w = window as unknown as { __shownAt?: number | null };
       const look = () => {
         if (w.__shownAt != null) return;
-        const row = [...document.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === name);
+        const row = [...document.querySelectorAll("button")].find((b) => b.querySelector("span")?.textContent === name);
         if (row) w.__shownAt = performance.now();
       };
       new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });

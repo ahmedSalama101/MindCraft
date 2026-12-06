@@ -96,10 +96,20 @@ export type DialogLog = {
  * the behaviour under test: a purge guarded by two questions must be tested by answering them
  * separately.
  */
+const scriptedPages = new WeakSet<Page>();
+const setupTitles = new WeakMap<Page, string>();
+
 export function scriptDialogs(page: Page): DialogLog {
+  scriptedPages.add(page);
   const messages: string[] = [];
   const queue: boolean[] = [];
   page.on("dialog", async (dialog) => {
+    const setupTitle = setupTitles.get(page);
+    if (setupTitle !== undefined && dialog.type() === "prompt") {
+      setupTitles.delete(page);
+      await dialog.accept(setupTitle);
+      return;
+    }
     messages.push(dialog.message());
     const planned = queue.shift();
     const accept = planned === undefined ? true : planned;
@@ -124,27 +134,96 @@ export async function waitForDialogs(dialogs: DialogLog, atLeast: number): Promi
     .toBeGreaterThanOrEqual(atLeast);
 }
 
+/**
+ * The readiness anchor: the app is up, and its first read from IndexedDB has finished.
+ *
+ * That is a property of the app, not of any one control. Until the read finishes (and the preferences and
+ * the migrations that follow it are applied) the app renders a single empty root element, so the app shell
+ * appearing at all IS the proof the read finished. The shell is `main`: every layout renders it, on the
+ * desktop split view and on the phone, whether or not a note is open, and it is not a control whose name a
+ * redesign can change. Waiting on a button instead made "ready" mean "this button exists", which is why
+ * the redesign that moved the + control broke every spec that opened the app.
+ */
+export async function waitForReady(page: Page): Promise<void> {
+  await expect(page.getByRole("main", { includeHidden: true })).toBeAttached();
+}
+
 export async function openApp(page: Page): Promise<void> {
   await page.goto("/");
-  // The whole UI is behind the first IndexedDB read, so this button is proof the app is ready.
-  await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+  await waitForReady(page);
 }
 
 export async function reloadApp(page: Page): Promise<void> {
   await page.reload();
-  await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+  await waitForReady(page);
 }
 
-export async function goToSection(page: Page, label: string): Promise<void> {
-  await page.getByRole("navigation").getByRole("button", { name: new RegExp(label) }).click();
-}
-
-export function noteRow(page: Page, title: string): Locator {
-  return page.getByRole("button", { name: title, exact: true });
+/** The list's + control. It opens a menu now; the note itself is one item inside it. */
+export function newNoteButton(page: Page): Locator {
+  return page.getByRole("button", { name: "New", exact: true });
 }
 
 /**
- * Creates a note through the same two controls a person uses: the + Note button and the title field.
+ * Starts a new note through the control a person uses: the list's +, then "New note" in the menu it opens.
+ *
+ * The redesign put the note, folder, template and import actions behind one + instead of giving each its
+ * own button. The path through the UI changed; what the person does did not.
+ */
+export async function createNote(page: Page): Promise<void> {
+  await newNoteButton(page).click();
+  await page.getByRole("menuitem", { name: "New note", exact: true }).click();
+}
+
+/**
+ * Moves to a section of the app.
+ *
+ * The redesign removed the navigation landmark this used to reach through: there is no nav element any
+ * more. The sections now live in three places, and this maps a section name to the control that opens it so
+ * a spec asks for a place rather than for a button's exact label.
+ *  - the list's segmented control: Notes, Bookmarks
+ *  - the round buttons beside it: AI, Graph
+ *  - the list's footer: Settings (the More tab) and Trash (n)
+ *  - the search field, which is in the list rather than behind a section of its own
+ */
+export async function goToSection(page: Page, label: string): Promise<void> {
+  const list = page.locator("aside");
+  if (!(await list.isVisible())) {
+    await page.getByRole("button", { name: "Back to notes", exact: true }).click();
+  }
+  switch (label.trim().toLowerCase()) {
+    case "notes":
+      await list.getByRole("button", { name: "Notes", exact: true }).click();
+      return;
+    case "bookmarks":
+      await list.getByRole("button", { name: "Bookmarks", exact: true }).click();
+      return;
+    case "graph":
+      await list.getByRole("button", { name: "Graph", exact: true }).click();
+      return;
+    case "ai":
+      await list.getByRole("button", { name: "AI", exact: true }).click();
+      return;
+    case "more":
+    case "settings":
+      await list.getByRole("button", { name: "Settings", exact: true }).click();
+      return;
+    case "search":
+      await list.getByLabel("Search notes").click();
+      return;
+    case "trash":
+      await list.getByRole("button", { name: /^Trash \(/ }).click();
+      return;
+    default:
+      throw new Error(`goToSection: this app has no "${label}" section`);
+  }
+}
+
+export function noteRow(page: Page, title: string): Locator {
+  return page.locator("aside button").filter({ has: page.locator(":scope > span:first-child").filter({ hasText: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
+}
+
+/**
+ * Prepares a named note using the existing list Rename action. Setup only, not the new-note title flow.
  *
  * `expectRow: false` is for the phone layout, where the sidebar (and so the note list) is hidden while
  * a note is open: there is no row to see until the editor is closed.
@@ -155,19 +234,27 @@ export async function newNote(
   content: string,
   options: { expectRow?: boolean } = {},
 ): Promise<void> {
-  await page.getByRole("button", { name: "New note", exact: true }).click();
-  const titleField = page.getByLabel("Note title");
-  await expect(titleField).toBeVisible();
-  await titleField.fill(title);
-  await titleField.press("Enter");
-  if (options.expectRow !== false) await expect(noteRow(page, title)).toBeVisible();
+  if (!(await newNoteButton(page).isVisible())) await page.getByRole("button", { name: "Back to notes", exact: true }).click();
+  await createNote(page);
+  // SETUP ONLY. Clear the generated H1, explicitly Rename, then enter fixture text.
+  // This preserves fixtures whose first heading intentionally differs from their name.
+  // The direct new-note naming regression does not use this helper.
   const body = page.getByPlaceholder(/Start writing/);
+  await body.fill("");
+  await waitForWorkspace(page, (w) => w.notes.some((n) => n.content === ""), "empty fixture before explicit Rename");
+  const stored = (await readWorkspace(page)).notes.find((n) => n.content === "")!;
+  await page.getByRole("button", { name: "Back to notes", exact: true }).click();
+  if (stored.title !== title) {
+    if (scriptedPages.has(page)) setupTitles.set(page, title);
+    else page.once("dialog", (dialog) => void dialog.accept(title));
+    await noteRow(page, stored.title).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Rename…", exact: true }).click();
+  }
+  if (options.expectRow !== false) await expect(noteRow(page, title)).toBeVisible();
+  await noteRow(page, title).click();
   await body.fill(content);
-  await waitForWorkspace(
-    page,
-    (workspace) => workspace.notes.some((note) => note.title === title && note.content === content),
-    `note "${title}" with the text it was given`,
-  );
+  await waitForWorkspace(page, (workspace) => workspace.notes.some((note) => note.title === title && note.content === content), `fixture "${title}" with its exact body`);
+
 }
 
 export async function openNote(page: Page, title: string): Promise<Locator> {
