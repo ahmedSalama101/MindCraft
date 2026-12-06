@@ -236,7 +236,14 @@ export async function ensureSpaces(now: number = Date.now()): Promise<EnsureSpac
       // Same transaction discipline: a second tab appending at the same moment adds only the ids the
       // committed index does not already list, so a record is never listed twice.
       const committed = await updateDoc<SpacesIndex | null>(SPACES_KEY, (current) => {
-        const base = (current === null ? null : validateSpaces(current).index) ?? indexOf(spaces);
+        const stored = current === null ? null : validateSpaces(current).index;
+        // A record that turned damaged between the first read and this transaction aborts it, exactly as the
+        // create path does. Falling back to the list in memory would rebuild an index over one that may list
+        // spaces this build never saw, which is the one way this transaction could lose a space.
+        if (current !== null && stored === null) {
+          throw new Error("The list of spaces on this device could not be read, so nothing was moved.");
+        }
+        const base = stored ?? indexOf(spaces);
         const listed = new Set(base.spaces.map((space) => space.id));
         const added = strays.filter((space) => !listed.has(space.id));
         return added.length === 0 ? base : indexOf([...base.spaces, ...added]);
