@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adoptIncoming, backlinks, contentHash, editableTitle, findByTitle, IMPORTED_COPY_MARK, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
-  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, uid, uniqueTitle,
+  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, uid, uniqueTitle, withoutTitleHeading,
   type Note,
 } from "./notes";
 import { linkTargets } from "./links";
@@ -471,5 +471,16 @@ describe("what an import says about a collision", () => {
     expect(out.added).toHaveLength(0);
     expect(out.restored).toHaveLength(1);
     expect(out.restored[0].deletedAt).toBeUndefined();
+  });
+});
+
+describe("the body under a title", () => {
+  it("drops the heading that repeats the title, and only that one", () => {
+    expect(withoutTitleHeading("Shopping", "# Shopping\n\nmilk\n")).toBe("milk\n");
+    expect(withoutTitleHeading("Shopping", "# Shopping\r\n\r\nmilk")).toBe("milk");
+    expect(withoutTitleHeading("Shopping", "# Other\n\nmilk")).toBe("# Other\n\nmilk");
+    expect(withoutTitleHeading("Shopping", "milk\n\n# Shopping\n")).toBe("milk\n\n# Shopping\n");
+    expect(withoutTitleHeading("Shopping", "\uFEFF#  shopping \n\nmilk")).toBe("milk");
+    expect(withoutTitleHeading("Untitled", "# Untitled\n\n")).toBe("");
   });
 });

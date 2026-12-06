@@ -32,6 +32,10 @@
   --ai-field-1: #4e77ff;
   --ai-field-2: #8e63ff;
   --ai-field-3: #ff5fae;
+  /* In dark the aura is light coming off the star rather than a colour beside it. */
+  --ai-glow-1: 255 255 255;
+  --ai-glow-2: 142 99 255;
+  --ai-glow-alpha: 0.30;
   --on-accent-2: 12 13 16;
   --accent-2-ink: 169 155 199;
   /* status */
@@ -85,6 +89,11 @@
   --ai-field-1: #1e48ff;
   --ai-field-2: #7b4bff;
   --ai-field-3: #ff2e9a;
+  /* The AI mark's aura, painted inside its disc. In light it is a warm bloom of the field's own hue at
+     low alpha; a grey aura on a white sheet reads as a smudge, which is the failure this avoids. */
+  --ai-glow-1: 255 46 154;
+  --ai-glow-2: 123 75 255;
+  --ai-glow-alpha: 0.20;
   --on-accent-2: 19 21 26;
   --accent-2-ink: 107 92 140;
   --danger: 179 38 30;
@@ -399,3 +408,18 @@ body :focus-visible {
 .ai-star-1 { animation: ai-drift-1 9.1s ease-in-out infinite; }
 .ai-star-2 { animation: ai-drift-2 8.3s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .ai-star-0, .ai-star-1, .ai-star-2 { animation: none; } }
+
+/* BREATHE. One 3.6s cycle for the mark and its aura together: the star scales 6% and the aura's opacity
+   rides the same curve, so they read as one object breathing rather than a pulse beside a lamp. Transform
+   and opacity only - a filter or box-shadow that animates forever in the chrome repaints every frame, which
+   is what makes an app feel cheap on a weak machine, and this mark is on screen every second. The aura is
+   painted inside the disc (the button clips it), so it can never bleed onto the sheet as a smudge. */
+@keyframes ai-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@keyframes ai-aura { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+.ai-breathe { animation: ai-breathe 3.6s ease-in-out infinite; transform-origin: 50% 50%; }
+.ai-aura {
+  position: absolute; inset: 0; border-radius: 9999px; pointer-events: none;
+  background: radial-gradient(circle at 50% 48%, rgb(var(--ai-glow-1) / var(--ai-glow-alpha)) 0%, rgb(var(--ai-glow-2) / calc(var(--ai-glow-alpha) * 0.55)) 42%, transparent 70%);
+  animation: ai-aura 3.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) { .ai-breathe, .ai-aura { animation: none; } .ai-aura { opacity: 0.8; } }

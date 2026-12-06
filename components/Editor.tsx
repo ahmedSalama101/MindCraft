@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
-import { Note, backlinks, editableTitle, norm, safeFileName } from "@/lib/notes";
+import { Note, backlinks, editableTitle, norm, safeFileName, withoutTitleHeading } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
 import { headingsIn } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
@@ -92,7 +92,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // cannot freeze the tab. The first chunk is drawn at once and the rest arrive on idle by themselves, so
   // an ordinary long note is not something the reader has to unlock; the bar only reports progress and
   // carries the fallback button.
-  const chunks = useMemo(() => renderChunks(note.content), [note.content]);
+  // Read mode draws the body without its title heading: the header above it already says the title, and two
+  // large copies of one name was the note looking like two notes. Edit mode keeps the raw line, because that
+  // is the text the user is editing.
+  const body = useMemo(() => withoutTitleHeading(note.title, note.content), [note.title, note.content]);
+  const chunks = useMemo(() => renderChunks(body), [body]);
   const [shownCount, showAtLeast] = useProgressiveChunks(chunks.length, note.id);
   const html = useMemo(
     () => (mode === "read" ? chunks.slice(0, shownCount).map((c) => renderMarkdown(c, notes)).join("") : ""),

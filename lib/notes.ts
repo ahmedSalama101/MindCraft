@@ -37,6 +37,16 @@ export function editableTitle(title: string, content: string): string {
   return DEFAULT_TITLE.test(title) && content === `# ${title}\n\n` ? "" : title;
 }
 
+/** A note is seeded with its title as the first heading, and the editor's header owns the title. Read mode
+ *  therefore drops that one heading - the one whose text is the note's own name - and nothing else: a `#
+ *  Something` further down, or a first heading that names something else, is the user's text and stays. */
+export function withoutTitleHeading(title: string, content: string): string {
+  const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*\r?\n/.exec(content);
+  if (!m) return content;
+  if (norm(m[1]) !== norm(title)) return content;
+  return content.slice(m[0].length).replace(/^\s*\n/, "");
+}
+
 export function snippet(content: string, q: string, len = 90) {
   const i = content.toLowerCase().indexOf(q.toLowerCase());
   const start = Math.max(0, i - 25);

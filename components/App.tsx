@@ -1390,8 +1390,11 @@ export default function App() {
               primary action carry the sunken fill so they read as buttons rather than as bare glyphs, and
               the + keeps the accent so there is still exactly one filled control in the row. */}
           <div className="flex shrink-0 items-center gap-[var(--gap-2)]">
-          <button onClick={() => setTab("ai")} aria-label="AI" aria-current={tab === "ai" ? "page" : undefined} className={`flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "ai" ? "bg-[rgb(var(--accent)/0.12)]" : "bg-[rgb(var(--sunken))]"}`}>
-            <AIMark size={22} />
+          {/* The mark breathes and its aura breathes with it: one 3.6s cycle, transform and opacity only.
+              The button clips the aura, so the glow lives inside the disc instead of bleeding onto the sheet. */}
+          <button onClick={() => setTab("ai")} aria-label="AI" aria-current={tab === "ai" ? "page" : undefined} className={`relative flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center overflow-hidden rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "ai" ? "bg-[rgb(var(--accent)/0.12)]" : "bg-[rgb(var(--sunken))]"}`}>
+            <span className="ai-aura" aria-hidden="true" />
+            <span className="ai-breathe flex items-center justify-center"><AIMark size={22} animate={false} /></span>
           </button>
           <button onClick={() => setTab("graph")} aria-label="Graph" aria-current={tab === "graph" ? "page" : undefined} className={`flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "graph" ? "bg-[rgb(var(--accent)/0.12)] text-accent" : "bg-[rgb(var(--sunken))] text-dim"}`}>
             <GraphIcon size={20} />
