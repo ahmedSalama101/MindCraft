@@ -272,6 +272,58 @@ body :focus-visible {
 /* The parser closes the paragraph an embed sits in, which leaves an empty one on each side of the box. */
 .prose-md p:empty { display: none; }
 
+/* ---- Obsidian parity: callouts, properties, footnotes, marks (ADR-0026) -----------------------
+   Each callout type takes its colour from a status token that already exists, so a callout follows the
+   theme instead of shipping a second palette. The fill is that colour at 12 percent and the edge is the
+   colour itself: on a dark panel a tinted background alone disappears, and a full-strength fill would
+   make a warning shout as loudly as an error. */
+.prose-md .callout { --callout: var(--accent-ink); border: 1px solid rgb(var(--line)); border-inline-start: 3px solid rgb(var(--callout)); border-radius: 8px; background: rgb(var(--callout) / .08); padding: .1rem .8rem .6rem; margin: .8rem 0; }
+.prose-md .callout-title { font-weight: 600; font-size: .9rem; color: rgb(var(--callout)); margin: .55rem 0 .1rem; }
+.prose-md .callout-body > :first-child { margin-top: .4rem; }
+.prose-md .callout-body > :last-child { margin-bottom: .2rem; }
+.prose-md .callout .callout { margin-inline-start: 0; }
+.prose-md summary.callout-title { cursor: pointer; list-style-position: inside; }
+.prose-md details.callout[open] > summary.callout-title { margin-bottom: .2rem; }
+.prose-md .callout-note, .prose-md .callout-info { --callout: var(--info); }
+.prose-md .callout-tip, .prose-md .callout-success { --callout: var(--success); }
+.prose-md .callout-warning, .prose-md .callout-question, .prose-md .callout-todo { --callout: var(--warning); }
+.prose-md .callout-danger, .prose-md .callout-bug, .prose-md .callout-failure { --callout: var(--danger); }
+.prose-md .callout-quote, .prose-md .callout-abstract, .prose-md .callout-example { --callout: var(--accent-2-ink); }
+
+/* The properties block: a note's frontmatter, drawn as rows of key and value. It is metadata, so it sits
+   above the note in --dim with the values in --ink: the reader sees what the note is about without it
+   competing with the first paragraph. */
+.prose-md .properties { border: 1px solid rgb(var(--line)); border-radius: 8px; padding: .35rem .7rem; margin: .2rem 0 .9rem; font-size: .85rem; }
+.prose-md .property { display: flex; gap: .6rem; padding: .15rem 0; }
+.prose-md .property-key { flex: 0 0 8rem; color: rgb(var(--dim)); }
+.prose-md .property-value { display: flex; flex-wrap: wrap; gap: .35rem; min-width: 0; }
+.prose-md .property-item { background: rgb(var(--line)); border-radius: 4px; padding: 0 .35rem; }
+.prose-md .property-empty { color: rgb(var(--dim)); background: none; font-style: italic; }
+
+/* Footnotes: the reference is a number above the line, the list is smaller than the note and sits under a
+   rule, which is how a footnote has been printed for a century. */
+.prose-md .footnote-ref { font-size: .7em; vertical-align: super; line-height: 0; }
+.prose-md .footnote-ref a { text-decoration: none; color: rgb(var(--accent-ink)); }
+.prose-md .footnotes { font-size: .85rem; color: rgb(var(--dim)); margin-top: 1.2rem; }
+.prose-md .footnotes hr { margin: .6rem 0; }
+.prose-md .footnotes ol { list-style: decimal; padding-inline-start: 1.4rem; }
+.prose-md .footnote-back { text-decoration: none; color: rgb(var(--accent-ink)); }
+.prose-md .footnote-missing { color: rgb(var(--danger)); }
+
+/* ==highlight== reads as a highlighter over the text, not as a link: the text keeps its own colour. */
+.prose-md mark { background: rgb(var(--warning) / .35); color: inherit; border-radius: 3px; padding: 0 .1em; }
+
+/* A block anchor (^id) is a jump target with nothing to show: it takes no space and no colour. */
+.prose-md .block-anchor { display: inline-block; inline-size: 0; block-size: 0; }
+.prose-md .block-ref { color: rgb(var(--accent-ink)); text-decoration: underline; text-decoration-style: dotted; }
+
+/* Table alignment comes from the cell's own `align` attribute, which the sanitiser keeps (ADR-0026).
+   Tailwind's preflight leaves the presentational hint alone, but a `text-align: start` from a parent would
+   win, so the three values are stated here. */
+.prose-md th[align="center"], .prose-md td[align="center"] { text-align: center; }
+.prose-md th[align="right"], .prose-md td[align="right"] { text-align: right; }
+.prose-md th[align="left"], .prose-md td[align="left"] { text-align: left; }
+
 /* ---- The note menu (design ruling, 2026-12-05) ------------------------------------------------
    Overlay shadow and --panel fill, 1px --line edge, 10px radius, 240px fixed width (set in the
    component), 6px inner padding. Rows: 44px where the pointer is coarse, 36px on a fine pointer,

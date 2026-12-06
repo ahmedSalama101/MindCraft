@@ -289,6 +289,12 @@ describe("math: the sanitiser's one opening", () => {
         "wikilink", "missing", "attach-img", "attach-missing", "math", "math-block", "math-error", "math-pending",
         // transclusion's own elements (ADR-0022)
         "embed", "embed-caption", "embed-body", "embed-note", "embed-missing", "embed-circular", "embed-refused",
+        // Obsidian parity (ADR-0026): a callout's box, title and body; the properties block a note's
+        // frontmatter is drawn as; the footnote list; and the two anchors a link can land on.
+        "callout", "callout-title", "callout-body",
+        "properties", "property", "property-key", "property-value", "property-item", "property-empty",
+        "footnotes", "footnote-ref", "footnote-item", "footnote-back", "footnote-missing",
+        "block-anchor", "block-ref",
         ...TOKEN_CLASSES,
       ].sort(),
     );

@@ -31,7 +31,9 @@ describe("which commands a query offers", () => {
   });
 
   it("filters on the label and on the words people actually type", () => {
-    expect(slashItems("head").map((i) => i.id)).toEqual(["heading", "subheading"]);
+    // All six heading levels are offered now, so `/head` lists them in order from h1 down. The two the
+    // menu used to carry are still the ones called "Heading" and "Subheading".
+    expect(slashItems("head").map((i) => i.id)).toEqual(["title", "heading", "subheading", "h4", "h5", "h6"]);
     expect(slashItems("todo").map((i) => i.id)).toEqual(["task"]);
     expect(slashItems("ul").map((i) => i.id)).toEqual(["bullet"]);
     expect(slashItems("zzz")).toEqual([]);
@@ -75,5 +77,53 @@ describe("what choosing a command does to the text", () => {
     const result = applySlash(text, 5, slashAt(text, 5)!, link);
     expect(result.text).toBe("[[]]");
     expect(result.caret).toBe(2);
+  });
+});
+
+describe("the inserts that already rendered but could not be inserted", () => {
+  const byId = (id: string) => SLASH_ITEMS.find((i) => i.id === id)!;
+  const insert = (id: string, text = "/") => applySlash(text, text.length, slashAt(text, text.length)!, byId(id));
+
+  it("offers every heading level markdown has", () => {
+    expect(["title", "heading", "subheading", "h4", "h5", "h6"].map((id) => byId(id).insert)).toEqual([
+      { kind: "line", prefix: "# " },
+      { kind: "line", prefix: "## " },
+      { kind: "line", prefix: "### " },
+      { kind: "line", prefix: "#### " },
+      { kind: "line", prefix: "##### " },
+      { kind: "line", prefix: "###### " },
+    ]);
+  });
+
+  it("writes a callout with the caret where the title goes", () => {
+    const result = insert("callout");
+    expect(result.text).toBe("> [!note] \n> ");
+    // After the marker and its space, so the next character is the first letter of the title.
+    expect(result.text.slice(0, result.caret)).toBe("> [!note] ");
+  });
+
+  it("wraps strikethrough, highlight, math, footnote, embed and block reference", () => {
+    expect(insert("strike").text).toBe("~~strike~~");
+    expect(insert("highlight").text).toBe("==highlight==");
+    expect(insert("math").text).toBe("$x^2$");
+    expect(insert("footnote").text).toBe("[^1]");
+    expect(insert("embed").text).toBe("![[ ]]".replace(" ", ""));
+    expect(insert("blockref").text).toBe("((id))");
+  });
+
+  it("puts a math block on its own lines with the caret inside it", () => {
+    const result = insert("mathblock");
+    expect(result.text).toBe("$$\n\n$$");
+    expect(result.text.slice(0, result.caret)).toBe("$$\n");
+  });
+
+  it("leaves the image id where the caret is, because the id is what makes it render", () => {
+    const result = insert("image");
+    expect(result.text).toBe("![](attach:)");
+    expect(result.text.slice(0, result.caret)).toBe("![](attach:");
+  });
+
+  it("keeps every id unique, since the menu is keyed by it", () => {
+    expect(new Set(SLASH_ITEMS.map((i) => i.id)).size).toBe(SLASH_ITEMS.length);
   });
 });

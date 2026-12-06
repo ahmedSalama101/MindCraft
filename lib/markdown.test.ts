@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sliceSection } from "./embed";
-import { ALLOWED_CLASSES, MATH_CLASS, MAX_BRACKETS_PER_PARSE, lexBlocks, renderChunks, renderMarkdown, safeMathStyle, MAX_MATH_CANDIDATES } from "./markdown";
+import { ALLOWED_CLASSES, CALLOUT_CLASS, MATH_CLASS, MAX_BRACKETS_PER_PARSE, lexBlocks, renderChunks, renderMarkdown, safeMathStyle, MAX_MATH_CANDIDATES } from "./markdown";
 import type { Note } from "./notes";
 import { XSS_CORPUS } from "./xss-corpus";
 
@@ -36,17 +36,21 @@ function problems(html: string): string[] {
       }
       if (name === "href" || name === "src" || name === "data") {
         const v = value.toLowerCase();
-        const ok = v.startsWith("https://") || v.startsWith("http://") || v.startsWith("mailto:") || v.startsWith("blob:");
+        // A fragment is a jump inside the rendered note (a footnote, a block reference) and cannot leave it.
+        const ok = v.startsWith("https://") || v.startsWith("http://") || v.startsWith("mailto:") || v.startsWith("blob:") || v.startsWith("#");
         if (!ok) found.push(`${name}="${value}" on <${tag}>`);
       }
       if (name === "class") {
         for (const c of value.split(/\s+/).filter(Boolean)) {
-          const ok = ALLOWED_CLASSES.includes(c) || /^language-[\w-]{1,30}$/.test(c) || (el.closest(".math") !== null && MATH_CLASS.test(c));
+          const ok = ALLOWED_CLASSES.includes(c) || CALLOUT_CLASS.test(c) || /^language-[\w-]{1,30}$/.test(c) || (el.closest(".math") !== null && MATH_CLASS.test(c));
           if (!ok) found.push(`class "${c}" on <${tag}>`);
         }
       }
       if (name.startsWith("aria-")) {
-        const ok = (name === "aria-label" && el.classList.contains("math")) || (name === "aria-hidden" && el.closest(".math") !== null);
+        // An aria-label is the one place a note's own words are repeated as a name: the formula wrapper, a
+        // footnote's reference and back link, and the properties block. Nowhere else carries one.
+        const named = el.closest(".math, .footnotes, .footnote-ref, .footnote-back, .properties") !== null;
+        const ok = (name === "aria-label" && named) || (name === "aria-hidden" && el.closest(".math") !== null);
         if (!ok) found.push(`${name} on <${tag}>`);
       }
     }
@@ -72,7 +76,8 @@ describe("renderMarkdown: the XSS corpus", () => {
 describe("renderMarkdown: normal notes still render", () => {
   it("renders Arabic headings and paragraphs as text", () => {
     const html = renderMarkdown("# مرحبا بالعالم\n\nهذا نص عربي طويل قليلاً.", NOTES);
-    expect(html).toContain("<h1>مرحبا بالعالم</h1>");
+    // The heading carries the id a `[[Note#Heading]]` link lands on (ADR-0026); the text is unchanged.
+    expect(html).toContain('<h1 id="h-مرحبا-بالعالم">مرحبا بالعالم</h1>');
     expect(html).toContain("هذا نص عربي");
   });
 

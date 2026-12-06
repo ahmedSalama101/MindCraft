@@ -1,4 +1,5 @@
 import { linkTargets, norm, renameLinks } from "./links";
+import { indexableText } from "./index-text";
 import { NOTE_CONTENT_LIMIT } from "./limits";
 
 export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
@@ -38,9 +39,15 @@ export function editableTitle(title: string, content: string): string {
 }
 
 export function snippet(content: string, q: string, len = 90) {
+  // Cut from the indexable text, not the raw note: a snippet that quoted a `%%comment%%` would show what
+  // the note hides, and one that started inside the frontmatter block would show a property as body text.
+  // The mask keeps every offset, so the words a person sees are still the note's own.
+  content = indexableText(content);
   const i = content.toLowerCase().indexOf(q.toLowerCase());
   const start = Math.max(0, i - 25);
-  return (i < 0 ? content.slice(0, len) : content.slice(start, start + len)).replace(/\s+/g, " ");
+  // Trimmed, because the mask leaves spaces where a frontmatter block or a comment was, and a row that
+  // begins with a screenful of blank space says nothing about the note.
+  return (i < 0 ? content.slice(0, len) : content.slice(start, start + len)).replace(/\s+/g, " ").trim();
 }
 
 export const WELCOME: Omit<Note, "id" | "created" | "updated">[] = [
