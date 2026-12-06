@@ -144,17 +144,19 @@ test.describe("writing island", () => {
     scriptDialogs(page);
     await openApp(page);
     const title = uniqueTitle("Island image");
-    await newNote(page, title, "plain text\n", { expectRow: false });
+    await newNote(page, title, "before\nafter\n", { expectRow: false });
     const tools = page.getByRole("toolbar", { name: "Formatting" });
     const body = page.getByPlaceholder(/Start writing/);
+    // The caret is at the start of the second line: the picture belongs there, not at the end of the note.
     await body.click();
+    await body.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(7, 7));
     const chooserPromise = page.waitForEvent("filechooser");
     await tools.getByRole("button", { name: "Image", exact: true }).click();
     const chooser = await chooserPromise;
     // The button offers pictures, not every file: the attach item in the menu is the general one.
     await expect(page.locator('input[type="file"][accept="image/*"]')).toHaveCount(1);
     await chooser.setFiles({ name: "pixel.png", mimeType: "image/png", buffer: PNG });
-    await expect(body, "the note holds the reference the reader resolves").toHaveValue(/!\[\]\(attach:[A-Za-z0-9_-]+\)/);
+    await expect(body, "the reference lands where the caret was, not at the end of the note").toHaveValue(/^before\n\n!\[\]\(attach:[A-Za-z0-9_-]+\)\nafter\n$/);
     await page.getByRole("button", { name: "Read", exact: true }).click();
     const img = page.locator("img.attach-img").first();
     await expect(img).toBeVisible();
