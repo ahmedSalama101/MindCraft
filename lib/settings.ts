@@ -16,7 +16,7 @@ import { deleteRecord, readRecord, updateRecord, SETTINGS_STORE } from "./store"
 
 export const SETTINGS_KEY = "prefs";
 /** The record's own version, so a future field can be added without guessing what an older record meant. */
-export const SETTINGS_SCHEMA_VERSION = 2;
+export const SETTINGS_SCHEMA_VERSION = 3;
 /** The synchronous mirror the boot script reads. Only the paint-critical values go in it. */
 export const MIRROR_KEY = "mindcraft:prefs";
 
@@ -58,7 +58,7 @@ export const DEFAULT_SETTINGS: Settings = {
   schemaVersion: SETTINGS_SCHEMA_VERSION,
   rev: 0,
   theme: "dark",
-  accentHue: 70,
+  accentHue: 227.3,
   uiFontSize: 15,
   editorFontSize: 16,
   lineWidth: 720,
@@ -84,7 +84,9 @@ export type ValidatedSettings = { settings: Settings; problems: SettingsProblem[
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** A number inside a range, or the default with a sentence saying what was wrong. */
+/** A number inside a range, or the default with a sentence saying what was wrong. `quantise` is how the
+ *  field's own precision is expressed: whole numbers by default, tenths for the accent hue, whose brand value
+ *  is 227.3 and has to survive a round trip through the record. */
 const number = (
   raw: unknown,
   field: string,
@@ -92,14 +94,16 @@ const number = (
   min: number,
   max: number,
   problems: SettingsProblem[],
+  quantise: (value: number) => number = Math.round,
 ): number => {
   if (raw === undefined) return fallback;
   if (typeof raw !== "number" || !Number.isFinite(raw)) {
     problems.push({ field, message: `was not a number, so ${fallback} is being used` });
     return fallback;
   }
-  const clamped = Math.min(max, Math.max(min, Math.round(raw)));
-  if (clamped !== raw) problems.push({ field, message: `${raw} is outside ${min}-${max}, so ${clamped} is being used` });
+  const within = Math.min(max, Math.max(min, raw));
+  const clamped = quantise(within);
+  if (within !== raw) problems.push({ field, message: `${raw} is outside ${min}-${max}, so ${clamped} is being used` });
   return clamped;
 };
 
@@ -200,13 +204,23 @@ export function validateSettings(raw: unknown): ValidatedSettings {
    *  shown the lime at hue 70.5 (#c5d86d). The picker in version 2 makes the field real, so a record still holding the
    *  placeholder keeps the colour it has always shown rather than turning purple on upgrade. */
   const legacyAccent = schemaVersion === 1 && raw.accentHue === 265;
+  /** Version 3 moves the accent family to the direction's blue (ADR-0025). A record written by version 1 or 2
+   *  that still holds hue 70 is holding the *old shipped default*, which is what every device that never touched
+   *  the slider carries, so it moves to the new default with the rest of the brand.
+   *
+   *  It cannot be told apart from someone who deliberately picked that lime: the record stores the hue and
+   *  nothing about whether it was chosen, so a chosen 70 is lost here too. That is the accepted cost of the
+   *  change, and it is written down rather than papered over. */
+  const inheritedAccent = schemaVersion <= 2 && raw.accentHue === 70;
 
   return {
     settings: {
       schemaVersion: SETTINGS_SCHEMA_VERSION,
       rev: number(raw.rev, "rev", 0, 0, Number.MAX_SAFE_INTEGER, problems),
       theme: oneOf(raw.theme, "theme", defaults.theme, ["dark", "light", "system"] as const, problems),
-      accentHue: legacyAccent ? defaults.accentHue : number(raw.accentHue, "accentHue", defaults.accentHue, 0, 360, problems),
+      accentHue: legacyAccent || inheritedAccent
+        ? defaults.accentHue
+        : number(raw.accentHue, "accentHue", defaults.accentHue, 0, 360, problems, (v) => Math.round(v * 10) / 10),
       uiFontSize: number(raw.uiFontSize, "uiFontSize", defaults.uiFontSize, 12, 20, problems),
       editorFontSize: number(raw.editorFontSize, "editorFontSize", defaults.editorFontSize, 12, 24, problems),
       lineWidth: number(raw.lineWidth, "lineWidth", defaults.lineWidth, 480, 1200, problems),

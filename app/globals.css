@@ -25,7 +25,7 @@
   /* accent */
   --accent: 47 91 255;    /* #2F5BFF  the fill, the same in both themes */
   --on-accent: 255 255 255;   /* 5.17:1 on the fill */
-  --accent-ink: 70 109 255; /* #466DFF  the hue as text, 4.53:1 on --bg */
+  --accent-ink: 83 119 255; /* #5377FF  the hue as text, 5.04:1 on --bg */
   --accent-2: 169 155 199;
   --on-accent-2: 12 13 16;
   --accent-2-ink: 169 155 199;
@@ -34,7 +34,7 @@
   --success: 143 209 158;
   --warning: 232 196 104;
   --info: 143 179 201;
-  --focus: 70 109 255;
+  --focus: 83 119 255;
   /* prose, kept from the old layer */
   --code-bg: 27 30 36;
   --pre-bg: 16 18 22;
@@ -59,7 +59,7 @@
   --dim: 100 106 117;      /* #646A75  4.77:1 on --bg, 5.44:1 on --panel */
   --accent: 47 91 255;     /* #2F5BFF */
   --on-accent: 255 255 255; /* 5.17:1 on the fill */
-  --accent-ink: 47 91 255; /* #2F5BFF  4.53:1 on --bg */
+  --accent-ink: 32 79 255; /* #204FFF  5.08:1 on --bg */
   --accent-2: 169 155 199;
   --on-accent-2: 19 21 26;
   --accent-2-ink: 107 92 140;
@@ -67,7 +67,7 @@
   --success: 47 107 58;
   --warning: 138 90 0;
   --info: 44 92 122;
-  --focus: 47 91 255;
+  --focus: 32 79 255;
   --code-bg: 245 244 240;
   --pre-bg: 245 244 240;
   --quote: 100 106 117;

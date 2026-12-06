@@ -84,7 +84,7 @@ test.describe("accent picker", () => {
     for (let hue = 100; hue <= 160; hue += 2) await setHue(page, hue, false);
     expect(await page.evaluate(() => (window as unknown as { __settingsPuts: number }).__settingsPuts), "nothing is written while the slider is moving").toBe(0);
     await page.getByRole("slider", { name: "Accent hue" }).blur();
-    await expect.poll(() => storedHue(page)).toMatchObject({ hue: 160, schemaVersion: 2 });
+    await expect.poll(() => storedHue(page)).toMatchObject({ hue: 160, schemaVersion: 3 });
     expect(await page.evaluate(() => (window as unknown as { __settingsPuts: number }).__settingsPuts)).toBe(1);
   });
 
@@ -117,7 +117,7 @@ test.describe("accent picker", () => {
     await expect.poll(() => token(page, "--accent")).toBe(initial);
   });
 
-  test("a version 1 record is moved to version 2 on the device at load, not only in memory", async ({ page }) => {
+  test("a version 1 record is moved to the current version on the device at load, not only in memory", async ({ page }) => {
     await openApp(page);
     await page.evaluate(async () => {
       await new Promise<void>((resolve, reject) => {
@@ -133,7 +133,7 @@ test.describe("accent picker", () => {
       });
     });
     await reloadApp(page);
-    await expect.poll(() => storedHue(page), { message: "the migrated record is written back" }).toEqual({ hue: 70, schemaVersion: 2 });
+    await expect.poll(() => storedHue(page), { message: "the migrated record is written back" }).toEqual({ hue: 227.3, schemaVersion: 3 });
   });
 
   test("the slider's range gives text at 4.5:1 or better in the blue band that used to fail", async ({ page }) => {
