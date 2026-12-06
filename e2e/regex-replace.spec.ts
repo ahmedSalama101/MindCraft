@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, waitForWorkspace , createNote } from "./helpers";
+import { goToSection, openApp, setMode, waitForWorkspace, createNote } from "./helpers";
 
 /**
  * Regex mode in find and replace, end to end.
@@ -17,6 +17,10 @@ async function writeNote(page: import("@playwright/test").Page, title: string, b
   const titleField = page.getByRole("textbox", { name: "Note title" });
   await titleField.fill(title);
   await titleField.press("Enter");
+  // This spec is about find and replace over the whole body, and about a body that is still there when the
+  // focus has left it. Source mode is the one textarea that is the note and stays mounted when it is not
+  // focused; in Live an unfocused block is rendered HTML and has no value to read.
+  await setMode(page, "edit");
   const editor = page.locator("textarea").first();
   await editor.fill(body);
   // The write goes through IndexedDB; the save indicator is the app's own word for "it landed".

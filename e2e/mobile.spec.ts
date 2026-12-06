@@ -9,8 +9,7 @@ import {
   reloadApp,
   scriptDialogs,
   uniqueTitle,
-  waitForWorkspace,
-} from "./helpers";
+  waitForWorkspace, setMode } from "./helpers";
 
 /**
  * The phone layout is a different set of controls, not a smaller desktop: below the md breakpoint the
@@ -63,7 +62,7 @@ test.describe("phone layout", () => {
 
     const reopened = await openNote(page, title);
     await expect(reopened).toHaveValue(new RegExp(`attach:${id}`));
-    await page.getByRole("button", { name: "Read", exact: true }).click();
+    await setMode(page, "read");
     await expect(page.getByRole("link", { name: "phone-note.txt" })).toBeVisible();
     expect((await readStoredFiles(page))[0]?.bytes, "the attachment must survive a reload").toBe(base64);
   });

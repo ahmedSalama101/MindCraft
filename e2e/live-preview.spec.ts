@@ -7,6 +7,7 @@ import { newNote, openApp, readWorkspace, reloadApp, setMode, waitForWorkspace }
 test("the mode survives a reload", async ({ page }) => {
   await openApp(page);
   await newNote(page, "Mode", "one\n\ntwo\n");
+  await setMode(page, "live");
   await setMode(page, "edit");
   await reloadApp(page);
   // A reload opens the list, not the last note, so the note is opened again before the mode is read.
@@ -21,6 +22,7 @@ test("the mode survives a reload", async ({ page }) => {
 test("a keystroke in one block leaves the note's other bytes alone", async ({ page }) => {
   await openApp(page);
   await newNote(page, "Blocks", "First para\n\nSecond para\n");
+  await setMode(page, "live");
   const second = page.locator("[data-unit]").filter({ hasText: "Second para" }).first();
   await second.click();
   await page.keyboard.press("End");
@@ -31,6 +33,7 @@ test("a keystroke in one block leaves the note's other bytes alone", async ({ pa
 test("backspace at the start of a block joins it to the block above", async ({ page }) => {
   await openApp(page);
   await newNote(page, "Join", "First para\n\nSecond para\n");
+  await setMode(page, "live");
   const second = page.locator("[data-unit]").filter({ hasText: "Second para" }).first();
   await second.click();
   await page.keyboard.press("Home");
@@ -44,6 +47,7 @@ test("a note of four hundred bullets is drawn as items, and one item is the sour
   await openApp(page);
   const bullets = Array.from({ length: 400 }, (_, i) => `- item ${i}`).join("\n") + "\n";
   await newNote(page, "Bullets", bullets);
+  await setMode(page, "live");
   const items = page.locator("li[data-unit]");
   await expect(items).toHaveCount(400);
   await expect(page.getByLabel("Current block")).toHaveCount(1);
@@ -52,4 +56,28 @@ test("a note of four hundred bullets is drawn as items, and one item is the sour
   await page.keyboard.press("End");
   await page.keyboard.type("Y");
   await waitForWorkspace(page, (w) => (w.notes.find((n) => n.title === "Bullets")?.content ?? "").includes("- item 9Y"), "the ninth item with a character added");
+});
+
+test("Ctrl+End goes to the end of the note, not the end of the block", async ({ page }) => {
+  await openApp(page);
+  await newNote(page, "Edges", "First para\n\nSecond para\n\nThird para\n");
+  await setMode(page, "live");
+  // The caret starts in the first block. Ctrl+End must move it to the last block, so a character typed after
+  // it lands at the end of the note and not at the end of whatever block was in source.
+  await page.getByLabel("Current block").first().click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("Z");
+  await waitForWorkspace(
+    page,
+    (w) => w.notes.some((n) => n.title === "Edges" && n.content === "First para\n\nSecond para\n\nThird paraZ\n"),
+    "the character typed at the end of the note, in the last block",
+  );
+  // And Ctrl+Home comes back to the first.
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type("Y");
+  await waitForWorkspace(
+    page,
+    (w) => w.notes.some((n) => n.title === "Edges" && n.content.startsWith("YFirst para")),
+    "the character typed at the start of the note, in the first block",
+  );
 });

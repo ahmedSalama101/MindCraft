@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { goToSection, newNote, openApp, openNote, seedNote, uniqueTitle } from "./helpers";
+import { goToSection, newNote, openApp, openNote, seedNote, uniqueTitle, setMode } from "./helpers";
 
 /** Code highlighting and formulas, in the real built app, in both themes.
  *
@@ -33,7 +33,7 @@ const token = (page: Page, name: string) =>
 
 async function readMode(page: Page, title: string) {
   await openNote(page, title);
-  await page.getByRole("button", { name: "Read", exact: true }).click();
+  await setMode(page, "read");
   await expect(page.locator(".prose-md")).toBeVisible();
 }
 
@@ -117,7 +117,7 @@ test.describe("renderer: code highlighting and math", () => {
     const title = uniqueTitle("Progressive");
     await newNote(page, title, note);
     await openNote(page, title);
-    await page.getByRole("button", { name: "Read", exact: true }).click();
+    await setMode(page, "read");
 
     // The renderer leaves every block plain; the colouring pass settles each one.
     await expect(page.locator(".prose-md pre[data-hl=settled]")).toHaveCount(3);
@@ -140,7 +140,7 @@ test.describe("renderer: code highlighting and math", () => {
     await context.setOffline(true);
     await page.reload();
     await openNote(page, title);
-    await page.getByRole("button", { name: "Read", exact: true }).click();
+    await setMode(page, "read");
     await expect(page.locator(".prose-md pre[data-hl=settled]")).toHaveCount(1);
     await expect(page.locator(".prose-md .tok-keyword").first()).toHaveText("const");
     await expect(page.locator(".prose-md .math .katex")).toHaveCount(4);
@@ -179,7 +179,7 @@ test.describe("renderer: code highlighting and math", () => {
     await seedNote(page, title, note);
     await openNote(page, title);
     const started = Date.now();
-    await page.getByRole("button", { name: "Read", exact: true }).click();
+    await setMode(page, "read");
     await expect(page.locator(".prose-md .tok-keyword").first()).toBeVisible();
     const elapsed = Date.now() - started;
     console.log(`5,000-line note in the browser: ${note.split("\n").length} lines, read mode ready in ${elapsed} ms`);
@@ -197,7 +197,7 @@ test.describe("renderer: code highlighting and math", () => {
     await seedNote(page, title, "$".repeat(200_000));
     await openNote(page, title);
     const started = Date.now();
-    await page.getByRole("button", { name: "Read", exact: true }).click();
+    await setMode(page, "read");
     await expect(page.locator(".prose-md")).toBeVisible();
     const elapsed = Date.now() - started;
     console.log(`pathological dollar note: read mode ready in ${elapsed} ms`);

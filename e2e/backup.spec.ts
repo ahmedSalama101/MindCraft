@@ -13,8 +13,7 @@ import {
   reloadApp,
   scriptDialogs,
   uniqueTitle,
-  waitForWorkspace,
-} from "./helpers";
+  waitForWorkspace, setMode } from "./helpers";
 
 /** Export and import, end to end: the file the app writes, read back, and a second device restored
  *  from it. The invariant is that a restore brings the note back and a repeat restore does not
@@ -136,7 +135,7 @@ test.describe("backup", () => {
 
       const body = await openNote(target, title);
       await expect(body).toHaveValue(new RegExp(`attach:${id}`));
-      await target.getByRole("button", { name: "Read", exact: true }).click();
+      await setMode(target, "read");
       await expect(target.getByRole("link", { name: "evidence.txt" })).toBeVisible();
       await expect(target.getByText(/missing file/)).toHaveCount(0);
     } finally {

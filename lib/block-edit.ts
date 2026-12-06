@@ -212,6 +212,11 @@ export function restep(prev: Split, next: string): Restep {
   // of a list is a space block of its own in the split, not part of the list, so an edit that adds only
   // whitespace there has to be decided by the parser. A character typed at the end of the last item is not
   // that, and keeps the fast path.
+  //
+  // Known and accepted, so nobody rediscovers it and thinks it is new: an insertion that ENDS with whitespace
+  // and starts before the block's end (a paste ending in a space, say) still takes the fast path and can
+  // swallow that trailing space into the list. The visible effect is a paragraph gap in a state you pass
+  // through while typing; the splice and the caret are right either way. Same class as the table residual.
   const listEndSafe = block.kind !== "list" || prefix < block.end || /[^ \t]/.test(inserted);
 
   if (keepsText && tableSafe && linePlain && lineEndSafe && lineProse && !prefixFence && listEndSafe) {
