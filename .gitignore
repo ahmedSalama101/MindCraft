@@ -15,3 +15,6 @@ services/api/data/
 # playwright (browser end-to-end)
 playwright-report/
 test-results/
+
+# size metrics output (scripts/metrics.mjs); the baseline is committed
+metrics.json

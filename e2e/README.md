@@ -91,3 +91,15 @@ failed test.
 - No cross-device sync (the app has none).
 - No visual assertions; this suite proves behaviour and device state, not layout.
 - One attachment at a time, small files. Very large attachments (tens of MB) are not exercised.
+
+## The visual harness
+
+`npm run visual:check` (after `npm run build`) compares 32 screenshots (eight screens, dark and light, 390x844 phone at 2x and 1280x800 desktop) against `e2e/visual-baseline/`, tolerating at most 2 differing pixels per picture (see below). `npm run visual -- --update-snapshots` rewrites them. It has its own config, `playwright.visual.config.ts`, and is not part of `npm run test:e2e`, because baselines depend on the machine that drew them. `node scripts/metrics.mjs --check` compares CSS and JS sizes with `metrics.baseline.json`. The graph is not in the pixel set on purpose: it is a live simulation. See ADR-0020.
+
+### A local run is triage, not a verdict
+
+The committed baselines are ubuntu-24.04 rasterisation: the workflow drew them on a GitHub-hosted `ubuntu-24.04` runner (workflow run 47592296807, baseline commit ae90c80, Actions runner 2.338.2; the job's Set up job log names the exact image build), and they are the only ones that count. Text anti-aliasing differs between operating systems, so on macOS or Windows an unchanged app still shows small diffs on every text-heavy screen. Read the diff images to see what actually changed, and when you need a picture of your own change, rewrite the baselines locally with `npm run visual -- --update-snapshots` and look at them.
+
+The 2-pixel tolerance is measured, not guessed: two runner instances drawing the same commit once disagreed by exactly 2 pixels on `editor-read--light--desktop`, which is rasterisation noise. A token colour change moves thousands of pixels, so the harness still fails on the smallest change worth seeing.
+
+The size baseline has the same lesson in a smaller place: two runner runs of identical code once reported the same raw JS and 1 byte more gzip (252157 -> 252158), so `metrics.mjs` compares JS with a 1024 B tolerance instead of demanding an exact match. Never commit a baseline a laptop drew: push the branch to `ci/visual-baseline`, let the workflow rewrite and commit them on the runner, and take that commit.
