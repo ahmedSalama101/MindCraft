@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, readWorkspace, uniqueTitle, waitForWorkspace } from "./helpers";
+import { newNote, openApp, openNote, readWorkspace, setMode, uniqueTitle, waitForWorkspace } from "./helpers";
 
 /**
  * Transclusion in read mode: `![[Target]]` draws the target's body inside the note that embeds it, under
@@ -69,8 +69,9 @@ test("an embed of a note that was never written says so, and its create action m
   expect(stored.notes.find((n) => n.title === parent)?.content, "a missing embed does not rewrite the parent").toBe(parentBody);
 
   await embed.getByText("Create it").click();
-  // The new note opens in edit mode with its own name as the first line, and the header drops the title
-  // field then (it renders once, on the surface that carries it), so the name is read from the source.
+  // The new note opens in the mode the app ships in, which is Live: the name is the note's first line, and
+  // the first line is read from the source, so the surface is switched the way a person switches it.
+  await setMode(page, "edit");
   await expect(page.getByPlaceholder(/Start writing/)).toHaveValue(new RegExp(`^# ${missing}`));
   await waitForWorkspace(page, (workspace) => workspace.notes.some((n) => n.title === missing), "the note the create action made");
 });

@@ -29,6 +29,8 @@ const SETTLE_MS = 8000;
 test.describe("graph speed", () => {
   test("the graph keeps drawing frames at 2000 notes, then stops when the layout settles", async ({ page }) => {
     await openApp(page);
+    // The app's own first write has to land before the seed, or it overwrites it (see search-perf.spec.ts).
+    await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the app's own first workspace");
     // The app seeds its welcome notes on a first run and writes them on a 250ms debounce. Seeding before
     // that write lands lets it overwrite the workspace this test just made, so wait for it first.
     await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the app's own first write to commit");

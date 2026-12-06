@@ -1,11 +1,14 @@
 "use client";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
-import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInBody, titleInHeader, stripTitleHeading } from "@/lib/notes";
+import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInBody, titleInHeader, stripTitleHeading, type TitleSurface } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
 import { headingsIn } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
+import { blocksOf, UNSPLIT } from "@/lib/blocks";
+import { restep, SPACE, type Split } from "@/lib/block-edit";
+import { unitAt, unitsOf, unwrapItem, type Unit } from "@/lib/live";
 import { headingElement, scrollToHeading } from "@/lib/anchors";
 import { toggleTaskAt } from "@/lib/tasks";
 import { useProgressiveChunks } from "@/lib/progressive";
@@ -66,7 +69,30 @@ type Props = {
   /** The body element itself, for the window key handler: undo is the app's inside this one field and the
    *  browser's in every other, and that is decided by comparing the event target with this. */
   bodyRef?: React.RefObject<HTMLTextAreaElement | null>;
+  /** The mode the editor should start in, from the stored settings: live, source or read. */
+  mode?: EditMode;
+  /** Called when the person picks another mode, so the choice can be stored. */
+  onMode?: (mode: EditMode) => void;
 };
+
+/** Live: blocks rendered, the caret's block in source. Edit: the whole note in one textarea. Read: the note
+ *  rendered, not editable. */
+export type EditMode = "live" | "edit" | "read";
+
+/** One block, rendered. Memoised on its own text: typing in one block leaves every other block's text
+ *  unchanged, so React skips their render and the work per keystroke is one block's, not the note's. Defined
+ *  once, outside Editor, so the type is stable across renders. */
+const Rendered = memo(function Rendered({ text, notes, index }: { text: string; notes: Note[]; index: number }) {
+  const html = useMemo(() => renderMarkdown(text, notes), [text, notes]);
+  return <div data-unit={index} dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
+/** One item of a list, rendered inside the `<ul>` the editor already opened. The item arrives wrapped in its
+ *  own list element, which is taken off here so the items of one list read as one list. */
+const RenderedItem = memo(function RenderedItem({ text, notes, index }: { text: string; notes: Note[]; index: number }) {
+  const html = useMemo(() => unwrapItem(renderMarkdown(text, notes)).inner, [text, notes]);
+  return <li data-unit={index} dangerouslySetInnerHTML={{ __html: html }} />;
+});
 
 /** The name a note should take from its own first heading, or null when the heading is not the title line.
  *
@@ -223,13 +249,30 @@ const ONSTATE = "bg-[rgb(var(--sunken))] text-ink";
 const MENUITEM = "block w-full rounded px-2 py-2 text-start text-sm active:bg-line";
 const MENUDIV = "my-1 h-px bg-line";
 
-export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory, bodyRef }: Props) {
-  const [mode, setMode] = useState<"edit" | "read">(initialMode ?? "edit");
+export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory, bodyRef, mode: modeProp, onMode }: Props) {
+  /** Which surface this editor starts on. A note a heading link asked for opens for reading, which is what
+   *  `initialMode` means there; otherwise the stored mode decides, and live when nothing is stored. */
+  const [mode, setModeState] = useState<EditMode>(
+    initialMode === "read" ? "read" : modeProp ?? initialMode ?? "live",
+  );
+  /** Picking a mode stores it, so the mode a person picked is the mode they come back to. */
+  const setMode = (next: EditMode) => {
+    setModeState(next);
+    onMode?.(next);
+  };
+  /** The two surfaces `titleInHeader` and `titleInBody` know about. Live is a writing mode, so it follows the
+   *  same rule edit does: when the body's first line is the note's own title, that heading is the title. */
+  const surface: TitleSurface = mode === "read" ? "read" : "edit";
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
   const [hist, setHist] = useState(openHistory ?? false);
   const [ai, setAi] = useState(false);
   const [sel, setSel] = useState(0);
+  /** The caret the last write in the live editor left behind, as a note offset. It is kept apart from `sel`
+   *  because a textarea's own select events report the caret of the block that is on screen, and after a
+   *  write that block can be one the caret has already left. Only a write sets it, and anything that moves
+   *  the source on purpose clears it. */
+  const caretAfterWrite = useRef<number | null>(null);
   /** Which row of the `/` menu is under the arrow keys, and the query Escape closed it for. Keyed by where
    *  the slash is and what has been typed after it, so another line's `/`, or one more character, opens the
    *  menu again: Escape dismisses this command, not the feature. */
@@ -280,6 +323,62 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         : "",
     [mode, chunks, chunkStarts, removed, shownCount, notes],
   );
+
+  // The split, kept across keystrokes rather than recomputed: `restep` re-lexes only when a boundary can
+  // move, so typing inside a paragraph costs no lex at all. `blocksOf` runs once per note and after any edit
+  // that a window cannot settle.
+  const [splitState, setSplitState] = useState<Split>(() => ({ text: note.content, blocks: blocksOf(note.content) }));
+  let split = splitState;
+  if (splitState.text !== note.content) {
+    // Derived during render, not in an effect: the blocks have to be right for this paint, not the one after
+    // it. React re-runs the render with the new state before committing, so this pass and the next agree.
+    split = { text: note.content, blocks: restep(splitState, note.content).blocks };
+    setSplitState(split);
+  }
+  const splitUnits = useMemo(() => unitsOf(note.content, split.blocks), [note.content, split]);
+  // An empty note has no units and still has to be typeable, so it gets one empty unit: the same textarea
+  // source mode would show, in the place the first block will be.
+  const units = useMemo<Unit[]>(() => {
+    if (!splitUnits.length) return [{ start: 0, end: 0, kind: "paragraph" }];
+    // A note of nothing but whitespace is as untypeable as an empty one: its units are blank lines, so the
+    // block in source is a space unit, and typing into one splices at its edges while the caret stays put,
+    // which puts each character in front of the last. It gets the shape an empty note has, one unit holding
+    // the whole note.
+    if (splitUnits.every((u) => u.kind === SPACE)) return [{ start: 0, end: note.content.length, kind: "paragraph" }];
+    return splitUnits;
+  }, [splitUnits, note.content]);
+  /** Units in the order they are drawn, with the items of one list kept under one list element: a note of
+   *  four hundred bullets is four hundred units and one `<ul>`, not four hundred one-item lists. */
+  const groups = useMemo(() => {
+    const out: { tag: "ul" | "ol" | null; items: { unit: Unit; index: number }[] }[] = [];
+    units.forEach((unit, index) => {
+      if (!unit.wrapper) { out.push({ tag: null, items: [{ unit, index }] }); return; }
+      const last = out[out.length - 1];
+      if (last && last.tag === unit.wrapper && !unit.first) last.items.push({ unit, index });
+      else out.push({ tag: unit.wrapper, items: [{ unit, index }] });
+    });
+    return out;
+  }, [units]);
+  // Which unit is in source. Null means the note is drawn rendered, with no textarea in it at all.
+  // The first unit is in source when a note opens, so the note can be typed into at once instead of waiting
+  // for a tap. Blurring it, or tapping another block, moves the source to wherever the caret went.
+  const [active, setActive] = useState<number | null>(0);
+  // A write can leave the caret outside the block it was typed into: the note is re-split around the new
+  // text, and the block at `active` can turn out to be the blank line above what was just typed. A block
+  // that does not hold the caret cannot be typed into, because the characters splice at its edge and land in
+  // front of each other, so the source follows the caret instead. A caret at a block's own end belongs to
+  // that block: that is where typing appends. `unitAt` picks the block for a caret on a boundary, and the
+  // last block for one past the end of the note.
+  const holdsCaret = (i: number) =>
+    caretAfterWrite.current !== null && units[i] !== undefined && caretAfterWrite.current >= units[i].start && caretAfterWrite.current <= units[i].end;
+  const caretUnit = caretAfterWrite.current === null ? -1 : unitAt(units, caretAfterWrite.current);
+  // An empty note is always in source: there is nothing to render, and a note with no textarea in it cannot
+  // be typed into at all.
+  const shownActive = active === null
+    ? (note.content.length === 0 ? 0 : null)
+    : caretAfterWrite.current === null || holdsCaret(active) || caretUnit < 0 ? active : caretUnit;
+  const activeUnit: Unit | null = shownActive !== null ? units[shownActive] ?? null : null;
+  const refused = split.blocks.length === 1 && split.blocks[0].kind === UNSPLIT;
   /** The reading container, which is what a heading link scrolls and what a task click edits through. */
   const readRef = useRef<HTMLDivElement>(null);
   const [jumpTick, setJumpTick] = useState(0);
@@ -347,7 +446,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // The `/` menu: only while editing, only at the start of the caret's line, and never once Escape has
   // closed it for the query that is there now. Typing another character opens it again, which is what a
   // person who dismissed it by accident expects.
-  const typed = mode === "edit" ? slashAt(note.content, sel) : null;
+  const typed = mode !== "read" ? slashAt(note.content, sel) : null;
   const typedKey = typed ? `${typed.start}:${typed.query}` : null;
   const slash = typed && typedKey !== slashDismissed ? typed : null;
   const slashList = slash ? slashItems(slash.query) : [];
@@ -367,10 +466,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     const pending = pendingSelection.current;
     if (!pending || !ta.current) return;
     pendingSelection.current = null;
+    // In live mode the textarea holds one unit, so a note offset is that offset less the unit's start.
+    const base = mode === "live" ? activeUnit?.start ?? 0 : 0;
     ta.current.focus();
-    ta.current.setSelectionRange(pending.start, pending.end);
+    ta.current.setSelectionRange(pending.start - base, pending.end - base);
     setSel(pending.start);
-  }, [note.content]);
+  }, [note.content, mode, activeUnit]);
 
   /** A note's name and its first heading are two things, and in edit mode the header steps aside when the
    *  body's first line is the note's own title line (titleInBody): then that heading is the only place the
@@ -382,9 +483,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // remembered rather than recomputed: the first keystroke in that heading is what stops it matching the
   // old name, and a rule that re-checked against the live text would stop after one character and never
   // rename anything.
-  const titleInBodyRef = useRef(titleInBody(mode, note.title, note.content));
+  const titleInBodyRef = useRef(titleInBody(surface, note.title, note.content));
   useEffect(() => {
-    titleInBodyRef.current = titleInBody(mode, note.title, note.content);
+    titleInBodyRef.current = titleInBody(surface, note.title, note.content);
     // Only when the note or the mode changes: while typing, the note prop moves under us and that is the
     // very thing this remembers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -402,6 +503,149 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   };
   // Copying the note as Markdown lives in the More menu, which is the one place a note's own actions
   // live: a second button for it on the row offered the same two things the menu already had.
+
+
+  /** The one textarea in live mode: the unit the caret is in, holding exactly that unit's slice of the note.
+   *  An edit splices it back and dispatches the same `text.edit` as source mode does, so there is one note,
+   *  one command and one undo history. */
+  const liveTextarea = (unit: Unit, index: number) => {
+    const value = note.content.slice(unit.start, unit.end);
+    return (
+      <textarea
+        key={`a${index}`} data-unit={index}
+        ref={(el) => { ta.current = el; if (bodyRef) bodyRef.current = el; }}
+        value={value} dir="auto" spellCheck={false}
+        rows={Math.max(1, Math.min(60, value.split("\n").length))}
+        onChange={(e) => {
+          const v = e.target.value;
+          onChange({ content: note.content.slice(0, unit.start) + v + note.content.slice(unit.end) });
+          syncTitleFromHeading(note.content.slice(0, unit.start) + v + note.content.slice(unit.end));
+          const caret = unit.start + e.target.selectionStart;
+          caretAfterWrite.current = caret;
+          // The write moves the caret, and the block that ends up in source may not be the one it was typed
+          // into, so the caret is put back where the write left it once the new block is on screen.
+          pendingSelection.current = { start: caret, end: caret };
+          setSel(caret);
+        }}
+        onSelect={(e) => setSel(unit.start + (e.target as HTMLTextAreaElement).selectionStart)}
+        onKeyDown={(e) => {
+          // Backspace at the start of a block joins it to the block before it, and Delete at its end joins it
+          // to the block after: the two keys that cross a block boundary. Without them the key does nothing
+          // at all, which reads as a broken editor rather than as a boundary.
+          const { selectionStart: from, selectionEnd: to } = e.currentTarget;
+          // Ctrl+End and Ctrl+Home mean the end and the start of the NOTE, as they did when the note was one
+          // textarea. Without this they mean the end of this block, and a person who presses Ctrl+End and
+          // types lands their text in whatever block they last touched.
+          if ((e.ctrlKey || e.metaKey) && (e.key === "End" || e.key === "Home")) {
+            e.preventDefault();
+            // The last block with text in it: the line endings between blocks are units too, and a caret put
+            // in one of those is a caret in a place nothing can be typed.
+            const withText = units.map((u, i) => (u.kind === SPACE ? -1 : i)).filter((i) => i >= 0);
+            const target = e.key === "End" ? withText[withText.length - 1] : withText[0];
+            if (target === undefined) return;
+            const edge = units[target];
+            if (!edge) return;
+            const at = e.key === "End" ? edge.end : edge.start;
+            caretAfterWrite.current = null;
+            setActive(target);
+            // The target is often the block already in source, and then setActive changes nothing, so the
+            // layout effect that applies a pending selection never runs: the ref stays armed and the next
+            // keystroke's render applies the old offset, which lands the caret one character behind what
+            // was just typed. Applying it here when there is already a textarea avoids the stale arm.
+            if (target === shownActive && ta.current) {
+              const local = at - edge.start;
+              ta.current.setSelectionRange(local, local);
+              setSel(at);
+            } else {
+              pendingSelection.current = { start: at, end: at };
+            }
+            return;
+          }
+          if (e.key === "Backspace" && from === 0 && to === 0 && unit.start > 0) {
+            e.preventDefault();
+            const at = unit.start - 1;
+            onChange({ content: note.content.slice(0, at) + note.content.slice(at + 1) });
+            pendingSelection.current = { start: at, end: at };
+            return;
+          }
+          if (e.key === "Delete" && from === value.length && to === value.length && unit.end < note.content.length) {
+            e.preventDefault();
+            onChange({ content: note.content.slice(0, unit.end) + note.content.slice(unit.end + 1) });
+            pendingSelection.current = { start: unit.end, end: unit.end };
+            return;
+          }
+          onBodyKeyDown(e);
+        }}
+        onPaste={onBodyPaste} onDrop={onBodyDrop} onDragOver={onBodyDragOver}
+        onBlur={() => { caretAfterWrite.current = null; setActive(null); }}
+        aria-label="Current block"
+        placeholder="Start writing… link notes with [[double brackets]]"
+        className="block w-full resize-none bg-transparent font-mono text-[15px] leading-7 outline-none"
+      />
+    );
+  };
+  /** A tap on a rendered unit makes it the active one. On mouse down rather than on click: the active
+   *  textarea blurs as soon as the pointer goes down anywhere else, so waiting for the click means acting on
+   *  an element that has already been replaced. */
+  const onLiveDown = (e: React.MouseEvent) => {
+    const el = (e.target as HTMLElement).closest("[data-unit]") as HTMLElement | null;
+    if (!el) return;
+    let index = Number(el.getAttribute("data-unit"));
+    if (!Number.isFinite(index) || index === shownActive) return;
+    // The line endings between two blocks are units of their own. A tap on one means the nearest block with
+    // text in it, because a textarea holding a line ending is a textarea nothing can be typed into.
+    if (units[index]?.kind === SPACE) {
+      const forward = units.findIndex((u, i) => i >= index && u.kind !== SPACE);
+      const back = units.map((u, i) => (u.kind !== SPACE && i < index ? i : -1)).filter((i) => i >= 0).pop();
+      index = forward >= 0 ? forward : back ?? index;
+    }
+    e.preventDefault();
+    activate(index, e.clientX, e.clientY);
+  };
+  const onLiveClick = (e: React.MouseEvent) => {
+    const el = (e.target as HTMLElement).closest("[data-wiki]");
+    const w = el?.getAttribute("data-wiki");
+    if (w) { e.preventDefault(); onOpenTitle(w); }
+  };
+
+  const onBodyKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      // The `/` menu owns the arrows, Enter and Escape only while it is open, and only while there
+      // is something to choose: otherwise a note whose line starts with a slash would stop taking
+      // new lines. It is checked first, and it keeps the keys it does not use, because the two
+      // menus are never open on the same caret.
+      if (slash && slashList.length) {
+        if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashList.length); return; }
+        if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return; }
+        if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runSlash(slashList[Math.min(slashIdx, slashList.length - 1)]); return; }
+        if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(typedKey); }
+        return;
+      }
+      // The `[[` menu, on the same terms: only while it is open, and only the keys it uses.
+      if (!linkOpen) return;
+      if (e.key === "ArrowDown") { e.preventDefault(); moveLink(1); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); moveLink(-1); return; }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(suggestions[linkCursor]); return; }
+      if (e.key === "Escape") { e.preventDefault(); setLinkDismissed(linkKey); }
+  };
+  const onBodyPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const files = Array.from(e.clipboardData?.files ?? []);
+      if (!files.length) return;
+      // A clipboard can carry both: copying from a document or a chat app gives text and an image.
+      // Taking the paste over whenever a file was present threw the text away, so the text is
+      // inserted here, at the caret, and the files are attached beside it.
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      e.preventDefault();
+      if (text) insert(text);
+      onAttach(files);
+  };
+  const onBodyDrop = (e: React.DragEvent<HTMLTextAreaElement>) => {
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (!files.length) return;
+      // Without this the browser opens the dropped file and the note is left behind.
+      e.preventDefault();
+      onAttach(files);
+  };
+  const onBodyDragOver = (e: React.DragEvent<HTMLTextAreaElement>) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
   const [copied, setCopied] = useState(false);
   const copyMarkdown = async () => {
     try {
@@ -412,14 +656,21 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       setCopied(false);
     }
   };
+  /** The selection in the note's own offsets. In live mode the textarea holds one unit, so its selection is
+   *  local to that unit and has to be moved by the unit's start before anything in the note is computed from
+   *  it. In source mode the textarea is the note and the offset is already the note's. */
+  const caretOf = (el: HTMLTextAreaElement | null): { start: number; end: number } => {
+    const base = mode === "live" ? activeUnit?.start ?? 0 : 0;
+    return { start: base + (el?.selectionStart ?? 0), end: base + (el?.selectionEnd ?? 0) };
+  };
   const insert = (left: string, right = "", placeholder = "") => {
-    const el = ta.current!; const s = el.selectionStart, e = el.selectionEnd;
+    const { start: s, end: e } = caretOf(ta.current);
     const mid = note.content.slice(s, e) || placeholder;
     const next = note.content.slice(0, s) + left + mid + right + note.content.slice(e);
     setContent(next, s + left.length + mid.length);
   };
   const linePrefix = (p: string) => {
-    const el = ta.current!; const s = el.selectionStart;
+    const { start: s } = caretOf(ta.current);
     const ls = note.content.lastIndexOf("\n", s - 1) + 1;
     setContent(note.content.slice(0, ls) + p + note.content.slice(ls), s + p.length);
   };
@@ -471,15 +722,62 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     return () => window.removeEventListener("keydown", h);
   }, [find, bindings]);
 
-  const jumpTo = (offset: number) => {
-    setMode("edit");
+  /** Puts the caret at a range in the note, whichever mode is showing. In live mode that means opening the
+   *  unit the range is in first: the textarea does not exist until that unit is the active one, so setting a
+   *  selection before it mounts is a selection on nothing. */
+  const reveal = (start: number, end: number = start) => {
+    setOutline(false);
+    if (mode === "edit") {
+      requestAnimationFrame(() => {
+        ta.current?.focus();
+        ta.current?.setSelectionRange(start, end);
+        setSel(start);
+        ta.current?.scrollIntoView({ block: "center" });
+      });
+      return;
+    }
+    if (mode === "read") setMode("live");
+    const index = unitAt(units, start);
+    const unit = units[index];
+    caretAfterWrite.current = null;
+    setActive(index >= 0 ? index : null);
     requestAnimationFrame(() => {
       ta.current?.focus();
-      ta.current?.setSelectionRange(offset, offset);
-      setSel(offset);
+      if (unit) ta.current?.setSelectionRange(start - unit.start, end - unit.start);
+      setSel(start);
       ta.current?.scrollIntoView({ block: "center" });
     });
-    setOutline(false);
+  };
+  const jumpTo = (offset: number) => reveal(offset);
+
+  /** Roughly where in the unit a pointer landed. The rendered block is not the source, so the position is
+   *  found by taking the text before the click and locating it in the unit's own text: exact for a paragraph
+   *  whose rendered text is its source, approximate where markers were consumed (a heading's `#`, an item's
+   *  bullet). Falls back to the start of the unit, which is still the block the person tapped. */
+  const caretIn = (unit: Unit, x: number, y: number): number => {
+    const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+    const range = doc.caretRangeFromPoint?.(x, y);
+    const node = range?.startContainer;
+    if (!node) return unit.start;
+    const before = (node.textContent ?? "").slice(0, range!.startOffset);
+    const needle = before.slice(-24);
+    if (!needle) return unit.start;
+    const at = note.content.slice(unit.start, unit.end).indexOf(needle);
+    return at >= 0 ? unit.start + at + needle.length : unit.start;
+  };
+  const activate = (index: number, x: number, y: number) => {
+    const unit = units[index];
+    if (!unit) return;
+    caretAfterWrite.current = null;
+    setActive(index);
+    const at = caretIn(unit, x, y);
+    requestAnimationFrame(() => {
+      if (!ta.current) return;
+      ta.current.focus();
+      const local = Math.max(0, Math.min(unit.end - unit.start, at - unit.start));
+      ta.current.setSelectionRange(local, local);
+      setSel(unit.start + local);
+    });
   };
 
   // The clearance under the note belongs to whichever element is last in the column: the textarea when
@@ -522,7 +820,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           the foot of the sheet, which is what made the note screen stop looking like the old one. */}
       <header className="safe-t flex items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-2)] pt-[max(var(--gap-5),var(--safe-top))] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0">
         <div className="min-w-0 flex-1" dir={textDirection(note.title)}>
-          {titleInHeader(mode, note.title, note.content) ? (
+          {titleInHeader(surface, note.title, note.content) ? (
           <input
             value={title} dir="auto" aria-label="Note title" placeholder="Untitled"
             onChange={(e) => setTitle(e.target.value)}
@@ -592,65 +890,131 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       {find && (
         <FindBar
           note={note} notes={notes}
-          onSelect={(range) => {
-            setMode("edit");
-            requestAnimationFrame(() => {
-              ta.current?.focus();
-              ta.current?.setSelectionRange(range.start, range.end);
-              setSel(range.start);
-              ta.current?.scrollIntoView({ block: "center" });
-            });
-          }}
+          onSelect={(range) => reveal(range.start, range.end)}
           onReplaceAcross={onReplaceAcross}
           onRun={onRun}
           onClose={() => setFind(false)}
         />
       )}
 
-      {mode === "edit" ? (
+      {mode === "read" ? (
+        <>
+        {chunks.length > shownCount && (
+          <div className="flex items-center gap-2 border-b border-line bg-panel px-4 py-2 text-xs text-dim">
+            <span className="min-w-0 flex-1">This note is long, so it is drawn in parts: {shownCount} of {chunks.length} so far.</span>
+            <button onClick={() => showAtLeast(chunks.length)} className="shrink-0 rounded-md bg-line px-2 py-1 text-accent">Draw the rest now</button>
+          </div>
+        )}
+        <div
+          ref={readRef}
+          className="prose-md min-h-0 flex-1 overflow-auto p-4 pb-[var(--island-clearance)] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
+          onClick={(e) => {
+            // A task box is the one click in a rendered note that writes to the note. The renderer put the
+            // offset of the box's own marker on it (`data-task`), and the note is what changes: the box is
+            // redrawn from the new text. The DOM box is not allowed to flip first, because a toggle that
+            // refuses - a frame behind the text, a marker that is not a task - would otherwise leave a tick
+            // on screen the note never took.
+            const box = (e.target as HTMLElement).closest?.("input[data-task]");
+            if (box) {
+              e.preventDefault();
+              const at = Number(box.getAttribute("data-task"));
+              const next = Number.isFinite(at) ? toggleTaskAt(note.content, at) : null;
+              if (next !== null) onChange({ content: next });
+              return;
+            }
+            const el = (e.target as HTMLElement).closest("[data-wiki]");
+            const w = el?.getAttribute("data-wiki");
+            if (w) {
+              e.preventDefault();
+              const heading = el?.getAttribute("data-wiki-heading");
+              // A link that names a section of this note scrolls here. A link that names a section of
+              // another note has to open that note first, and there is nothing to scroll to until it has
+              // rendered, so the jump waits for the note to arrive (see the effect below).
+              if (heading && norm(w) === norm(note.title)) scrollToHeading(readRef.current ?? document, heading);
+              else if (heading && onOpenHeadingTitle) onOpenHeadingTitle(w, heading);
+              else onOpenTitle(w);
+            }
+          }}
+          onKeyDown={(e) => { if (e.key === "Enter") { const w = (e.target as HTMLElement).getAttribute?.("data-wiki"); if (w) onOpenTitle(w); } }}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+        </>
+      ) : mode === "live" && !refused ? (
+        <>
+          <div
+            className={`prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
+            dir="auto" onMouseDown={onLiveDown} onClick={onLiveClick}
+          >
+            {groups.map((g, gi) => {
+              const Tag = g.tag;
+              return Tag === null ? (
+                <div key={`g${gi}`} data-unit={g.items[0].index}>
+                  {g.items[0].index === shownActive
+                    ? liveTextarea(g.items[0].unit, g.items[0].index)
+                    : <Rendered index={g.items[0].index} notes={notes} text={note.content.slice(g.items[0].unit.start, g.items[0].unit.end)} />}
+                </div>
+              ) : (
+                <Tag key={`g${gi}`}>
+                  {g.items.map(({ unit, index }) => index === shownActive ? (
+                    <li key={index} data-unit={index}>{liveTextarea(unit, index)}</li>
+                  ) : (
+                    <RenderedItem key={index} index={index} notes={notes} text={note.content.slice(unit.start, unit.end)} />
+                  ))}
+                </Tag>
+              );
+            })}
+          </div>
+          {slash && slashList.length > 0 && (
+            <div className="mb-[var(--island-clearance)] max-h-56 shrink-0 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
+              {slashList.map((item, i) => (
+                <button
+                  key={item.id}
+                  role="option"
+                  aria-selected={i === slashIdx}
+                  // onMouseDown, not onClick: a click that lands after the textarea has lost the caret
+                  // would insert at the wrong place.
+                  onMouseDown={(e) => { e.preventDefault(); runSlash(item); }}
+                  className={`flex w-full items-center gap-2 px-3 py-2 text-start text-sm ${i === slashIdx ? "bg-line text-ink" : "text-dim"}`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  <span className="shrink-0 font-mono text-xs text-dim">{item.hint}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {linkOpen && (
+            // Named, because a suggestion pill and a sidebar note row can carry the same title and a reader
+            // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
+            // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
+            // cursor is on, so it reports a state that exists.
+            <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="mb-[var(--island-clearance)] flex shrink-0 gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
+              {suggestions.map((s, i) => (
+                <button
+                  key={s.key}
+                  id={linkOptionId(i)}
+                  ref={(el) => { linkRowRefs.current[i] = el; }}
+                  role="option"
+                  aria-selected={i === linkCursor}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onPointerMove={(e) => hoverLink(i, e.pointerType)}
+                  onClick={() => pick(s)}
+                  title={s.hint}
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${i === linkCursor ? "bg-accent text-on-accent" : "bg-line text-accent-ink"}`}
+                >{s.label}</button>
+              ))}
+            </div>
+          )}
+        </>
+      ) : (
         <>
           <textarea
             ref={(el) => { ta.current = el; if (bodyRef) bodyRef.current = el; }} value={note.content} dir="auto" spellCheck={false}
             onChange={(e) => { onChange({ content: e.target.value }); syncTitleFromHeading(e.target.value); setSel(e.target.selectionStart); }}
             onSelect={(e) => setSel((e.target as HTMLTextAreaElement).selectionStart)}
-            onKeyDown={(e) => {
-              // The `/` menu owns the arrows, Enter and Escape only while it is open, and only while there
-              // is something to choose: otherwise a note whose line starts with a slash would stop taking
-              // new lines. It is checked first, and it keeps the keys it does not use, because the two
-              // menus are never open on the same caret.
-              if (slash && slashList.length) {
-                if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashList.length); return; }
-                if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return; }
-                if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runSlash(slashList[Math.min(slashIdx, slashList.length - 1)]); return; }
-                if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(typedKey); }
-                return;
-              }
-              // The `[[` menu, on the same terms: only while it is open, and only the keys it uses.
-              if (!linkOpen) return;
-              if (e.key === "ArrowDown") { e.preventDefault(); moveLink(1); return; }
-              if (e.key === "ArrowUp") { e.preventDefault(); moveLink(-1); return; }
-              if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(suggestions[linkCursor]); return; }
-              if (e.key === "Escape") { e.preventDefault(); setLinkDismissed(linkKey); }
-            }}
-            onPaste={(e) => {
-              const files = Array.from(e.clipboardData?.files ?? []);
-              if (!files.length) return;
-              // A clipboard can carry both: copying from a document or a chat app gives text and an image.
-              // Taking the paste over whenever a file was present threw the text away, so the text is
-              // inserted here, at the caret, and the files are attached beside it.
-              const text = e.clipboardData?.getData("text/plain") ?? "";
-              e.preventDefault();
-              if (text) insert(text);
-              onAttach(files);
-            }}
-            onDrop={(e) => {
-              const files = Array.from(e.dataTransfer?.files ?? []);
-              if (!files.length) return;
-              // Without this the browser opens the dropped file and the note is left behind.
-              e.preventDefault();
-              onAttach(files);
-            }}
-            onDragOver={(e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); }}
+            onKeyDown={onBodyKeyDown}
+            onPaste={onBodyPaste}
+            onDrop={onBodyDrop}
+            onDragOver={onBodyDragOver}
             // A screenshot is on the clipboard, or a file is dragged in: both are the ordinary way to get
             // one into a note, and neither existed. Only files are handled here, so pasting text keeps the
             // browser's own behaviour (including the undo stack that comes with it).
@@ -704,48 +1068,6 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             </div>
           )}
         </>
-      ) : (
-        <>
-        {chunks.length > shownCount && (
-          <div className="flex items-center gap-2 border-b border-line bg-panel px-4 py-2 text-xs text-dim">
-            <span className="min-w-0 flex-1">This note is long, so it is drawn in parts: {shownCount} of {chunks.length} so far.</span>
-            <button onClick={() => showAtLeast(chunks.length)} className="shrink-0 rounded-md bg-line px-2 py-1 text-accent">Draw the rest now</button>
-          </div>
-        )}
-        <div
-          ref={readRef}
-          className="prose-md min-h-0 flex-1 overflow-auto p-4 pb-[var(--island-clearance)] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
-          onClick={(e) => {
-            // A task box is the one click in a rendered note that writes to the note. The renderer put the
-            // offset of the box's own marker on it (`data-task`), and the note is what changes: the box is
-            // redrawn from the new text. The DOM box is not allowed to flip first, because a toggle that
-            // refuses - a frame behind the text, a marker that is not a task - would otherwise leave a tick
-            // on screen the note never took.
-            const box = (e.target as HTMLElement).closest?.("input[data-task]");
-            if (box) {
-              e.preventDefault();
-              const at = Number(box.getAttribute("data-task"));
-              const next = Number.isFinite(at) ? toggleTaskAt(note.content, at) : null;
-              if (next !== null) onChange({ content: next });
-              return;
-            }
-            const el = (e.target as HTMLElement).closest("[data-wiki]");
-            const w = el?.getAttribute("data-wiki");
-            if (w) {
-              e.preventDefault();
-              const heading = el?.getAttribute("data-wiki-heading");
-              // A link that names a section of this note scrolls here. A link that names a section of
-              // another note has to open that note first, and there is nothing to scroll to until it has
-              // rendered, so the jump waits for the note to arrive (see the effect below).
-              if (heading && norm(w) === norm(note.title)) scrollToHeading(readRef.current ?? document, heading);
-              else if (heading && onOpenHeadingTitle) onOpenHeadingTitle(w, heading);
-              else onOpenTitle(w);
-            }
-          }}
-          onKeyDown={(e) => { if (e.key === "Enter") { const w = (e.target as HTMLElement).getAttribute?.("data-wiki"); if (w) onOpenTitle(w); } }}
-          dangerouslySetInnerHTML={{ __html: html }}
-        />
-        </>
       )}
 
       {/* The note's controls, on one island over the sheet: back, links, outline, attach, more, the AI chip
@@ -753,12 +1075,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           panel fill, the island shadow and a hairline - and the menu opens upward because the island is at
           the foot of the screen. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[max(var(--gap-4),env(safe-area-inset-bottom))] z-20 flex justify-center px-[var(--gap-3)]">
-        <div ref={islandRef} className={`pointer-events-auto flex max-w-full flex-col border border-line bg-panel p-1 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "edit" ? "w-fit rounded-[var(--radius-island)]" : "w-[var(--island-w)] rounded-full"}`}>
+        <div ref={islandRef} className={`pointer-events-auto flex max-w-full flex-col border border-line bg-panel p-1 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "read" ? "w-[var(--island-w)] rounded-full" : "w-fit rounded-[var(--radius-island)]"}`}>
           {/* The writing tools live on the island itself, in the modes where someone is writing. There is
               one bar, not two: anything useful while writing is here, and nothing is left behind in a second
               surface. They wrap rather than scroll, because a horizontal scroller hides tools with no sign
               that anything is hidden. */}
-          {mode === "edit" && (
+          {mode !== "read" && (
             <div role="toolbar" aria-label="Formatting" className="island-tools mb-1 flex flex-col gap-1 border-b border-line pb-1">
               {/* Two rows of seven, one per group: the text first, the blocks under it, a hairline between
                   them. Seven fits at 390 wide with a 44px touch target and a 4px gap, so the island stays two
@@ -799,15 +1121,15 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 there dead. It is a writing action, so it holds a slot on the writing row only: the seven
                 slots on the reading row are the reading set, and nine controls in one row is what
                 pushed Read off the edge of a 390 screen. */}
-            {/* The slot is held either way: Undo appears on the first keystroke, and a row that gains a
-                control mid-typing would shove every other one along with it. An empty, non-interactive
-                span is a reserved place, not a dead button. */}
-            {mode === "edit" && (onUndo
+            {mode !== "read" && (onUndo
               ? <button onClick={onUndo} aria-label="Undo last change" className={NAVBTN}>↶</button>
               : <span aria-hidden="true" className="h-11 w-11 shrink-0" />)}
             <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`${NAVBTN} ${outline ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
             <button onClick={() => setAi(true)} aria-label="AI assist" className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
-            <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="flex h-11 shrink-0 items-center rounded-full bg-accent px-[var(--gap-3)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90">{mode === "edit" ? "Read" : "Edit"}</button>
+            {/* The one mode control on the bar: it switches between reading and writing, and its name is
+                what it switches to. Source is the third surface and it lives in the more menu, because it is
+                the answer to a selection that spans blocks rather than a way to read. */}
+            <button onClick={() => setMode(mode === "read" ? "live" : "read")} className="flex h-11 shrink-0 items-center rounded-full bg-accent px-[var(--gap-3)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90">{mode === "read" ? "Edit" : "Read"}</button>
             <div className="relative shrink-0">
               <button onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu} className={`${NAVBTN} ${menu ? ONSTATE : "text-dim"}`}><MoreIcon size={18} /></button>
               {menu && (
@@ -815,7 +1137,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                   {/* Read mode carries note management only. Nothing here inserts Markdown or edits the
                       text: writing belongs to the writing row, and a writing tool hiding in the read
                       menu is still a writing tool in read mode. */}
-                  {mode === "edit" && (
+                  {mode !== "read" && (
                     <>
                       <button onClick={() => { insert("```\n", "\n```", "code"); setMenu(false); }} className={MENUITEM}>Code block</button>
                       <button onClick={() => { insert("\n---\n", ""); setMenu(false); }} className={MENUITEM}>Horizontal rule</button>
@@ -823,6 +1145,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                       <button onClick={() => { filePick.current?.click(); setMenu(false); }} className={MENUITEM}>Attach file</button>
                       <button onClick={() => { setLinks(!links); setMenu(false); }} className={MENUITEM}>Links and backlinks</button>
                       <button onClick={() => { setHist(!hist); setMenu(false); }} className={MENUITEM}>Version history ({history.length})</button>
+                      <div className={MENUDIV} />
+                      {/* The third surface: the whole note in one textarea, for a selection that spans
+                          blocks. Its name is what it switches to, like the primary button's. */}
+                      <button onClick={() => { setMode(mode === "edit" ? "live" : "edit"); setMenu(false); }} className={MENUITEM}>{mode === "edit" ? "Live preview" : "Source"}</button>
                       <div className={MENUDIV} />
                     </>
                   )}

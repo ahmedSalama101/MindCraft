@@ -189,6 +189,25 @@ export async function waitForReady(page: Page): Promise<void> {
   await expect(page.getByRole("main", { includeHidden: true })).toBeAttached();
 }
 
+/** Picks one of the three surfaces the way a person does: the note's own bar. The primary button switches
+ *  between reading and writing and is named for the surface it switches to; Source is the third surface and
+ *  it lives in the more menu, named the same way. */
+export async function setMode(page: Page, mode: "live" | "edit" | "read"): Promise<void> {
+  const primary = page.getByRole("button", { name: /^(Read|Edit)$/ }).first();
+  const inRead = async () => ((await primary.textContent()) ?? "").trim() === "Edit";
+  if (mode === "read") {
+    if (!(await inRead())) await primary.click();
+    return;
+  }
+  if (await inRead()) await primary.click();
+  await openEditorMenu(page);
+  const toSource = page.getByRole("button", { name: "Source", exact: true });
+  const toLive = page.getByRole("button", { name: "Live preview", exact: true });
+  if (mode === "edit" && (await toSource.count())) await toSource.click();
+  else if (mode === "live" && (await toLive.count())) await toLive.click();
+  else await page.getByRole("button", { name: "More actions", exact: true }).click();
+}
+
 export async function openApp(page: Page): Promise<void> {
   await page.goto("/");
   await waitForReady(page);
@@ -280,6 +299,11 @@ export async function newNote(
   // SETUP ONLY. Clear the generated H1, explicitly Rename, then enter fixture text.
   // This preserves fixtures whose first heading intentionally differs from their name.
   // The direct new-note naming regression does not use this helper.
+  // A note's text is seeded in Source, where one textarea is the whole note: in Live the textarea is the
+  // caret's block, so a fill would replace that block and not the note. The note is left in Source, so a spec
+  // that fills or reads the whole body afterwards is looking at the note and not at one block.
+  // e2e/live-preview.spec.ts is the spec that drives Live, and each of its tests says so.
+  await setMode(page, "edit");
   const body = page.getByPlaceholder(/Start writing/);
   await body.fill("");
   await waitForWorkspace(page, (w) => w.notes.some((n) => n.content === ""), "empty fixture before explicit Rename");
@@ -354,6 +378,7 @@ export async function seedNote(page: Page, title: string, content: string): Prom
 
 export async function openNote(page: Page, title: string): Promise<Locator> {
   await noteRow(page, title).first().click();
+  await setMode(page, "edit");
   const body = page.getByPlaceholder(/Start writing/);
   await expect(body).toBeVisible();
   return body;

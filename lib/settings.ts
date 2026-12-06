@@ -45,7 +45,10 @@ export type Settings = {
    *  in the backup, so a colour survives export and import without changing the backup format. */
   folderHues: Record<string, number>;
   editor: {
-    mode: "edit" | "read";
+    /** How the note is shown: live (blocks rendered, the caret's block in source), edit (the whole note in
+     *  one textarea), read (rendered, not editable). Live is the default for a fresh install, and the value
+     *  is stored so the mode a person picked is the mode they come back to. */
+    mode: "live" | "edit" | "read";
     spellcheck: boolean;
     toolbar: boolean;
     findMatchCase: boolean;
@@ -71,7 +74,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hotkeys: {},
   folderHues: {},
   editor: {
-    mode: "edit",
+    mode: "live",
     spellcheck: true,
     toolbar: true,
     findMatchCase: false,
@@ -262,7 +265,7 @@ export function validateSettings(raw: unknown): ValidatedSettings {
       hotkeys,
       folderHues,
       editor: {
-        mode: oneOf(editorRaw.mode, "editor.mode", defaults.editor.mode, ["edit", "read"] as const, problems),
+        mode: oneOf(editorRaw.mode, "editor.mode", defaults.editor.mode, ["live", "edit", "read"] as const, problems),
         spellcheck: boolean(editorRaw.spellcheck, "editor.spellcheck", defaults.editor.spellcheck, problems),
         toolbar: boolean(editorRaw.toolbar, "editor.toolbar", defaults.editor.toolbar, problems),
         findMatchCase: boolean(editorRaw.findMatchCase, "editor.findMatchCase", defaults.editor.findMatchCase, problems),

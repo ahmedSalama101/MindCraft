@@ -28,7 +28,10 @@ const PREFIXES = ["w", "wo", "wor", "work", "workf", "meet", "note", "notes", "H
 test.describe("search speed", () => {
   test("a keystroke over 2000 notes stays well inside the budget", async ({ page }, testInfo) => {
     await openApp(page);
-    await waitForWorkspace(page, (w) => w.notes.length > 0, "the initial seed write before replacing the fixture");
+    // The app writes its own starting workspace on the first load. Seeding before that write has landed lets
+    // it overwrite the seed, which shows up as the default notes on the next reload rather than as a failure
+    // here, so the write is waited for first.
+    await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the app's own first workspace");
 
     // Seed the workspace the way the app stores it, then reload so the app reads it as its own.
     await page.evaluate(
