@@ -10,7 +10,7 @@ import {
   type RescueCopy,
   type RescueSurvey,
 } from "@/lib/rescue";
-import { rescueMode, rescueNeeded } from "@/lib/rescue-view";
+import { DAMAGED_LIST, rescueMode, rescueNeeded } from "@/lib/rescue-view";
 import { withRescueWrite } from "@/lib/rescue-writes";
 
 /** A file out of the app, the same way an export leaves it: a blob, an anchor, a click. */
@@ -39,7 +39,8 @@ function LastChanged({ at }: { at: number }): ReactNode {
   if (!Number.isFinite(at) || at <= 0) return <>no notes</>;
   return (
     <>
-      last changed <bdi>{formatDay(at)}</bdi>
+      {"last changed "}
+      <bdi>{formatDay(at)}</bdi>
     </>
   );
 }
@@ -245,7 +246,7 @@ export default function RescueSection({ failed }: { failed: boolean }): ReactNod
         {mode === "damaged" && (
           <>
             <p className="rounded-lg bg-panel p-3 text-sm" dir="auto">
-              The notebook list is damaged, so MindCraft cannot tell which notebooks are on this device. Nothing has been changed or deleted.
+              {DAMAGED_LIST}
             </p>
             {survey.index.problems.length > 0 && (
               // What the record said, in its own words, behind a click: the sentence above is what a person

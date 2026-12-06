@@ -76,6 +76,7 @@ import { effectiveBindings, labelFor, resolve } from "@/lib/commands/keymap";
 import { afterCommand, afterTyping, undoRoute } from "@/lib/editor/undo-routing";
 import HotkeySettings from "./HotkeySettings";
 import RescueSection from "./RescueSection";
+import { DAMAGED_LIST, indexIsDamaged } from "@/lib/rescue-view";
 import type { CommandCall } from "@/lib/commands/types";
 
 /** Direct writers that are not commands: the known bypasses of the command layer.
@@ -319,9 +320,18 @@ export default function App() {
       if (cancelled) return;
       const opened = spaces.status === "failed" ? null : await openCurrentSpace();
       if (cancelled) return;
+      // The refusal is the honest one, but when the list of notebooks is damaged its sentence carries the
+      // validator's own lines ("spaces is not a list"), and that is not something a person can act on. Those
+      // lines stay in the rescue section's Details; the banner says what happened. A device that cannot be
+      // read at all throws here and keeps the sentence the start already made for it.
+      let damagedList = false;
+      if (spaces.status === "failed") {
+        try { damagedList = await indexIsDamaged(); } catch { damagedList = false; }
+      }
+      if (cancelled) return;
       const failure =
         spaces.status === "failed"
-          ? spaces.error
+          ? damagedList ? DAMAGED_LIST : spaces.error
           : opened === null
             ? "The spaces on this device could not be read."
             : opened.status === "failed"

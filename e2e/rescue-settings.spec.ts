@@ -195,15 +195,19 @@ test("a damaged list: the notebooks can be downloaded, and the list rebuilt with
   await openSettings(page);
 
   await expect(page.getByRole("heading", { name: "Rescue" })).toBeVisible();
-  await expect(page.getByText(/The notebook list is damaged/)).toBeVisible();
+  // The banner and the section say the same sentence, so the first one is the one on top.
+  await expect(page.getByText(/The notebook list is damaged/).first()).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "The notebook list is damaged" })).toBeVisible();
+  await expect(page.getByText(/2 notebooks are still on this device/)).toBeVisible();
+  // The date is a word away from its label, not glued to it: the space is part of what a person reads.
+  await expect(page.getByText(/1 note · last changed \w+ \d+/).first()).toBeVisible();
+  // No choice is offered while the list is damaged: a choice is refused in that state.
+  await expect(page.getByLabel("Open this one")).toHaveCount(0);
+  await shotAt(page, "03-damaged-list", "Rescue");
   // The record's own words are behind a click, not the first thing on screen.
   await expect(page.getByText("spaces is not a list")).toBeHidden();
   await page.getByText("Details", { exact: true }).click();
   await expect(page.getByText("spaces is not a list")).toBeVisible();
-  await expect(page.getByText(/2 notebooks are still on this device/)).toBeVisible();
-  // No choice is offered while the list is damaged: a choice is refused in that state.
-  await expect(page.getByLabel("Open this one")).toHaveCount(0);
-  await shotAt(page, "03-damaged-list", "Rescue");
 
   await page.getByRole("button", { name: "Rebuild the list" }).click();
   await waitForDialogs(dialogs, 1);

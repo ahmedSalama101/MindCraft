@@ -7,8 +7,22 @@
  *  Settings would make the section a cost on the device it is meant to stay out of the way of.
  */
 import { SPACES_KEY, WORKSPACE_KEY, docKeys, readDoc } from "./store";
-import { validateSpaces } from "./spaces";
+import { readSpaces, validateSpaces } from "./spaces";
 import type { RescueSurvey } from "./rescue";
+
+/** What a person is told when the list of notebooks does not validate. The validator's own words ("spaces is
+ *  not a list") are not a sentence anybody acts on, so they live behind Details in the rescue section and
+ *  both the banner and the section say this instead. One sentence, one place: the start puts it on the
+ *  banner and the section puts it at the top of its damaged screen. */
+export const DAMAGED_LIST =
+  "The notebook list is damaged, so MindCraft cannot tell which notebooks are on this device. Nothing has been changed or deleted.";
+
+/** True when the stored list exists and does not validate. The start's own refusal repeats the validator's
+ *  lines, so the boot asks this before it puts that sentence on screen. A device that cannot be read at all
+ *  is not a damaged list: the read throws here rather than answering. */
+export async function indexIsDamaged(): Promise<boolean> {
+  return (await readSpaces()).status === "invalid";
+}
 
 export async function rescueNeeded(): Promise<boolean> {
   try {
