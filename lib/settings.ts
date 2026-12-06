@@ -11,6 +11,7 @@
  *    from it on every load, so the mirror can never be the only home of a value.
  */
 import { accentTokens } from "./accent";
+import { BINDINGS, REBINDABLE, bindingProblem, effectiveBindings, parseBinding } from "./commands/keymap";
 import { deleteRecord, readRecord, updateRecord, SETTINGS_STORE } from "./store";
 
 export const SETTINGS_KEY = "prefs";
@@ -159,7 +160,34 @@ export function validateSettings(raw: unknown): ValidatedSettings {
           problems.push({ field: `hotkeys.${command}`, message: "was not a key binding, so it was dropped" });
           continue;
         }
-        hotkeys[command] = binding;
+        if (parseBinding(binding.trim()) === null) {
+          problems.push({ field: `hotkeys.${command}`, message: "was not a key combination this version understands, so it was dropped" });
+          continue;
+        }
+        hotkeys[command] = binding.trim();
+      }
+      // A combination can be readable and still not allowed: Esc, a bare key, a copy chord, or one that
+      // another command already has. The app would ignore it, so it is dropped here and said out loud, in
+      // the same order the keymap applies overrides, or the value would stay on disk with no sign of it.
+      let table = BINDINGS;
+      for (const { command } of REBINDABLE) {
+        const raw = hotkeys[command];
+        if (raw === undefined) continue;
+        const why = bindingProblem(command, parseBinding(raw)!, table);
+        if (why) {
+          problems.push({ field: `hotkeys.${command}`, message: `was not allowed, so it was dropped. ${why}` });
+          delete hotkeys[command];
+        } else {
+          table = effectiveBindings({ [command]: raw }, table);
+        }
+      }
+      // Known commands that have no handler to rebind (save, bold, italic, Esc) get the same treatment.
+      const known = new Set(BINDINGS.map((b) => b.command));
+      for (const command of Object.keys(hotkeys)) {
+        if (known.has(command) && !REBINDABLE.some((r) => r.command === command)) {
+          problems.push({ field: `hotkeys.${command}`, message: "was not allowed, so it was dropped. That command cannot be rebound." });
+          delete hotkeys[command];
+        }
       }
     }
   }

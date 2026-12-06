@@ -224,3 +224,44 @@ describe("an older record is migrated on disk, not only in memory", () => {
     expect(await readRecord("settings", "prefs")).toBeNull();
   });
 });
+
+describe("stored shortcuts", () => {
+  it("keeps a combination this build can read, trimmed", () => {
+    const { settings, problems } = validateSettings({ hotkeys: { "palette.toggle": " Mod+Alt+P ", "find.open": "Alt+F3" } });
+    expect(settings.hotkeys).toEqual({ "palette.toggle": "Mod+Alt+P", "find.open": "Alt+F3" });
+    expect(problems).toEqual([]);
+  });
+
+  it("drops one it cannot read and says so, instead of keeping a shortcut that does nothing", () => {
+    const { settings, problems } = validateSettings({ hotkeys: { "palette.toggle": "Hyper+K", "find.open": "Mod+Alt+G" } });
+    expect(settings.hotkeys).toEqual({ "find.open": "Mod+Alt+G" });
+    expect(problemFields(problems)).toEqual(["hotkeys.palette.toggle"]);
+  });
+});
+
+describe("stored shortcuts that parse but are not allowed", () => {
+  it("drops one that clashes with another command and reports it with the reason", () => {
+    const { settings, problems } = validateSettings({ hotkeys: { "edit.undo": "Mod+K" } });
+    expect(settings.hotkeys).toEqual({});
+    expect(problemFields(problems)).toEqual(["hotkeys.edit.undo"]);
+    expect(problems[0].message).toContain('"Command palette"');
+  });
+
+  it("drops a bare key, a copy chord and Esc", () => {
+    const { settings, problems } = validateSettings({ hotkeys: { "edit.undo": "J", "edit.redo": "Mod+C", "find.open": "Escape" } });
+    expect(settings.hotkeys).toEqual({});
+    expect(problemFields(problems).sort()).toEqual(["hotkeys.edit.redo", "hotkeys.edit.undo", "hotkeys.find.open"]);
+  });
+
+  it("keeps the first of two overrides that want the same key, in the order the keymap applies them", () => {
+    const { settings, problems } = validateSettings({ hotkeys: { "find.open": "Mod+J", "palette.toggle": "Mod+J" } });
+    expect(settings.hotkeys).toEqual({ "palette.toggle": "Mod+J" });
+    expect(problemFields(problems)).toEqual(["hotkeys.find.open"]);
+  });
+
+  it("drops an override for a command that has no handler, and leaves an id this build does not know", () => {
+    const { settings, problems } = validateSettings({ hotkeys: { "save.flush": "Mod+J", "future.command": "Mod+Alt+J" } });
+    expect(settings.hotkeys).toEqual({ "future.command": "Mod+Alt+J" });
+    expect(problemFields(problems)).toEqual(["hotkeys.save.flush"]);
+  });
+});

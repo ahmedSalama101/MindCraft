@@ -47,7 +47,8 @@ import { NoteResultRow } from "./NoteResultRow";
 import type { MenuVia } from "./useRowMenu";
 import { createSession } from "@/lib/commands/session";
 import { appendCapture, appendToNote, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
-import { labelFor, resolve } from "@/lib/commands/keymap";
+import { effectiveBindings, labelFor, resolve } from "@/lib/commands/keymap";
+import HotkeySettings from "./HotkeySettings";
 import type { CommandCall } from "@/lib/commands/types";
 
 /** Direct writers that are not commands: the known bypasses of the command layer.
@@ -564,6 +565,9 @@ export default function App() {
     });
   }, [tab, live, gq, gFolder, gTag, orphans]);
 
+  /** The shortcut table in force: the defaults with this device's own choices applied. */
+  const bindings = useMemo(() => effectiveBindings(prefs.hotkeys), [prefs.hotkeys]);
+
   /** The mode resolved against the device, which is what the CSS class is set from. */
   const theme: Theme = resolveTheme(prefs.theme, devicePrefersDark());
 
@@ -648,6 +652,23 @@ export default function App() {
     }
   };
 
+  /** Saves one shortcut. The record is merged inside the write, so two tabs changing different preferences
+   *  both land, and the screen takes what the record says afterwards. `null` removes the override. */
+  const setHotkey = useCallback(async (command: string, binding: string | null) => {
+    try {
+      const written = await patchSettings((cur) => {
+        const next = { ...cur.hotkeys };
+        if (binding === null) delete next[command]; else next[command] = binding;
+        return { hotkeys: next };
+      });
+      setPrefs((p) => ({ ...p, hotkeys: written.hotkeys, rev: written.rev }));
+      // A shortcut that was dropped on load is gone from the record now (every write is validated), so its note goes too.
+      setPrefsProblems((ps) => ps.filter((x) => x.field !== `hotkeys.${command}`));
+    } catch (err) {
+      setToast(err instanceof SettingsConflict ? err.message : `The shortcut could not be saved. ${describeStorageError(err)}`);
+    }
+  }, []);
+
   const resetPreferences = async () => {
     if (!confirm("Reset every preference on this device back to the defaults? Your notes are not touched.")) return;
     try {
@@ -705,7 +726,8 @@ export default function App() {
       const editable = Boolean(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable));
       const binding = resolve(
         { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.isComposing },
-        editable ? "textField" : "other"
+        editable ? "textField" : "other",
+        bindings,
       );
       if (!binding) return;
       if (binding.command === "palette.toggle") { e.preventDefault(); setPalette((p) => !p); return; }
@@ -716,7 +738,7 @@ export default function App() {
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [session]);
+  }, [session, bindings]);
 
   const templates = useMemo(() => live.filter((n) => n.folder === "Templates"), [live]);
   const fromTemplate = (t: Note) => {
@@ -729,8 +751,8 @@ export default function App() {
   };
 
   const actions: PaletteAction[] = [
-    { id: "undo", label: session.undoLabel() ? `Undo ${session.undoLabel()}` : "Undo", hint: "session", shortcut: labelFor("edit.undo") ?? undefined, run: () => { session.undo(); } },
-    { id: "redo", label: session.redoLabel() ? `Redo ${session.redoLabel()}` : "Redo", hint: "session", shortcut: labelFor("edit.redo") ?? undefined, run: () => { session.redo(); } },
+    { id: "undo", label: session.undoLabel() ? `Undo ${session.undoLabel()}` : "Undo", hint: "session", shortcut: labelFor("edit.undo", bindings) ?? undefined, run: () => { session.undo(); } },
+    { id: "redo", label: session.redoLabel() ? `Redo ${session.redoLabel()}` : "Redo", hint: "session", shortcut: labelFor("edit.redo", bindings) ?? undefined, run: () => { session.redo(); } },
     { id: "new", label: "New note", hint: "note", run: () => create() },
     { id: "folder", label: "New folder", run: newFolder },
     { id: "today", label: "Open today's daily note", hint: dayTitle(), run: openDaily },
@@ -1113,6 +1135,9 @@ export default function App() {
       <h3 className="mb-2 mt-2 text-xs font-semibold uppercase tracking-wide text-dim">Accent</h3>
       <AccentPicker hue={prefs.accentHue} theme={theme} onHueChange={setAccentHue} onHueCommit={() => void commitAccentHue()} />
 
+      <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Keyboard shortcuts</h3>
+      <HotkeySettings hotkeys={prefs.hotkeys} dropped={Object.fromEntries(prefsProblems.filter((x) => x.field.startsWith("hotkeys.")).map((x) => [x.field.slice("hotkeys.".length), x.message]))} onChange={(command, binding) => void setHotkey(command, binding)} />
+
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Preferences</h3>
       <div className="mb-3 space-y-2">
         {prefsNote && <p className="rounded-lg bg-panel p-3 text-sm text-warning" dir="auto">{prefsNote}</p>}
@@ -1138,7 +1163,7 @@ export default function App() {
 
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">This device</h3>
       <div className="mb-3 space-y-3">
-        <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette (Ctrl/⌘ K)</button>
+        <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette ({labelFor("palette.toggle", bindings) ?? "no shortcut"})</button>
         {installEvt && <button onClick={async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null); }} className="w-full rounded-lg bg-accent px-4 py-3 font-medium text-black">Install app</button>}
         <p className="rounded-lg bg-panel p-3 text-sm text-dim">To install: Chrome menu ⋮ → <b>Add to Home screen</b> (iPhone Safari: Share → Add to Home Screen).</p>
       </div>
@@ -1187,15 +1212,15 @@ export default function App() {
       </nav>
 
       <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:border-r md:border-line ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
-        <div className="safe-t flex items-center justify-between px-4 pb-2 pt-4">
-          <div className="flex items-baseline gap-2">
+        <div className="safe-t flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 pb-2 pt-4">
+          <div className="flex shrink-0 items-baseline gap-2">
             <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
             <SaveStatus state={save} />
           </div>
           <div className="flex gap-1">
-            <button onClick={() => setPalette(true)} aria-label="Command palette" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">⌘K</button>
-            <button onClick={newFolder} aria-label="New folder" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
-            <button onClick={() => create()} aria-label="New note" className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
+            <button onClick={() => setPalette(true)} aria-label="Command palette" title={`Command palette (${labelFor("palette.toggle", bindings) ?? "no shortcut"})`} className="max-w-[6rem] shrink-0 truncate rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{labelFor("palette.toggle", bindings) === labelFor("palette.toggle") ? "⌘K" : (labelFor("palette.toggle", bindings) ?? "Palette")}</button>
+            <button onClick={newFolder} aria-label="New folder" className="shrink-0 whitespace-nowrap rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
+            <button onClick={() => create()} aria-label="New note" className="shrink-0 whitespace-nowrap rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
           </div>
         </div>
         {tab === "search" ? searchPane : <div className="flex min-h-0 flex-1 flex-col">{filteredTree}{tagsPane}</div>}
@@ -1242,7 +1267,7 @@ export default function App() {
         ) : tab === "settings" ? settingsPane : trashOpen ? (
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
-          <Editor key={active.id} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
+          <Editor key={active.id} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross}
             cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />

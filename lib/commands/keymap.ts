@@ -99,3 +99,158 @@ export function resolve(
 export function labelFor(command: string, bindings: Binding[] = BINDINGS): string | null {
   return bindings.find((b) => b.command === command)?.label ?? null;
 }
+
+/* ---- Rebinding ----------------------------------------------------------------------------------------
+ *  A person's own shortcut is stored in the preferences as a string like "Mod+Shift+K" under the command id
+ *  it replaces. Everything below is pure, so every rule can be tested without a DOM.
+ */
+
+/** The commands a person may rebind: exactly the ones that have a handler today. A binding in the table
+ *  with no handler (bold, italic, save) is not offered, because a control that changes a shortcut which does
+ *  nothing is a stub. Escape (`panel.close`) is not offered either: it has to keep closing things. */
+export const REBINDABLE: { command: string; title: string }[] = [
+  { command: "palette.toggle", title: "Command palette" },
+  { command: "find.open", title: "Find in note" },
+  { command: "find.replaceAll", title: "Find and replace in note" },
+  { command: "edit.undo", title: "Undo" },
+  { command: "edit.redo", title: "Redo" },
+];
+
+/** The name a person knows each command by, for every command in the table, rebindable or not. A message
+ *  about a clash names the command that holds the key, and that may be Save or Bold, which cannot be rebound. */
+const TITLES: Record<string, string> = {
+  "save.flush": "Save",
+  "format.bold": "Bold",
+  "format.italic": "Italic",
+  "panel.close": "Close panels",
+};
+export function commandTitle(command: string): string {
+  return REBINDABLE.find((r) => r.command === command)?.title ?? TITLES[command] ?? command;
+}
+
+/** Keys that stay with the browser or with text editing. Stealing them would break copy and paste or leave
+ *  a person unable to close the tab, and the browser would not let the page have some of them anyway. */
+const RESERVED_WITH_MOD = new Set(["c", "v", "x", "a", "w", "t", "n", "q", "l", "r", "tab"]);
+
+const NAMED_KEYS = new Set([
+  "space", "escape", "enter", "tab", "backspace", "delete", "arrowup", "arrowdown", "arrowleft", "arrowright",
+  "home", "end", "pageup", "pagedown",
+  "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+]);
+
+const PRETTY_KEY: Record<string, string> = {
+  space: "Space", escape: "Esc", enter: "Enter", tab: "Tab", backspace: "Backspace", delete: "Delete",
+  arrowup: "Up", arrowdown: "Down", arrowleft: "Left", arrowright: "Right",
+  home: "Home", end: "End", pageup: "Page Up", pagedown: "Page Down",
+};
+
+/** The stored form: "Mod+Shift+K". Modifiers in a fixed order so equal strokes are equal strings. */
+export function formatBinding(stroke: KeyStroke): string {
+  const parts: string[] = [];
+  if (stroke.mod) parts.push("Mod");
+  if (stroke.alt) parts.push("Alt");
+  if (stroke.shift) parts.push("Shift");
+  const key = normaliseKey(stroke.key);
+  parts.push(key.length === 1 ? key.toUpperCase() : key.replace(/^./, (c) => c.toUpperCase()));
+  return parts.join("+");
+}
+
+/** The stored form back into a stroke, or null when it is not one this build understands. */
+export function parseBinding(text: string): KeyStroke | null {
+  if (typeof text !== "string") return null;
+  const parts = text.split("+").map((p) => p.trim());
+  if (parts.length === 0 || parts.some((p) => p === "")) {
+    // "Mod++" is Mod and the plus key: only that exact shape is allowed to contain an empty part.
+    if (!/^(Mod\+)?(Alt\+)?(Shift\+)?\+$/.test(text.trim())) return null;
+    const lead = text.trim().slice(0, -1).split("+").filter(Boolean);
+    return buildStroke(lead, "+");
+  }
+  return buildStroke(parts.slice(0, -1), parts[parts.length - 1]);
+}
+
+function buildStroke(modifiers: string[], rawKey: string): KeyStroke | null {
+  const stroke: KeyStroke = { key: "" };
+  const seen = new Set<string>();
+  for (const m of modifiers) {
+    const lower = m.toLowerCase();
+    if (seen.has(lower)) return null;
+    seen.add(lower);
+    if (lower === "mod") stroke.mod = true;
+    else if (lower === "alt") stroke.alt = true;
+    else if (lower === "shift") stroke.shift = true;
+    else return null;
+  }
+  const key = normaliseKey(rawKey);
+  if (key.length !== 1 && !NAMED_KEYS.has(key)) return null;
+  if (key.trim() === "" && key !== "space") return null;
+  stroke.key = key;
+  return stroke;
+}
+
+/** The stroke a keydown event is, or null while only a modifier is held (nothing to bind yet). */
+export function strokeFromEvent(event: KeyEventLike): KeyStroke | null {
+  const key = normaliseKey(event.key);
+  if (["control", "shift", "alt", "meta", "altgraph", "os", "dead", "unidentified", "capslock"].includes(key)) return null;
+  if (key.length !== 1 && !NAMED_KEYS.has(key)) return null;
+  const stroke: KeyStroke = { key };
+  if (event.metaKey || event.ctrlKey) stroke.mod = true;
+  if (event.altKey) stroke.alt = true;
+  if (event.shiftKey) stroke.shift = true;
+  return stroke;
+}
+
+/** How a stroke reads in the palette and in Settings, in the same shape the table's own labels use. */
+export function strokeLabel(stroke: KeyStroke): string {
+  const key = normaliseKey(stroke.key);
+  const pretty = PRETTY_KEY[key] ?? (key.length === 1 ? key.toUpperCase() : key.toUpperCase());
+  return [stroke.shift ? "Shift" : "", stroke.alt ? "Alt" : "", stroke.mod ? "Cmd/Ctrl" : "", pretty].filter(Boolean).join(" ");
+}
+
+const sameKeys = (a: KeyStroke, b: KeyStroke) =>
+  normaliseKey(a.key) === normaliseKey(b.key) && Boolean(a.mod) === Boolean(b.mod) && Boolean(a.shift) === Boolean(b.shift) && Boolean(a.alt) === Boolean(b.alt);
+
+/** Two contexts can both fire for the same keypress. */
+const overlap = (a: KeyContext, b: KeyContext) => a === "always" || b === "always" || a === b;
+
+/** The default context of a command, so an override fires where the shortcut it replaces did. */
+const contextOf = (command: string): KeyContext => BINDINGS.find((b) => b.command === command)?.context ?? "always";
+
+/** Why a person's stroke cannot be used for `command`, in a sentence they can act on, or null when it can.
+ *  `bindings` is what is in force now; the command's own current bindings are not a conflict with itself. */
+export function bindingProblem(command: string, stroke: KeyStroke, bindings: Binding[] = BINDINGS): string | null {
+  if (!REBINDABLE.some((r) => r.command === command)) return "That command cannot be rebound.";
+  const key = normaliseKey(stroke.key);
+  if (key === "escape") return "Esc has to stay free: it closes the panels.";
+  if (!stroke.mod && !stroke.alt && !/^f([1-9]|1[0-2])$/.test(key)) {
+    return "Hold Ctrl/Cmd or Alt as well, or the shortcut would fire while you are typing.";
+  }
+  if (stroke.mod && !stroke.alt && RESERVED_WITH_MOD.has(key)) {
+    return `Ctrl/Cmd ${key.toUpperCase()} belongs to the browser or to copy and paste. Pick another.`;
+  }
+  const context = contextOf(command);
+  const clash = bindings.find((b) => b.command !== command && sameKeys(b.stroke, stroke) && overlap(b.context, context));
+  if (clash) {
+    return `${strokeLabel(stroke)} already does "${commandTitle(clash.command)}". Change that one first.`;
+  }
+  return null;
+}
+
+/** The table with the person's own shortcuts applied. A command with an override loses all of its default
+ *  strokes and gets the one it was given, in the context the default had. An override that is not a stroke,
+ *  is not for a rebindable command, or would clash with another binding in force is ignored, so a restored
+ *  backup or a hand-edited record can never leave the app with two commands on one key. */
+export function effectiveBindings(overrides: Record<string, string> | undefined, base: Binding[] = BINDINGS): Binding[] {
+  if (!overrides) return base;
+  let table = base;
+  for (const { command } of REBINDABLE) {
+    const raw = overrides[command];
+    if (raw === undefined) continue;
+    const stroke = parseBinding(raw);
+    if (!stroke || bindingProblem(command, stroke, table) !== null) continue;
+    table = [
+      { command, stroke, context: contextOf(command), label: strokeLabel(stroke) },
+      ...table.filter((b) => b.command !== command),
+    ];
+  }
+  return table;
+}
