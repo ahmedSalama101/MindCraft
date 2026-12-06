@@ -212,7 +212,7 @@ function LetterGlyph({ children, nudge = 0 }: { children: React.ReactNode; nudge
  *  type on every render instead of a new one. */
 function Btn({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) {
   return (
-    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex h-11 min-w-0 items-center justify-center rounded-md px-0.5 text-sm text-ink active:bg-line">{children}</button>
+    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-sm text-ink active:bg-line">{children}</button>
   );
 }
 
@@ -661,7 +661,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // arrows move a selection the reader never hears. `aria-controls` names the list being driven.
             aria-activedescendant={linkOpen ? linkOptionId(linkCursor) : undefined}
             aria-controls={linkOpen ? linkMenuId : undefined}
-            className={`${stripOpen ? "" : "mb-[var(--island-clearance)]"} min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
+            className={`${stripOpen ? "" : "mb-[var(--island-clearance)]"} min-h-0 flex-1 resize-none bg-transparent p-4 text-[length:var(--text-body-lg)] leading-[var(--leading-reading)] outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
           />
           {slash && slashList.length > 0 && (
             <div className="mb-[var(--island-clearance)] max-h-56 shrink-0 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
@@ -753,17 +753,17 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           panel fill, the island shadow and a hairline - and the menu opens upward because the island is at
           the foot of the screen. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[max(var(--gap-4),env(safe-area-inset-bottom))] z-20 flex justify-center px-[var(--gap-3)]">
-        <div ref={islandRef} className={`pointer-events-auto flex w-fit max-w-full flex-col border border-line bg-panel p-1.5 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "edit" ? "rounded-[var(--radius-island)]" : "rounded-full"}`}>
+        <div ref={islandRef} className={`pointer-events-auto flex w-fit max-w-full flex-col border border-line bg-panel p-1 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "edit" ? "rounded-[var(--radius-island)]" : "rounded-full"}`}>
           {/* The writing tools live on the island itself, in the modes where someone is writing. There is
               one bar, not two: anything useful while writing is here, and nothing is left behind in a second
               surface. They wrap rather than scroll, because a horizontal scroller hides tools with no sign
               that anything is hidden. */}
           {mode === "edit" && (
-            <div role="toolbar" aria-label="Formatting" className="island-tools mb-1.5 flex flex-col gap-0.5 border-b border-line pb-1.5">
+            <div role="toolbar" aria-label="Formatting" className="island-tools mb-1 flex flex-col gap-1 border-b border-line pb-1">
               {/* Two rows of seven, one per group: the text first, the blocks under it, a hairline between
-                  them. Seven fits at 390 wide with a 44px touch target and a 2px gap, so the island stays two
+                  them. Seven fits at 390 wide with a 44px touch target and a 4px gap, so the island stays two
                   rows tall and no row is left half empty. */}
-              <div className="grid grid-cols-7 items-center gap-0.5">
+              <div className="grid grid-cols-7 items-center gap-1">
                 <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><LetterGlyph>B</LetterGlyph></Btn>
                 <Btn label="Italic" onClick={() => insert("*", "*", "italic")}>
                   {/* A slanted stem between two serifs. A bare slanted I at this size is a slash. */}
@@ -781,8 +781,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 <Btn label="Math" onClick={() => insert("$", "$", "x")}><MathGlyph /></Btn>
                 <Btn label="Image" onClick={() => insert("![", "](url)", "alt")}><ImageGlyph /></Btn>
               </div>
-              <div aria-hidden="true" className="mx-auto h-px w-[92%] bg-line" />
-              <div className="grid grid-cols-7 items-center gap-0.5">
+              <div aria-hidden="true" className="h-px w-full bg-line" />
+              <div className="grid grid-cols-7 items-center gap-1">
                 <Btn label="Heading 1" onClick={() => linePrefix("# ")}><LetterGlyph>H1</LetterGlyph></Btn>
                 <Btn label="Heading 2" onClick={() => linePrefix("## ")}><LetterGlyph>H2</LetterGlyph></Btn>
                 <Btn label="Heading 3" onClick={() => linePrefix("### ")}><LetterGlyph>H3</LetterGlyph></Btn>
@@ -799,7 +799,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 there dead. It is a writing action, so it holds a slot on the writing row only: the seven
                 slots on the reading row are the reading set, and nine controls in one row is what
                 pushed Read off the edge of a 390 screen. */}
-            {mode === "edit" && onUndo && <button onClick={onUndo} aria-label="Undo last change" className={NAVBTN}>↶</button>}
+            {/* The slot is held either way: Undo appears on the first keystroke, and a row that gains a
+                control mid-typing would shove every other one along with it. An empty, non-interactive
+                span is a reserved place, not a dead button. */}
+            {mode === "edit" && (onUndo
+              ? <button onClick={onUndo} aria-label="Undo last change" className={NAVBTN}>↶</button>
+              : <span aria-hidden="true" className="h-11 w-11 shrink-0" />)}
             <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`${NAVBTN} ${outline ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
             <button onClick={() => setAi(true)} aria-label="AI assist" className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
             <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="flex h-11 shrink-0 items-center rounded-full bg-accent px-[var(--gap-3)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90">{mode === "edit" ? "Read" : "Edit"}</button>

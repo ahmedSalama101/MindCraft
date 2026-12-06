@@ -280,6 +280,10 @@ body :focus-visible {
    it is one line to delete when they do. */
 .text-accent { color: rgb(var(--accent-ink)); }
 
+/* The first block starts on the same line the editor's first line sits on: a note's first line must not
+   jump down when the view changes to reading, and a paragraph's own top margin was doing exactly that. */
+.prose-md > :first-child { margin-top: 0; }
+
 .prose-md {
   line-height: var(--leading-reading);
   font-size: var(--text-body-lg);
