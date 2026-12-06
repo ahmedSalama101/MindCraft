@@ -7,9 +7,9 @@
 
 ## Context
 
-Editing today is a `<textarea>` whose value is the whole note (`components/Editor.tsx:335-388`), with a Read toggle that renders the same text through `renderMarkdown` and sets it with `dangerouslySetInnerHTML` (`components/Editor.tsx:333`, `451-460`). Two surfaces, one string.
+Editing today is a `<textarea>` whose value is the whole note (`components/Editor.tsx:335-388`), with a Read toggle that renders the same text through `renderMarkdown` and sets it with `dangerouslySetInnerHTML` (`components/Editor.tsx:245` for the toggle, `:96` for the render, `:462` for the `dangerouslySetInnerHTML`). Two surfaces, one string.
 
-That design is why the keystroke path is free. `onChange` goes straight to `text.edit` (`components/App.tsx:408`, command at `lib/commands/note-commands.ts:135-159`) and the parse happens only in read mode, chunked by `renderChunks` (`lib/markdown.ts:125-147`) and dripped in by `useProgressiveChunks` (`lib/progressive.ts:28-42`). Nothing parses while a person types. The 5 ms rule at 2,000 notes rests on that, and the earlier plan said so in as many words: live preview is the one candidate that spends the budget.
+That design is why the keystroke path is free. `onChange` goes straight to `text.edit` (`components/App.tsx:412`, command at `lib/commands/note-commands.ts:141-164`) and the parse happens only in read mode, chunked by `renderChunks` (`lib/markdown.ts:125-147`) and dripped in by `useProgressiveChunks` (`lib/progressive.ts:28-42`). Nothing parses while a person types. The 5 ms rule at 2,000 notes rests on that, and the earlier plan said so in as many words: live preview is the one candidate that spends the budget.
 
 What "live preview" means here is Obsidian's default: the note is rendered as you look at it, and the block your caret is in shows its markdown source. Markers outside the active block are drawn, not shown.
 
@@ -33,7 +33,7 @@ That scan is the same mechanism ADR-0019 defines, which is not yet implemented a
 ### The active block is a real textarea over a slice of the note
 
 - The active block is the block containing the caret. It renders as a `<textarea>` whose value is exactly `content.slice(start, end)`, styled like today's editor.
-- An edit produces a new full note by splicing the block's new text back at `start`, and dispatches the existing `text.edit` command with the whole body. There is no new command, no new undo path and no new merge key: typing still merges per note through `mergeKey: text.edit:<noteId>` (`lib/commands/note-commands.ts:158`).
+- An edit produces a new full note by splicing the block's new text back at `start`, and dispatches the existing `text.edit` command with the whole body. There is no new command, no new undo path and no new merge key: typing still merges per note through `mergeKey: text.edit:<noteId>` (`lib/commands/note-commands.ts:164`).
 - Every other block renders through the existing `renderMarkdown(blockText, notes)`, memoised per block on its text. Rendering a block therefore produces the same HTML read mode would produce for that block, including wiki links and the sanitizer's rules.
 - The active block is never re-rendered while it has focus. Typing does not touch the DOM around it; moving the caret to another block commits and re-renders.
 
