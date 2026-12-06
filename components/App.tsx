@@ -5,7 +5,7 @@ import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
-import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, docKeys, putRecords, readDoc, readRecord, setPurgeInProgress, setStoreUnreadable, storeIsUnreadable, updateDoc, writeDoc } from "@/lib/store";
+import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, docKeys, putRecords, readDoc, readRecord, setPurgeInProgress, setStoreUnreadable, storeIsUnreadable, updateDoc } from "@/lib/store";
 import { createSerialQueue } from "@/lib/write-queue";
 import { clearAllStored, clearLegacyPreferences, migrateLegacyPreferences, migrateLocalStorage } from "@/lib/migrate";
 import {
@@ -39,9 +39,11 @@ import AccentPicker from "./AccentPicker";
 import Palette, { PaletteAction } from "./Palette";
 import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon } from "@/components/icons";
+import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon, StarIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
-import { decideStartup } from "@/lib/startup";
+import { BOOKMARKS_FOLDER, favouriteCount, favouriteGroups, isBookmark } from "@/lib/favourites";
+import { ensureSpaces, mirrorOnHide, openCurrentSpace, saveSpaceNotes, switchSpace, workspaceKey } from "@/lib/spaces";
+import { toggleFavourite } from "@/lib/commands/note-commands";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
@@ -208,6 +210,31 @@ async function loadPreferences(): Promise<{ settings: Settings; problems: Settin
 const NO_NOTES: Note[] = [];
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
+/** One bookmark: the link it holds and the site it points at. Both the Bookmarks pane and the favourites
+ *  list draw this row, so a bookmark looks the same wherever it is listed. Opening it opens the note; the
+ *  arrow opens the link in a new tab. */
+function BookmarkRow({ note, onOpen }: { note: Note; onOpen: (id: string) => void }) {
+  const url = (note.content.match(/https?:\/\/[^\s)]+/) ?? [])[0];
+  let domain = "";
+  try { domain = url ? new URL(url).hostname.replace(/^www\./, "") : ""; } catch { domain = ""; }
+  return (
+    <div className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 active:bg-line">
+      <button onClick={() => onOpen(note.id)} className="flex min-w-0 flex-1 items-start gap-2.5 text-start">
+        <LinkIcon size={15} className="mt-0.5 shrink-0 text-dim" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium" dir="auto">{note.title}</span>
+          <span className="block truncate text-xs text-dim">{domain || "no link yet"}</span>
+        </span>
+      </button>
+      {url && (
+        <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="mt-0.5 shrink-0 text-dim" aria-label="Open link">
+          <ExternalIcon size={14} />
+        </a>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
@@ -217,6 +244,8 @@ export default function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  /** The favourites section folds like a folder header does, and starts open. */
+  const [favCollapsed, setFavCollapsed] = useState(false);
   const [installEvt, setInstallEvt] = useState<any>(null);
   const [cfg, setCfg] = useState<AIConfig>(emptyConfig());
   const [tagFilter, setTagFilter] = useState<string | null>(null);
@@ -273,34 +302,71 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const outcome = await decideStartup({
-        migrate: migrateLocalStorage,
-        read: () => readDoc<Workspace>(WORKSPACE_KEY),
-      });
+      // The old local storage move first: it is the only thing that can still put a notebook under the
+      // legacy key, and the spaces migration copies that key. A failure here is remembered, not acted on
+      // yet: a device whose old notebook could not be moved must not be seeded with starter notes.
+      let migrationFailed: string | null = null;
+      try {
+        await migrateLocalStorage();
+      } catch (err) {
+        migrationFailed = err instanceof Error ? err.message : String(err);
+      }
       if (cancelled) return;
-      if (outcome.status === "loaded") {
-        setNotes(outcome.notes);
-        setFolders(outcome.folders);
-        // The load repaired rather than dropped, and the person is told which notes it had to touch:
-        // a repair nobody mentions is the same as a silent change to what they saved.
-        const r = outcome.repairs;
-        const fixed = [
-          r.beyondLimit ? `${r.beyondLimit} past the ${NOTE_LIMIT}-note limit` : "",
-          r.ids ? `${r.ids} with an unusable id` : "",
-          r.titles ? `${r.titles} with no title` : "",
-          r.duplicates ? `${r.duplicates} sharing an id with another note` : "",
-        ].filter(Boolean);
-        if (fixed.length) setToast(`Kept every stored note, and repaired ${fixed.join(", ")}`);
-      } else if (outcome.status === "empty") {
-        const now = Date.now();
-        setNotes(WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i })));
-        setFolders(["Projects"]);
+      // Then the spaces migration, before the first read: it proves the copy of the legacy notebook and
+      // writes the index, so everything after this reads a space rather than the old key.
+      const spaces = await ensureSpaces();
+      if (cancelled) return;
+      const opened = spaces.status === "failed" ? null : await openCurrentSpace();
+      if (cancelled) return;
+      const failure =
+        spaces.status === "failed"
+          ? spaces.error
+          : opened === null
+            ? "The spaces on this device could not be read."
+            : opened.status === "failed"
+              ? opened.error
+              : opened.status === "refused"
+                ? opened.reason
+                : null;
+      if (failure === null && opened !== null && opened.status === "ready") {
+        spaceId.current = opened.space.id;
+        setNotes(opened.notes);
+        setFolders(opened.folders);
+        // A space whose record was never written is an empty notebook, not an error. Only a notebook that
+        // is not there at all is a first run, and only a first run gets the starter notes: a person who
+        // deleted every note in a space must not find them written back.
+        const firstRun = (await readDoc<Workspace>(workspaceKey(opened.space.id))) === null;
+        if (firstRun && opened.notes.length === 0) {
+          if (migrationFailed) {
+            setStoreUnreadable(true);
+            setLoadFailed(true);
+            setStorageProblem(migrationFailed);
+          } else {
+            const now = Date.now();
+            setNotes(WELCOME.map((w, i) => ({ ...w, id: uid(), created: now + i, updated: now + i })));
+            setFolders(["Projects"]);
+          }
+        } else {
+          // The load repaired rather than dropped, and the person is told which notes it had to touch:
+          // a repair nobody mentions is the same as a silent change to what they saved.
+          const r = opened.repairs;
+          const fixed = [
+            r.beyondLimit ? `${r.beyondLimit} past the ${NOTE_LIMIT}-note limit` : "",
+            r.ids ? `${r.ids} with an unusable id` : "",
+            r.titles ? `${r.titles} with no title` : "",
+            r.duplicates ? `${r.duplicates} sharing an id with another note` : "",
+          ].filter(Boolean);
+          if (fixed.length) setToast(`Kept every stored note, and repaired ${fixed.join(", ")}`);
+          if (spaces.status === "ready" && spaces.recovered.length > 0) {
+            setToast(`Found ${spaces.recovered.length} notebook${spaces.recovered.length === 1 ? "" : "s"} this build did not know about, and kept ${spaces.recovered.length === 1 ? "it" : "them"} as ${spaces.recovered.join(", ")}.`);
+          }
+        }
       } else {
         // The store may hold a whole notebook this run never read, so the writers are told to refuse
         // before anything gets the chance to write the empty workspace over it.
         setStoreUnreadable(true);
         setLoadFailed(true);
-        setStorageProblem(outcome.error);
+        setStorageProblem(failure ?? "The notebook could not be opened.");
       }
       try {
         setCfg(await loadConfig());
@@ -325,6 +391,10 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  // The downgrade mirror is written on idle by the data layer; these are the two ways a page leaves before
+  // that idle arrives. Installed once, and removed when the app unmounts.
+  useEffect(() => mirrorOnHide(), []);
 
   useEffect(() => {
     const h = (e: Event) => { e.preventDefault(); setInstallEvt(e); };
@@ -355,7 +425,9 @@ export default function App() {
    *  except the write that most needed waiting for. */
   const serial = useMemo(() => createSerialQueue(), []);
   const writeWorkspace = useCallback(
-    (data: Workspace) => serial(() => writeDoc(WORKSPACE_KEY, data)),
+    // The open space's own record. The mirror an older build reads is written by the data layer ten
+    // seconds behind this, so a burst of typing writes the notebook once.
+    (data: Workspace) => serial(() => (spaceId.current ? saveSpaceNotes(spaceId.current, data) : Promise.reject(new Error("No space is open, so nothing was written.")))),
     [serial],
   );
   /** The pending autosave timer, so a purge can cancel it, and a flag that stops the autosave writing after
@@ -363,6 +435,11 @@ export default function App() {
    *  notes straight back. */
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const purging = useRef(false);
+  /** The space whose notebook is on screen. Every write goes to its record, so it is a ref: the autosave and
+   *  the compare-and-set read it at the moment they write, not at the moment they were scheduled. Empty
+   *  until the start has opened one, and a write with no space is refused rather than landing on the legacy
+   *  key by accident. */
+  const spaceId = useRef("");
   const persist = useCallback(async (data: Workspace) => {
     if (purging.current) return;
     setSave({ state: "saving" });
@@ -398,6 +475,43 @@ export default function App() {
   }, [save]);
 
   const retrySave = useCallback(() => { void persist(latest.current ?? { notes, folders }); }, [notes, folders, persist]);
+
+  /** Moves the app to another space. `switchSpace` is the data half; this is the surface half, and its order
+   *  is not optional (ADR-0024 section 4): the pending edit lands in the space that produced it, the undo
+   *  history is dropped because its entries hold ids and bodies from the notebook being left, the open note
+   *  closes because it is not in the array that arrives, and only then are the notes and the folders
+   *  replaced together. No control calls this yet: the switcher is the next task, and the sequence is here
+   *  so that it is the only thing that task has to draw. */
+  const switchToSpace = useCallback(async (id: string) => {
+    if (!id || id === spaceId.current) return;
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    const pending = latest.current;
+    try {
+      if (pending) await writeWorkspace(pending);
+      else await serial(async () => {});
+    } catch {
+      // A switch is a read of another notebook, not a repair of this one. A failed last write is reported
+      // by the save state it already set, and refusing the switch would strand the person in a space they
+      // asked to leave.
+    }
+    const result = await switchSpace(id);
+    if (result.status === "refused") { setToast(result.reason); return; }
+    if (result.status === "failed") { setStorageProblem(result.error); setToast("That space could not be opened, so this one is still open."); return; }
+    spaceId.current = result.space.id;
+    session.clearHistory();
+    setOpen(false);
+    setActiveId(null);
+    setNotes(result.notes);
+    setFolders(result.folders);
+    const r = result.repairs;
+    const fixed = [
+      r.beyondLimit ? `${r.beyondLimit} past the ${NOTE_LIMIT}-note limit` : "",
+      r.ids ? `${r.ids} with an unusable id` : "",
+      r.titles ? `${r.titles} with no title` : "",
+      r.duplicates ? `${r.duplicates} sharing an id with another note` : "",
+    ].filter(Boolean);
+    if (fixed.length) setToast(`Kept every stored note, and repaired ${fixed.join(", ")}`);
+  }, [serial, session, writeWorkspace]);
 
   const active = notes.find((n) => n.id === activeId) || null;
   /** Everything the person can see. Trashed notes stay in `notes` so their rows and content survive,
@@ -600,7 +714,7 @@ export default function App() {
       // Through the queue: this is a compare-and-set, and it must not land between an autosave and the
       // purge, or after a purge it started before.
       const next = await serial(() =>
-        updateDoc<Workspace>(WORKSPACE_KEY, (cur) => editIfUnchanged(cur ?? { notes, folders }, id, seen, change)),
+        updateDoc<Workspace>(workspaceKey(spaceId.current), (cur) => editIfUnchanged(cur ?? { notes, folders }, id, seen, change)),
       );
       setNotes(next.notes);
       setSave({ state: "saved", at: Date.now() });
@@ -1005,7 +1119,7 @@ export default function App() {
         // window the backup path closed by awaiting its own write - so this waits for the device too.
         try {
           // Through the queue, so an import cannot land in the middle of a purge or overtake an autosave.
-          await serial(() => writeDoc<Workspace>(WORKSPACE_KEY, { notes: workspace.current.notes, folders: workspace.current.folders }));
+          await serial(() => saveSpaceNotes(spaceId.current, { notes: workspace.current.notes, folders: workspace.current.folders }));
         } catch (err) {
           // The note never reached the device, so it must not stay in the app pretending it did.
           session.undo();
@@ -1073,7 +1187,7 @@ export default function App() {
         // preferences still land in one transaction, so the import cannot half apply.
         await serial(() =>
           putRecords([
-            { store: DOCS, key: WORKSPACE_KEY, value: { notes: nextNotes, folders: nextFolders } },
+            { store: DOCS, key: workspaceKey(spaceId.current), value: { notes: nextNotes, folders: nextFolders } },
             { store: SETTINGS_STORE, key: SETTINGS_KEY, value: importedPrefs },
           ]),
         );
@@ -1170,7 +1284,7 @@ export default function App() {
     const left: string[] = [];
     let remaining: Workspace | null = null;
     try {
-      const doc = await readDoc<Workspace>(WORKSPACE_KEY);
+      const doc = await readDoc<Workspace>(spaceId.current ? workspaceKey(spaceId.current) : WORKSPACE_KEY);
       remaining = doc;
       if (doc && (doc.notes.length || doc.folders.length)) left.push(`${doc.notes.length} ${doc.notes.length === 1 ? "note" : "notes"}`);
     } catch { left.push("notes that could not be read back"); }
@@ -1209,8 +1323,45 @@ export default function App() {
   /** The tree is built only when it is on screen. It used to be built on every render, including the
    *  renders a keystroke in the search field causes, and the results pane is what shows while there is a
    *  query - so every letter typed paid for a list nobody was looking at. */
+  /** The favourites list: one section above the tree, two subsections inside it, notes first and then
+   *  bookmarks. It is a shortcut, not a move - a favourited note stays in its folder as well - and it is
+   *  drawn only when there is something in it, so a person who never stars a note sees the tree they had. */
+  const favourites = favouriteGroups(live);
+  const favouritesSection = (() => {
+    const total = favouriteCount(live);
+    if (total === 0) return null;
+    return (
+      <div>
+        <div className="flex items-center justify-between gap-[var(--gap-2)] px-[var(--gap-3)] pb-[var(--gap-1)] pt-[var(--gap-4)]">
+          <button onClick={() => setFavCollapsed((c) => !c)} aria-expanded={!favCollapsed} className="flex min-w-0 items-center gap-2 text-start text-[10px] font-semibold uppercase tracking-[0.09em] text-dim active:bg-line">
+            <StarIcon size={12} filled className="shrink-0 text-accent" />
+            <span className="truncate">Favourites</span>
+          </button>
+          <span className="text-[10px] text-dim">{total}</span>
+        </div>
+        {!favCollapsed && (
+          <>
+            {favourites.notes.length > 0 && (
+              <div>
+                <p className="px-[var(--gap-3)] pb-0.5 pt-1 text-[10px] uppercase tracking-[0.09em] text-dim">Notes</p>
+                {favourites.notes.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+              </div>
+            )}
+            {favourites.bookmarks.length > 0 && (
+              <div>
+                <p className="px-[var(--gap-3)] pb-0.5 pt-1 text-[10px] uppercase tracking-[0.09em] text-dim">Bookmarks</p>
+                {favourites.bookmarks.map((n) => <BookmarkRow key={n.id} note={n} onOpen={openNote} />)}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    );
+  })();
+
   const tree = () => (
     <div className="flex-1 overflow-auto px-2 pb-4">
+      {favouritesSection}
       {(() => {
         const loose = live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title));
         if (loose.length === 0) return null;
@@ -1296,7 +1447,7 @@ export default function App() {
 
   /** Bookmarks is a place, not a filter: the notes in the Bookmarks folder, each holding a link. Cheap on
    *  purpose - the folder convention and the row, not a fetch, a favicon or a tag. */
-  const bookmarkNotes = live.filter((n) => n.folder === "Bookmarks");
+  const bookmarkNotes = live.filter(isBookmark);
   const bookmarksPane = (
     <div className="min-h-0 flex-1 overflow-auto px-2 pb-4">
       {bookmarkNotes.length === 0 ? (
@@ -1307,27 +1458,7 @@ export default function App() {
           <button onClick={() => create("Untitled bookmark", "Bookmarks", "https://")} className="mt-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[rgb(var(--on-accent))]">Save a link</button>
         </div>
       ) : (
-        bookmarkNotes.map((n) => {
-          const url = (n.content.match(/https?:\/\/[^\s)]+/) ?? [])[0];
-          let domain = "";
-          try { domain = url ? new URL(url).hostname.replace(/^www\./, "") : ""; } catch { domain = ""; }
-          return (
-            <div key={n.id} className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 active:bg-line">
-              <button onClick={() => openNote(n.id)} className="flex min-w-0 flex-1 items-start gap-2.5 text-start">
-                <LinkIcon size={15} className="mt-0.5 shrink-0 text-dim" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium" dir="auto">{n.title}</span>
-                  <span className="block truncate text-xs text-dim">{domain || "no link yet"}</span>
-                </span>
-              </button>
-              {url && (
-                <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="mt-0.5 shrink-0 text-dim" aria-label="Open link">
-                  <ExternalIcon size={14} />
-                </a>
-              )}
-            </div>
-          );
-        })
+        bookmarkNotes.map((n) => <BookmarkRow key={n.id} note={n} onOpen={openNote} />)
       )}
     </div>
   );
@@ -1582,6 +1713,7 @@ export default function App() {
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}
+            onToggleFavourite={() => { const out = session.run(toggleFavourite({ noteId: active.id, at: Date.now() })); if (!out.ok) setToast(out.reason); }}
             cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>

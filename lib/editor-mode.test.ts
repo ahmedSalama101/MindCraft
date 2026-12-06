@@ -9,7 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
 import Editor from "@/components/Editor";
-import { WORKSPACE_KEY, deleteRecord, readRecord, updateRecord, writeDoc } from "@/lib/store";
+import { WORKSPACE_KEY, clearDocs, deleteRecord, readRecord, setStoreUnreadable, updateRecord, writeDoc } from "@/lib/store";
 import { SETTINGS_KEY, SETTINGS_SCHEMA_VERSION } from "@/lib/settings";
 import type { AIConfig } from "@/lib/ai";
 import { uid, type Note } from "@/lib/notes";
@@ -90,7 +90,16 @@ const openText = (root: HTMLElement) => root.querySelector<HTMLTextAreaElement>(
 
 // The settings record lives in the device store, which outlives a test, so each one starts from a device
 // that has never written a preference unless the test writes one.
-beforeEach(async () => { localStorage.clear(); sessionStorage.clear(); document.body.innerHTML = ""; await deleteRecord("settings", SETTINGS_KEY); });
+beforeEach(async () => {
+  localStorage.clear();
+  sessionStorage.clear();
+  document.body.innerHTML = "";
+  await deleteRecord("settings", SETTINGS_KEY);
+  // The spaces index and the space records outlive a test like any other document; a leftover pair is two
+  // notebooks that disagree, and a start that failed once refuses every write after it.
+  await clearDocs();
+  setStoreUnreadable(false);
+});
 afterEach(unmount);
 
 describe("the mode a note opens on", () => {
@@ -112,6 +121,10 @@ describe("the mode a note opens on", () => {
 
   it("keeps a stored mode of read or live as it is", async () => {
     for (const mode of ["read", "live"] as const) {
+      // Each pass is a device that has just been opened for the first time: the space records from the pass
+      // before would otherwise be a second notebook, which the migration refuses.
+      await clearDocs();
+      setStoreUnreadable(false);
       await writeDoc(WORKSPACE_KEY, { notes: [note("One", "hello")], folders: [] });
       await putSettings({ schemaVersion: 3, rev: 1, editor: { mode } });
       await mountApp();

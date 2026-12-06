@@ -38,6 +38,14 @@ export const BookmarksIcon = (p: IconProps) => (
   </Glyph>
 );
 
+/** A five point star, drawn on the same grid as the rest. `filled` is the state, not a second glyph: the
+ *  outline is a note that is not a favourite, the filled one is the mark itself. */
+export const StarIcon = ({ filled = false, ...p }: IconProps & { filled?: boolean }) => (
+  <Glyph {...p}>
+    <path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" fill={filled ? "currentColor" : "none"} />
+  </Glyph>
+);
+
 export const GraphIcon = (p: IconProps) => (
   <Glyph {...p}>
     <circle cx="6" cy="17" r="2.4" />

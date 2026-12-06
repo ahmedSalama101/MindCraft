@@ -64,6 +64,10 @@ export type Session<S extends NotesState> = {
   redoLabel(): string | null;
   /** The history, for a future "Undo history" panel. Read-only by convention: it is a snapshot copy. */
   history(): History;
+  /** Forgets every entry without touching the notes. A switch between spaces needs it: the entries hold
+   *  note ids and whole bodies from the notebook being left, and applying one against another notebook is
+   *  at best a no-op and at worst a write into the wrong place (ADR-0024 section 4). */
+  clearHistory(): void;
 };
 
 export function createSession<S extends NotesState>(options: SessionOptions<S>): Session<S> {
@@ -136,5 +140,11 @@ export function createSession<S extends NotesState>(options: SessionOptions<S>):
     undoLabel: () => undoLabel(history),
     redoLabel: () => redoLabel(history),
     history: () => ({ past: history.past.slice(), future: history.future.slice(), cap: history.cap }),
+
+    /** Drops every entry and leaves the notes exactly as they are. No change is announced: nothing about the
+     *  notebook changed, so there is nothing for a view or a queue to react to. */
+    clearHistory: () => {
+      history = createHistory(options.cap);
+    },
   };
 }

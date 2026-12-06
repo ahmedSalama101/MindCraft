@@ -7,6 +7,7 @@ import { headingsIn } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
 import { blocksOf, UNSPLIT } from "@/lib/blocks";
+import { isFavourite } from "@/lib/favourites";
 import { restep, SPACE, type Split } from "@/lib/block-edit";
 import { unitAt, unitsOf, unwrapItem, type Unit } from "@/lib/live";
 import { headingElement, scrollToHeading } from "@/lib/anchors";
@@ -19,7 +20,7 @@ import { recordRevision } from "@/lib/revisions";
 import { formatDay } from "@/lib/dates";
 import { downloadNote } from "@/lib/export-note";
 import FindBar from "./FindBar";
-import { AIMark, AttachIcon, BackIcon, LinkIcon, MoreIcon, OutlineIcon } from "./icons";
+import { AIMark, AttachIcon, BackIcon, LinkIcon, MoreIcon, OutlineIcon, StarIcon } from "./icons";
 import { BINDINGS, type Binding, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
 
@@ -62,8 +63,9 @@ type Props = {
   /** Takes back the last command. Optional, and passed only while there is something to take back: a button
    *  that is always there and sometimes does nothing is worse than one that appears when it can act. */
   onUndo?: () => void;
-  /** Whether this note is a favourite, and the toggle for it. The toggle is not wired to storage yet: the
-   *  data layer owns that, and until it lands the star keeps its own state so the two marks can be seen. */
+  /** The star's call: it flips whether this note is a favourite. Read mode only, because the writing row's
+   *  slots are the writing tools plus Undo and the star was asked for on the reading row. */
+  onToggleFavourite?: () => void;
   /** Opens the version history panel on mount, for the note menu's "Version history" action. */
   openHistory?: boolean;
   /** The body element itself, for the window key handler: undo is the app's inside this one field and the
@@ -261,7 +263,7 @@ const ONSTATE = "bg-[rgb(var(--sunken))] text-ink";
 const MENUITEM = "block w-full rounded px-2 py-2 text-start text-sm active:bg-line";
 const MENUDIV = "my-1 h-px bg-line";
 
-export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory, bodyRef, mode: modeProp, onMode }: Props) {
+export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onToggleFavourite, onReplaceAcross, onRun, onUndo, openHistory, bodyRef, mode: modeProp, onMode }: Props) {
   /** Which surface this editor starts on. `initialMode` says one thing: a heading link asked for this note to
    *  be read, so it opens for reading. Everything else is the stored mode, and live when nothing is stored -
    *  the "edit" App passes for a new note is not a mode choice and does not decide the surface. */
@@ -1270,6 +1272,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           )}
           <div className="flex items-center justify-between gap-[var(--gap-1)]">
             <button onClick={onBack} aria-label="Back to notes" className={NAVBTN}><BackIcon size={20} /></button>
+            {/* The star is this note's own state, so it sits first after Back. Read mode only: the writing
+                row carries the writing tools and Undo, and the reading row is where the star was asked for. */}
+            {mode === "read" && onToggleFavourite && (
+              <button onClick={onToggleFavourite} aria-label={isFavourite(note) ? "Remove from favourites" : "Favourite"} aria-pressed={isFavourite(note)} className={`${NAVBTN} ${isFavourite(note) ? ONSTATE : "text-dim"}`}><StarIcon size={18} filled={isFavourite(note)} /></button>
+            )}
             {/* Undo is beside Back and only exists when there is something to undo, so it can never sit
                 there dead. It is a writing action, so it holds a slot on the writing row only: the seven
                 slots on the reading row are the reading set, and nine controls in one row is what
