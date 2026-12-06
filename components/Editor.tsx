@@ -6,7 +6,7 @@ import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
 import { headingsIn } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
-import { scrollToHeading } from "@/lib/anchors";
+import { headingElement, scrollToHeading } from "@/lib/anchors";
 import { toggleTaskAt } from "@/lib/tasks";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
@@ -32,6 +32,15 @@ type Props = {
   onApplyEdit: (id: string, seen: AssistSeen, change: (note: Note) => Note) => Promise<{ ok: boolean; reason?: string }>;
   onRename: (title: string) => void;
   onOpenTitle: (title: string) => void;
+  /** A link that names a section of another note: that note opens for reading, because landing on a
+   *  section is a reading destination. A plain link opens a note the way opening one always does. */
+  onOpenHeadingTitle?: (title: string, heading: string) => void;
+  /** A heading a link asked for before this note was on screen. It lives above the editor because opening
+   *  another note remounts it, and a ref would not survive that. Cleared through `onHeadingDone`. */
+  pendingHeading?: { title: string; heading: string } | null;
+  onHeadingDone?: () => void;
+  /** Which surface a freshly mounted editor starts on. */
+  initialMode?: "edit" | "read";
   onOpen: (id: string) => void;
   onDelete: () => void;
   onDuplicate?: () => void;
@@ -227,8 +236,8 @@ const ONSTATE = "bg-[rgb(var(--sunken))] text-ink";
 const MENUITEM = "block w-full rounded px-2 py-2 text-start text-sm active:bg-line";
 const MENUDIV = "my-1 h-px bg-line";
 
-export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory, bodyRef }: Props) {
-  const [mode, setMode] = useState<"edit" | "read">("edit");
+export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory, bodyRef }: Props) {
+  const [mode, setMode] = useState<"edit" | "read">(initialMode ?? "edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
   const [hist, setHist] = useState(openHistory ?? false);
@@ -286,9 +295,35 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   );
   /** The reading container, which is what a heading link scrolls and what a task click edits through. */
   const readRef = useRef<HTMLDivElement>(null);
-  /** A heading named by a link to another note. The note has to be on screen before there is anything to
-   *  scroll to, so the jump waits for the next render of the container. */
-  const pendingHeading = useRef<string | null>(null);
+  const [jumpTick, setJumpTick] = useState(0);
+  const jumpTries = useRef(0);
+
+  // A heading named by a link in another note. The note has to be on screen, and the section drawn, before
+  // there is anything to scroll to: the jump is retried after every render, and asks for the rest of a note
+  // that is still arriving in parts. A heading the note does not have is dropped rather than invented.
+  // A heading named by a link in another note. The note has to be on screen, and the section drawn, before
+  // there is anything to scroll to; the request lives above this component because opening a note remounts
+  // it. A request for a different note, or one made while the person is writing, is dropped rather than
+  // fired late.
+  useEffect(() => {
+    const pending = pendingHeading;
+    if (!pending) return;
+    if (mode !== "read" || norm(note.title) !== norm(pending.title)) { onHeadingDone?.(); jumpTries.current = 0; return; }
+    const root = readRef.current;
+    if (!root) return;
+    if (!headingElement(root, pending.heading) && chunks.length > shownCount) { showAtLeast(chunks.length); return; }
+    const raf = requestAnimationFrame(() => {
+      const el = headingElement(root, pending.heading);
+      if (!el) { onHeadingDone?.(); jumpTries.current = 0; return; }
+      scrollToHeading(root, pending.heading);
+      const band = root.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      const landed = box.top >= band.top - 1 && box.top < band.bottom - 1;
+      if (landed || ++jumpTries.current > 4) { onHeadingDone?.(); jumpTries.current = 0; }
+      else setJumpTick((n) => n + 1);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [note.id, note.title, mode, html, chunks.length, shownCount, showAtLeast, pendingHeading, onHeadingDone, jumpTick]);
 
   // [[ autocomplete
   const before = note.content.slice(0, sel);
@@ -686,7 +721,16 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             }
             const el = (e.target as HTMLElement).closest("[data-wiki]");
             const w = el?.getAttribute("data-wiki");
-            if (w) { e.preventDefault(); onOpenTitle(w); }
+            if (w) {
+              e.preventDefault();
+              const heading = el?.getAttribute("data-wiki-heading");
+              // A link that names a section of this note scrolls here. A link that names a section of
+              // another note has to open that note first, and there is nothing to scroll to until it has
+              // rendered, so the jump waits for the note to arrive (see the effect below).
+              if (heading && norm(w) === norm(note.title)) scrollToHeading(readRef.current ?? document, heading);
+              else if (heading && onOpenHeadingTitle) onOpenHeadingTitle(w, heading);
+              else onOpenTitle(w);
+            }
           }}
           onKeyDown={(e) => { if (e.key === "Enter") { const w = (e.target as HTMLElement).getAttribute?.("data-wiki"); if (w) onOpenTitle(w); } }}
           dangerouslySetInnerHTML={{ __html: html }}

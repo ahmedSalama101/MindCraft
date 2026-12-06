@@ -56,8 +56,12 @@ const scroller = (el: Element | null): boolean => {
 
 /** Scrolls the reading container to the heading `[[Note#Heading]]` named, once that note is on screen.
  *  False when the note has no such heading, so the caller can say so instead of doing nothing. */
+export function headingElement(root: ParentNode, heading: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(`[id="${CSS_escape(`h-${headingSlug(heading)}`)}"]`);
+}
+
 export function scrollToHeading(root: ParentNode, heading: string): boolean {
-  return scroller(root.querySelector(`[id="${CSS_escape(`h-${headingSlug(heading)}`)}"]`));
+  return scroller(headingElement(root, heading));
 }
 
 /** Scrolls to a `^id` block. */

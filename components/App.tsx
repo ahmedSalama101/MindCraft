@@ -612,6 +612,20 @@ export default function App() {
   }, [notes, folders, refuseWrite, serial]);
 
   const openTitle = (t: string) => { const f = findByTitle(live, t); f ? openNote(f.id) : create(t); };
+  /** The note a heading link opened, so it mounts on its reading surface and the jump has something to land
+   *  on. It is one note, not a mode for the session: any other note still opens the way it always did. */
+  const [openRead, setOpenRead] = useState<{ id: string } | null>(null);
+  const [pendingHeading, setPendingHeading] = useState<{ title: string; heading: string } | null>(null);
+  const openTitleInRead = (t: string, heading: string) => {
+    const f = findByTitle(live, t);
+    if (!f) { create(t); return; }
+    setPendingHeading({ title: f.title, heading });
+    setOpenRead({ id: f.id });
+    openNote(f.id);
+  };
+  useEffect(() => {
+    if (openRead && active?.id !== openRead.id) setOpenRead(null);
+  }, [active?.id, openRead]);
   const newFolder = () => {
     const name = prompt("Folder name (use / for nested, e.g. Work/Ideas)")?.trim().replace(/^\/+|\/+$/g, "");
     if (name && !folders.includes(name)) session.run(createFolder({ name }));
@@ -1533,7 +1547,7 @@ export default function App() {
         ) : tab === "settings" ? settingsPane : trashOpen ? (
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
-          <Editor key={active.id} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
+          <Editor key={active.id} initialMode={openRead?.id === active.id ? "read" : "edit"} onOpenHeadingTitle={openTitleInRead} pendingHeading={pendingHeading} onHeadingDone={() => setPendingHeading(null)} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
