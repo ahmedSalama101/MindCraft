@@ -142,6 +142,16 @@ test("an embed of an English note reads left-to-right inside an Arabic note", as
   expect(await direction(page, ".embed-body p")).toBe("ltr");
 });
 
+test("the app's own line in a missing-note embed keeps its own direction", async ({ page }) => {
+  await openApp(page);
+  const host = uniqueTitle("مضيف عربي مفقود");
+  await newNote(page, host, `هذا نص عربي في المضيف.\n\n![[ملاحظة غير موجودة]]\n`);
+
+  await readMode(page);
+  expect(await direction(page, ".embed-missing"), "the box takes the Arabic title's direction").toBe("rtl");
+  expect(await direction(page, ".embed-missing .embed-note"), "the English sentence stays left-to-right").toBe("ltr");
+});
+
 test("a nested embed follows its own note's language, not the outer embed's", async ({ page }) => {
   await openApp(page);
   const arabic = uniqueTitle("عربي متداخل");

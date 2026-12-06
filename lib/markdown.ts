@@ -260,10 +260,10 @@ const TAGS = ["div", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", 
 // the hook is what keeps it there.
 const ATTRS = ["href", "title", "class", "data-wiki", "type", "checked", "disabled", "align", "start", "role", "tabindex", "src", "alt", "download", "style", "aria-label", "aria-hidden", "dir"];
 
-/** The only elements that may carry `dir`: the embed box, its caption and its body. `dir` is what lets an
- *  Arabic note embedded in an English one read in its own direction, and nothing else in a rendered note
- *  has a reason to set one. */
-const DIR_OK = /^(embed|embed-caption|embed-body)$/;
+/** The only elements that may carry `dir`: the embed box, its caption, its body and the line the app writes
+ *  itself (a refusal, or "not written yet"). `dir` is what lets an Arabic note embedded in an English one
+ *  read in its own direction, and nothing else in a rendered note has a reason to set one. */
+const DIR_OK = /^(embed|embed-caption|embed-body|embed-note)$/;
 
 let hooked = false;
 function hook() {
@@ -306,7 +306,7 @@ function hook() {
       el.setAttribute("type", "checkbox");
       el.setAttribute("disabled", "");
     }
-    // `dir` is allowed through only for the three embed elements that need it (see DIR_OK), so a direction
+    // `dir` is allowed through only for the embed elements that need it (see DIR_OK), so a direction
     // cannot be set on anything else in a note.
     if (el.hasAttribute("dir") && !Array.from(el.classList).some((c) => DIR_OK.test(c))) el.removeAttribute("dir");
     // data-* attributes are allowed through DOMPurify only so that the wiki link target and a formula's

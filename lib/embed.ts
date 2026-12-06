@@ -103,6 +103,14 @@ function box(kind: string, inner: string) {
   return `<div class="embed${kind ? ` ${kind}` : ""}" dir="auto">${inner}</div>`;
 }
 
+/** A line of the app's own words: why an embed was refused, or that its note is not written. It carries
+ *  `dir="auto"` for the same reason the body does. The box resolves from its caption, and the caption is a
+ *  title that can be in another script than this sentence: an Arabic title over "This note is not written
+ *  yet" left the English line right-aligned in an Arabic host. The line's own first character decides. */
+function noteLine(inner: string) {
+  return `<div class="embed-note" dir="auto">${inner}</div>`;
+}
+
 function linkHtml(title: string, heading: string | undefined, missing = false, label?: string) {
   const shown = label ?? (heading ? `${title}#${heading}` : title);
   return `<span class="wikilink${missing ? " missing" : ""}" role="link" tabindex="0" data-wiki="${esc(title)}">${esc(shown)}</span>`;
@@ -133,7 +141,7 @@ export function renderEmbed(embed: EmbedLink, notes: Note[], render: (text: stri
   if (!target) {
     return box(
       "embed-missing",
-      `${caption(title, heading, true)}<div class="embed-note">This note is not written yet. ${linkHtml(title, heading, true, "Create it")}</div>`,
+      `${caption(title, heading, true)}${noteLine(`This note is not written yet. ${linkHtml(title, heading, true, "Create it")}`)}`,
     );
   }
 
@@ -141,26 +149,26 @@ export function renderEmbed(embed: EmbedLink, notes: Note[], render: (text: stri
   if (seen >= 0) {
     // A note already being expanded: draw the line that says so, and nothing else.
     const path = [...chain.slice(seen).map((f) => f.title), target.title].join(" → ");
-    return box("embed-circular", `<div class="embed-note">Circular embed: ${esc(path)}</div>`);
+    return box("embed-circular", noteLine(`Circular embed: ${esc(path)}`));
   }
 
   const expansions = chain.filter((f) => f.id !== root(notes)?.id).length;
   if (expansions >= EMBED_DEPTH) {
-    return box("embed-refused", `<div class="embed-note">${linkHtml(title, heading)} was not expanded: embeds nest ${EMBED_DEPTH} deep.</div>`);
+    return box("embed-refused", noteLine(`${linkHtml(title, heading)} was not expanded: embeds nest ${EMBED_DEPTH} deep.`));
   }
 
   const text = heading ? sliceSection(target.content, heading) : target.content;
   if (text === null) {
     return box(
       "embed-refused",
-      `<div class="embed-note">No heading "${esc(heading ?? "")}" in ${linkHtml(title, undefined)}.</div>`,
+      noteLine(`No heading "${esc(heading ?? "")}" in ${linkHtml(title, undefined)}.`),
     );
   }
 
   if (spent + text.length > EMBED_BUDGET) {
     return box(
       "embed-refused",
-      `<div class="embed-note">${linkHtml(title, heading)} is too large to embed here: this note already draws ${EMBED_BUDGET.toLocaleString("en")} characters of other notes.</div>`,
+      noteLine(`${linkHtml(title, heading)} is too large to embed here: this note already draws ${EMBED_BUDGET.toLocaleString("en")} characters of other notes.`),
     );
   }
 

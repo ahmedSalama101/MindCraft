@@ -355,6 +355,15 @@ describe("transclusion: ![[Target]]", () => {
     }
   });
 
+  it("gives the app's own line in an embed its own direction, so a title in another script cannot flip it", () => {
+    // The box resolves from its caption, and the caption here is Arabic while the sentence is English.
+    const html = renderMarkdown("Arabic host\n\n![[لم تكتب بعد]]\n", EMBEDS);
+    const root = new DOMParser().parseFromString(`<div id="r">${html}</div>`, "text/html").getElementById("r") as HTMLElement;
+    const box = root.querySelector(".embed-missing") as HTMLElement;
+    expect(box.getAttribute("dir"), "the box still resolves from the Arabic title").toBe("auto");
+    expect(box.querySelector(".embed-note")?.getAttribute("dir"), "the English line resolves from itself").toBe("auto");
+  });
+
   it("keeps a task checkbox inside an embed inert", () => {
     const list = mk({ id: "l", title: "List", content: "- [ ] a task line\n" });
     const html = renderMarkdown("![[List]]", [...EMBEDS, list]);
