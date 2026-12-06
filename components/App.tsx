@@ -23,7 +23,7 @@ import {
   writeMirror,
   writeSettings,
 } from "@/lib/settings"
-import { folderColor } from "@/lib/folders";
+import { folderColor, resolveFolderHue } from "@/lib/folders";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, NOTE_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
@@ -82,6 +82,52 @@ import type { CommandCall } from "@/lib/commands/types";
  *  list is in one place and every item is a known gap rather than a surprise.
  */
 type Tab = "notes" | "bookmarks" | "graph" | "ai" | "settings";
+
+/** The folder's colour picker. It lives on the folder's own row rather than in Settings: the dot it
+ *  changes is a few pixels away, and a second list of folders in Settings would be a second truth about
+ *  what folders exist. Twelve hues, because the interface owns saturation and lightness and the person
+ *  owns only the hue - which is what keeps a colour chosen in light mode readable in dark. */
+const FOLDER_HUES = [0, 22, 42, 68, 96, 150, 178, 205, 232, 265, 296, 326];
+
+function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number; onPick: (h: number | null) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <button
+        aria-label={`Colour for ${folder}`}
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-[var(--ctl-1)] w-[var(--ctl-1)] items-center justify-center rounded-md text-dim active:bg-line max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]"
+      >
+        <MoreIcon size={16} />
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} aria-hidden="true" />
+          <div className="absolute end-0 top-8 z-30 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
+            <div className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">Colour</div>
+            <div className="grid grid-cols-6 gap-1.5 px-1">
+              {FOLDER_HUES.map((h) => (
+                <button
+                  key={h}
+                  aria-label={`Colour ${h}`}
+                  onClick={() => { onPick(h); setOpen(false); }}
+                  className={`h-6 w-6 rounded-full ${Math.abs(hue - h) < 1 ? "ring-2 ring-ink ring-offset-2 ring-offset-[rgb(var(--panel))]" : ""}`}
+                  style={{ background: `hsl(${h} 62% 52%)` }}
+                />
+              ))}
+            </div>
+            <button
+              onClick={() => { onPick(null); setOpen(false); }}
+              className="mt-2 w-full rounded-md px-2 py-1.5 text-start text-xs text-dim active:bg-[rgb(var(--sunken))]"
+            >
+              Default from name
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** Whether the device itself is dark. Only consulted when the theme mode is `system`, which no control
  *  sets yet: a backup can carry it, and a value that says "follow the phone" must not be read as "dark". */
@@ -590,6 +636,21 @@ export default function App() {
   /** Paints and mirrors first, then writes the record. A preference that waits for a transaction before it
    *  is painted is a lag the person sees; a write that fails is reported, and the mirror keeps this session
    *  looking right until a write lands. ADR-0012 amendment 1 says the same thing in one line. */
+  /** A folder's colour, set from the folder's own row. Painted first and written after, like the theme:
+   *  the dot, the tab and (later) every node in the graph change on the same frame, because they all read
+   *  the one resolver. `null` removes the override and the name gives the colour again. */
+  const setFolderHue = async (folder: string, hue: number | null) => {
+    const next = { ...prefs.folderHues };
+    if (hue === null) delete next[folder]; else next[folder] = hue;
+    setPrefs({ ...prefs, folderHues: next });
+    try {
+      const written = await patchSettings(() => ({ folderHues: next }));
+      setPrefs(written);
+    } catch (err) {
+      setToast(err instanceof SettingsConflict ? err.message : `That colour could not be saved. ${describeStorageError(err)}`);
+    }
+  };
+
   const setThemeMode = async (mode: Settings["theme"]) => {
     const next = { ...prefs, theme: mode };
     setPrefs(next);
@@ -1118,7 +1179,8 @@ export default function App() {
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: folderColor(f, prefs.folderHues) }} />
                 <span className="truncate">{f.split("/").pop()}{items.length > 1 ? ` (${items.length})` : ""}</span>
               </button>
-              <span className="flex shrink-0 items-center gap-1">
+              <span className="flex shrink-0 items-center gap-[var(--gap-1)]">
+                <FolderColorMenu folder={f} hue={resolveFolderHue(f, prefs.folderHues)} onPick={(h) => setFolderHue(f, h)} />
                 <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="flex h-[var(--ctl-1)] w-[var(--ctl-1)] items-center justify-center rounded-md text-sm text-dim active:bg-line max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]">+</button>
                 <span className="text-[10px] text-dim">{items.length}</span>
               </span>
