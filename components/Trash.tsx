@@ -1,5 +1,6 @@
 "use client";
 import { Note, snippet } from "@/lib/notes";
+import { formatDayTime } from "@/lib/dates";
 
 type Props = {
   notes: Note[];
@@ -28,7 +29,7 @@ export default function Trash({ notes, onRestore, onEmpty, onClose }: Props) {
             <div className="text-[15px]" dir="auto">{n.title}</div>
             <div className="truncate text-xs text-dim" dir="auto">
               {n.folder ? `${n.folder} · ` : ""}
-              {n.deletedAt ? `deleted ${new Date(n.deletedAt).toLocaleString()}` : "deleted"}
+              {n.deletedAt ? `deleted ${formatDayTime(n.deletedAt)}` : "deleted"}
               {n.content ? ` · ${snippet(n.content, "", 60)}` : ""}
             </div>
             <div className="mt-2">

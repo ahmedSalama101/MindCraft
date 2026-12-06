@@ -11,6 +11,7 @@ import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
 import { assistRefusal, seenOf, withAssistText, type AssistSeen } from "@/lib/assist";
 import { recordRevision } from "@/lib/revisions";
+import { formatDay } from "@/lib/dates";
 import { downloadNote } from "@/lib/export-note";
 import FindBar from "./FindBar";
 import { AIMark, AttachIcon, BackIcon, MoreIcon, OutlineIcon } from "./icons";
@@ -249,7 +250,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           <div className="meta-line mt-1 hidden items-center gap-2 px-2 md:flex md:px-0">
             <span dir="auto">{note.folder || "Unfiled"}</span>
             <span aria-hidden="true">·</span>
-            <span>edited {new Date(note.updated).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+            <span>edited <bdi>{formatDay(note.updated)}</bdi></span>
           </div>
         </div>
         <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="h-[var(--ctl-3)] shrink-0 rounded-lg bg-panel px-[var(--gap-3)] text-sm active:bg-line md:h-[var(--ctl-2)]">{mode === "edit" ? "Read" : "Edit"}</button>
