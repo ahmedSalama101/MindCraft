@@ -295,18 +295,20 @@ describe("restep: a single character can change what a line is", () => {
     });
   }
 
-  it("a character typed after the marker leaves the line what it was", () => {
+  it("typing inside a list item is a window, because a list's extent depends on the lines after it", () => {
     const text = "alpha\n\n- one\n- two";
     const before = split(text);
     const at = text.indexOf("- one") + 2;
     const next = text.slice(0, at) + "x" + text.slice(at);
-    const { lexed } = restep(before, next);
-    expect(lexed).toBe(0);
+    const { blocks, lexed } = restep(before, next);
+    expect(lexed).toBeGreaterThan(0);
+    tiles(next, blocks);
+    agreesWithFullSplit(next, blocks);
   });
 });
 
 describe("restep against a full split, over many single edits", () => {
-  it("9,000 edits from correct states, across seven seeds and nineteen notes", () => {
+  it("11,575 edits from correct states, across seven seeds and twenty-four notes", () => {
     const corpus = [
       "a\n\n- one\n\n- two\n\n- three\n\nb",
       "one\n\n- x\n",
@@ -327,6 +329,11 @@ describe("restep against a full split, over many single edits", () => {
       "> quote",
       "- item",
       "1. one",
+      "-  wide\n\n  cont\n",
+      "- a\n\n- b\n\n  cont\n",
+      "- a\n\n  cont\n\n- b\n",
+      "- one\n  - two\n\n    deep\n\n  back\n\n- three\n",
+      "1. first\n\n   indented under the item\n\n2. second\n",
       Array.from({ length: 30 }, (_, i) => `Paragraph ${i}\nsecond ${i}`).join("\n\n"),
     ];
     const inserts = ["#", "-", ">", "`", "|", "*", " ", "a", "\n", "1.", "=", "~", "\t"];
@@ -354,7 +361,7 @@ describe("restep against a full split, over many single edits", () => {
         }
       }
     }
-    expect(edits).toBeGreaterThan(8_000);
+    expect(edits).toBeGreaterThan(11_000);
   });
 });
 
@@ -376,5 +383,34 @@ describe("a refusal is sticky only while the note is still past a cap", () => {
     expect(lexed).toBe(next.length);
     expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
     tiles(next, blocks);
+  });
+});
+
+describe("a space inside a list marker moves a boundary two blocks away", () => {
+  // The review's three cases. A list item's content indent is set by the whitespace after its marker, and that
+  // indent decides whether an indented block after a blank line belongs to the item, so the boundary that moves
+  // is not the one the edit landed in.
+  it("A: deleting a space from the marker pulls the indented block out of the list", () => {
+    const text = "-  wide\n\n  cont\n";
+    const next = "- wide\n\n  cont\n";
+    const { blocks } = restep(split(text), next);
+    tiles(next, blocks);
+    agreesWithFullSplit(next, blocks);
+  });
+
+  it("B: adding a space to the marker pushes the indented block out of the list", () => {
+    const text = "- a\n\n- b\n\n  cont\n";
+    const next = "- a\n\n-  b\n\n  cont\n";
+    const { blocks } = restep(split(text), next);
+    tiles(next, blocks);
+    agreesWithFullSplit(next, blocks);
+  });
+
+  it("C: adding a space to the first marker splits the list around the indented block", () => {
+    const text = "- a\n\n  cont\n\n- b\n";
+    const next = "-  a\n\n  cont\n\n- b\n";
+    const { blocks } = restep(split(text), next);
+    tiles(next, blocks);
+    agreesWithFullSplit(next, blocks);
   });
 });

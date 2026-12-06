@@ -18,6 +18,11 @@ const CODE = "code";
 /** The kind of block whose first two lines decide whether it is one at all. */
 const TABLE = "table";
 
+/** The kind of block whose extent depends on the indentation of the lines after it: an item grows to take in
+ *  an indented block below a blank line, and shrinks when the indent stops matching. No single line's text
+ *  certifies that, so a list never takes the fast path. */
+const LIST = "list";
+
 /** The kind of block that holds only the line endings between two blocks. It is not editable: a caret that
  *  lands here is moved to the nearest block with text in it. */
 export const SPACE = "space";
@@ -45,7 +50,10 @@ function prefixEnd(line: string): number {
   let d = i;
   while (d < line.length && line[d] >= "0" && line[d] <= "9") d++;
   if (d > i && (line[d] === "." || line[d] === ")")) j = Math.max(j, d + 1);
-  if (j > i && line[j] === " ") j++;
+  // Every space after the marker, not one: a list item's content indent is set by how much whitespace follows
+  // its marker, and that indent decides whether an indented block after a blank line belongs to the item. One
+  // space added to the marker can therefore move a boundary two blocks away.
+  while (j > i && (line[j] === " " || line[j] === "\t")) j++;
   return j;
 }
 
@@ -121,10 +129,11 @@ function closesItself(text: string): boolean {
  *    with no line ending involved. The boundaries shift by the edit's length, every block keeps its kind,
  *    and `lexed` is 0. An edit that would leave its block empty never takes this path.
  *
- * 2. **One window.** Anything else re-lexes the changed block and one neighbour on each side, never the
- *    note. A window starts and ends on block boundaries, which are token boundaries, so lexing the window
- *    alone gives the tokens the whole note would have given for that range. `lexed` is the window's length,
- *    which does not grow with the note.
+ * 2. **One window.** Anything else re-lexes the changed block and its neighbours, widening until the blocks at
+ *    both edges of the window come back exactly as they were, and re-splitting the note when they do not
+ *    settle. The edges are what makes the window trustworthy: a window whose own edges reproduce has not
+ *    changed what lies outside it. `lexed` is the window's length, which does not grow with the note in the
+ *    ordinary case and falls back to the whole note when an edit reaches further than the window can see.
  *
  * 3. **The whole note.** Only when the window comes back as a refusal, which means the edit produced a note
  *    past the caps. `lexed` is the note's length and the result is one `UNSPLIT` block.
@@ -194,7 +203,7 @@ export function restep(prev: Split, next: string): Restep {
   const prefixFence = !line || /[`~]{3,}/.test(prev.text.slice(line.start, line.start + prefixOld.length));
 
   if (keepsText && tableSafe && linePlain && lineEndSafe && lineProse && !prefixFence) {
-    if (block.kind !== SPACE && block.kind !== CODE && block.kind !== UNSPLIT) {
+    if (block.kind !== SPACE && block.kind !== CODE && block.kind !== UNSPLIT && block.kind !== LIST) {
       const blocks = prev.blocks.slice();
       blocks[first] = { start: block.start, end: block.end + delta, kind: block.kind };
       for (let k = first + 1; k < blocks.length; k++) {
