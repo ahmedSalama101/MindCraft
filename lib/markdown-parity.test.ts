@@ -167,3 +167,64 @@ describe("lexBlocks: the live preview sees the same blocks", () => {
     expect(lexBlocks("x\n\n[^1]: note\n").map((b) => b.type)).toEqual(["paragraph", "space", "footnoteDef"]);
   });
 });
+
+describe("syntax that does not parse stays text, not broken markup", () => {
+  // An incomplete or wrong marker is the characters a person typed, and it has to survive as those
+  // characters. Each case is asserted as the text of the rendered note and as the absence of the element
+  // the complete form would have produced, so a half-recognised marker cannot leave an element behind.
+  const text = (html: string) => (parse(html).textContent ?? "").trim();
+
+  it("leaves an unclosed highlight as the characters typed", () => {
+    const html = renderMarkdown("a ==unclosed b", NOTES);
+    expect(html).not.toContain("<mark");
+    expect(text(html)).toBe("a ==unclosed b");
+  });
+
+  it("leaves a run of equals alone", () => {
+    const html = renderMarkdown("a ==== b", NOTES);
+    expect(html).not.toContain("<mark");
+    expect(text(html)).toBe("a ==== b");
+  });
+
+  it("does not open a highlight across a line break", () => {
+    const html = renderMarkdown("a ==x\ny== b", NOTES);
+    expect(html).not.toContain("<mark");
+    expect(text(html)).toContain("==x");
+    expect(text(html)).toContain("y==");
+  });
+
+  it("leaves an empty footnote reference as text", () => {
+    const html = renderMarkdown("claim[^] here", NOTES);
+    expect(html).not.toContain("footnote");
+    expect(text(html)).toBe("claim[^] here");
+  });
+
+  it("leaves an unclosed embed as text", () => {
+    const html = renderMarkdown("text ![[abc", NOTES);
+    expect(html).not.toContain("embed");
+    expect(text(html)).toBe("text ![[abc");
+  });
+
+  it("leaves an embed with no name as text", () => {
+    const html = renderMarkdown("a ![[]] b", NOTES);
+    expect(html).not.toContain("embed");
+    expect(text(html)).toBe("a ![[]] b");
+  });
+
+  it("draws a blockquote rather than a callout when the header is not one", () => {
+    for (const source of ["> [!] x", "> [note] x", "> [not a type] x"]) {
+      const html = renderMarkdown(source, NOTES);
+      expect(html, source).not.toContain("callout");
+      expect(html, source).toContain("<blockquote>");
+      expect(text(html), source).toContain("[");
+    }
+  });
+
+  it("leaves every one of the four markers alone inside a code span", () => {
+    const html = renderMarkdown("`==x==` `[^1]` `![[Ideas]]`", NOTES);
+    expect(html).not.toContain("<mark");
+    expect(html).not.toContain("footnote");
+    expect(html).not.toContain("embed");
+    expect(text(html)).toContain("==x==");
+  });
+});
