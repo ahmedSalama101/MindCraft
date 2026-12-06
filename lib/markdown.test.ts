@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALLOWED_CLASSES, MATH_CLASS, MAX_BRACKETS_PER_PARSE, renderChunks, renderMarkdown, safeMathStyle, MAX_MATH_CANDIDATES } from "./markdown";
+import { ALLOWED_CLASSES, MATH_CLASS, MAX_BRACKETS_PER_PARSE, lexBlocks, renderChunks, renderMarkdown, safeMathStyle, MAX_MATH_CANDIDATES } from "./markdown";
 import type { Note } from "./notes";
 import { XSS_CORPUS } from "./xss-corpus";
 
@@ -185,5 +185,29 @@ describe("a note that is slow or hostile to parse", () => {
   it("keeps a small note in one chunk", () => {
     expect(renderChunks("a short note")).toEqual(["a short note"]);
     expect(renderChunks("")).toEqual([""]);
+  });
+});
+
+describe("lexBlocks on a note with a table, the shape that used to throw", () => {
+  // A table cell carries `header: true`, and the inline stripper used to read that boolean as a header
+  // row and call .map on it, so any note with a top-level table died with
+  // "rest.header.map is not a function". Nothing on main called lexBlocks yet, which is why it shipped.
+  const TABLE = "| a | b |\n| - | - |\n| 1 | 2 |\n\nbelow";
+
+  it("does not throw", () => {
+    expect(() => lexBlocks(TABLE)).not.toThrow();
+  });
+
+  it("returns the table token, with its header and rows as arrays of cells", () => {
+    const tokens = lexBlocks(TABLE) as unknown as { type?: string; header?: unknown; rows?: unknown[][] }[];
+    expect(tokens.map((t) => t.type)).toEqual(["table", "paragraph"]);
+    expect(Array.isArray(tokens[0].header)).toBe(true);
+    expect(Array.isArray(tokens[0].rows)).toBe(true);
+    expect(tokens[0].rows).toHaveLength(1);
+    expect(tokens[0].rows?.[0]).toHaveLength(2);
+  });
+
+  it("keeps block structure and leaves no inline token arrays anywhere in the tree", () => {
+    expect(JSON.stringify(lexBlocks(TABLE))).not.toContain('"tokens"');
   });
 });
