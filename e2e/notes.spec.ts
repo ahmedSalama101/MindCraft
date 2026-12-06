@@ -39,8 +39,8 @@ test.describe("notes", () => {
     await createNote(page);
     await page.getByPlaceholder(/Start writing/).fill(`# ${title}\n\nMy new note\n`);
     await waitForWorkspace(page, (w) => w.notes.some((n) => n.content.includes(title)), "the typed heading on the device");
-    await expect(noteRow(page, title), "typing the heading must name the note in the list").toBeVisible();
-    await expect(page.getByRole("main").getByText(title, { exact: true }), "the header must show the typed name").toBeVisible();
+    await expect(noteRow(page, title), "typing the full heading must name the note in the list").toBeVisible();
+    await expect(page.getByLabel("Note title"), "matching first heading replaces the title field").toHaveCount(0);
     expect((await readWorkspace(page)).notes.find((n) => n.content.includes(title))?.title).toBe(title);
   });
 

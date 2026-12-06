@@ -27,8 +27,8 @@ test.describe("phone layout", () => {
     // The sidebar, and with it the note list, is hidden while a note is open at this width.
     await newNote(page, title, `# ${title}\n\nattached from the phone menu\n`, { expectRow: false });
 
-    // Proof this test is exercising the phone path: no paperclip in the header at this width.
-    await expect(page.getByRole("button", { name: "Attach file", exact: true })).toHaveCount(0);
+    // The redesigned phone island exposes a direct attachment control as well as its menu.
+    await expect(page.getByRole("button", { name: "Attach file", exact: true })).toBeVisible();
 
     const text = "phone attachment bytes\n";
     const bytes = Buffer.from(text, "utf8");
@@ -56,7 +56,7 @@ test.describe("phone layout", () => {
     );
 
     // Back to the list (the only way to see it at this width), then reload.
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "Back to notes", exact: true }).click();
     await expect(noteRow(page, title)).toBeVisible();
     await reloadApp(page);
     await expect(noteRow(page, title)).toBeVisible();

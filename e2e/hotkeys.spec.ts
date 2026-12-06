@@ -1,5 +1,5 @@
 import { SETTINGS_SCHEMA_VERSION } from "../lib/settings";
-import { devices, expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { exportBackup, goToSection, importBackup, newNote, openApp, openNote, reloadApp, scriptDialogs, uniqueTitle } from "./helpers";
 
 /**
@@ -169,53 +169,5 @@ test.describe("a saved shortcut that is readable but not allowed", () => {
   });
 });
 
-const chords: [string, Record<string, string>, RegExp | null][] = [
-  ["the default", {}, null],
-  ["a two-token chord", { "palette.toggle": "Mod+Alt+P" }, /Alt Cmd\/Ctrl P/],
-  ["a three-token chord", { "palette.toggle": "Mod+Shift+Alt+P" }, /Shift Alt Cmd\/Ctrl P/],
-];
-
-for (const [label, device] of [["desktop", {}], ["phone", (({ defaultBrowserType: _d, ...rest }) => rest)(devices["Pixel 5"])]] as const) {
-  test.describe(`the header on ${label}`, () => {
-    test.use(device);
-    for (const [chordName, stored, titled] of chords) {
-      test(`with ${chordName}: nothing leaves the sidebar, nothing overlaps, and the chip is readable`, async ({ page }) => {
-        await openApp(page);
-        if (Object.keys(stored).length) await storeHotkeys(page, stored);
-        const chip = page.locator("aside kbd");
-        await expect(chip).toBeVisible();
-        if (titled) await expect(chip, "the full chord stays available").toHaveAttribute("title", titled);
-        const m = await page.evaluate(() => {
-          const rect = (el: Element) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; };
-          const buttons = ["AI", "Graph", "New"].map((n) => document.querySelector(`button[aria-label="${n}"]`) as HTMLElement);
-          // The sidebar is the ancestor that does not overflow: the header row inside it can, which is the defect.
-          const aside = buttons[2].closest("aside")!;
-          const main = document.querySelector("main");
-          const chipEl = document.querySelector("aside kbd") as HTMLElement;
-          return {
-            aside: rect(aside),
-            main: main ? rect(main) : null,
-            rects: buttons.map(rect),
-            chip: { text: chipEl.textContent ?? "", client: chipEl.clientWidth, scroll: chipEl.scrollWidth },
-            scrollWidth: document.documentElement.scrollWidth,
-            innerWidth: window.innerWidth,
-          };
-        });
-        for (const r of m.rects) {
-          expect(r.right, "no button goes past the sidebar's right edge").toBeLessThanOrEqual(m.aside.right + 0.5);
-          expect(r.left).toBeGreaterThanOrEqual(m.aside.left - 0.5);
-        }
-        if (m.main) for (const r of m.rects) expect(r.right <= m.main.left + 0.5 || r.left >= m.main.right, "no button sits over the main pane").toBe(true);
-        for (let a = 0; a < 3; a++) for (let b = a + 1; b < 3; b++) {
-          const x = m.rects[a], y = m.rects[b];
-          const overlap = x.left < y.right - 0.5 && y.left < x.right - 0.5 && x.top < y.bottom - 0.5 && y.top < x.bottom - 0.5;
-          expect(overlap, `buttons ${a} and ${b} do not overlap`).toBe(false);
-        }
-        if (titled === null) expect(m.chip.scroll, `the default label ${m.chip.text} is shown whole`).toBeLessThanOrEqual(m.chip.client);
-        else expect(m.chip.client, "a custom chord keeps a readable chip, not a stub").toBeGreaterThanOrEqual(64);
-        expect(m.chip.client, "the chip has a ceiling").toBeLessThanOrEqual(110);
-        expect(m.scrollWidth, "the page does not scroll sideways").toBeLessThanOrEqual(m.innerWidth);
-      });
-    }
-  });
-}
+// The redesign removed the shortcut chip buttons and their toolbar entirely.
+// The writing-island layout and interaction coverage lives in writing-island.spec.ts.

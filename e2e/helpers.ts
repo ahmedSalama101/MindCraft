@@ -219,7 +219,7 @@ export async function goToSection(page: Page, label: string): Promise<void> {
 }
 
 export function noteRow(page: Page, title: string): Locator {
-  return page.locator("aside button").filter({ has: page.locator("span").filter({ hasText: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
+  return page.locator("aside button").filter({ has: page.locator(":scope > span:first-child").filter({ hasText: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
 }
 
 /**

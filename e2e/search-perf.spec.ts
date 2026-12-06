@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, reloadApp } from "./helpers";
+import { goToSection, openApp, reloadApp, waitForWorkspace } from "./helpers";
 
 /** Search is fast enough to feel live while he types.
  *
@@ -28,6 +28,7 @@ const PREFIXES = ["w", "wo", "wor", "work", "workf", "meet", "note", "notes", "H
 test.describe("search speed", () => {
   test("a keystroke over 2000 notes stays well inside the budget", async ({ page }, testInfo) => {
     await openApp(page);
+    await waitForWorkspace(page, (w) => w.notes.length > 0, "the initial seed write before replacing the fixture");
 
     // Seed the workspace the way the app stores it, then reload so the app reads it as its own.
     await page.evaluate(
@@ -73,7 +74,7 @@ test.describe("search speed", () => {
     await search.fill("");
     // One warm-up pass, so the number reported is the steady-state cost a person typing actually pays.
     await search.fill("w");
-    await expect(page.getByText(`Note 0 about workflow`).first()).toBeVisible();
+    await expect(page.locator("aside button").filter({ has: page.getByText("Note 0 about workflow", { exact: true }) })).toBeVisible();
 
     const samples = await page.evaluate(async (queries: string[]) => {
       const input = document.querySelector('input[placeholder^="Search notes"]') as HTMLInputElement | null;
@@ -107,7 +108,7 @@ test.describe("search speed", () => {
     // A query that must match proves the measurement is a real search over the seeded workspace, not an
     // empty list rendering instantly.
     await search.fill("work");
-    await expect(page.getByText("Note 0 about workflow").first()).toBeVisible();
+    await expect(page.locator("aside button").filter({ has: page.getByText("Note 0 about workflow", { exact: true }) })).toBeVisible();
     await search.fill("Homew");
     await expect(page.getByText("Homework").first()).toBeVisible();
 

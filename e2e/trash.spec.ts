@@ -70,7 +70,7 @@ test.describe("trash", () => {
       (workspace) => workspace.notes.some((n) => n.id === id && n.deletedAt === undefined),
       "the restored note back in the live workspace",
     );
-    await page.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(noteRow(page, title)).toBeVisible();
     const body = await openNote(page, title);
     await expect(body).toHaveValue(content);
@@ -110,7 +110,7 @@ test.describe("trash", () => {
     await waitForWorkspace(page, (workspace) => !workspace.notes.some((n) => n.id === id), "the purged note gone from the device");
     await expect(page.getByText("The trash is empty. Deleted notes stay here until you empty it.")).toBeVisible();
 
-    await page.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(noteRow(page, title)).toHaveCount(0);
     await reloadApp(page);
     await expect(noteRow(page, title)).toHaveCount(0);
