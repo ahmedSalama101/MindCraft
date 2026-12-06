@@ -1,4 +1,5 @@
 import { linkTargets, norm, renameLinks } from "./links";
+import { indexableText } from "./index-text";
 import { NOTE_CONTENT_LIMIT } from "./limits";
 
 export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
@@ -37,10 +38,62 @@ export function editableTitle(title: string, content: string): string {
   return DEFAULT_TITLE.test(title) && content === `# ${title}\n\n` ? "" : title;
 }
 
+/** A note is seeded with its title as the first heading, and the editor's header owns the title. Read mode
+ *  therefore drops that one heading - the one whose text is the note's own name - and nothing else: a `#
+ *  Something` further down, or a first heading that names something else, is the user's text and stays. */
+export function stripTitleHeading(title: string, content: string): { body: string; removed: number } {
+  const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*\r?\n/.exec(content);
+  if (!m) return { body: content, removed: 0 };
+  if (norm(m[1]) !== norm(title)) return { body: content, removed: 0 };
+  const body = content.slice(m[0].length).replace(/^\s*\n/, "");
+  // The body is a suffix of the content, so what the cut took is the difference. A caller that maps an
+  // offset measured in the body back into the note adds this; recomputing it from the match above would be a
+  // second copy of the rule, and the two copies drift the first time the rule changes.
+  return { body, removed: content.length - body.length };
+}
+
+export function withoutTitleHeading(title: string, content: string): string {
+  return stripTitleHeading(title, content).body;
+}
+
+/** The direction a piece of text reads in, decided by its first strong character. A note titled in Arabic
+ *  puts its meta line under the title's own edge; without this the title sits at the right of the sheet and
+ *  its date sits at the left, which reads as two unrelated lines. */
+export function textDirection(s: string): "rtl" | "ltr" {
+  const rtl = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.exec(s);
+  const ltr = /[A-Za-z\u00C0-\u024F]/.exec(s);
+  if (!rtl) return "ltr";
+  if (!ltr) return "rtl";
+  return rtl.index < ltr.index ? "rtl" : "ltr";
+}
+
+export type TitleSurface = "list" | "read" | "edit";
+
+/** The title renders exactly once on screen, on whichever surface is showing it. Read mode drops the
+ *  heading that repeats the name, so the header carries it; edit mode shows the source, and a source whose
+ *  first line is the note's own name carries the title itself, so the header drops it there instead. One
+ *  predicate, both modes, so the two can never disagree about who owns the name. */
+export function titleInHeader(mode: TitleSurface, title: string, content: string): boolean {
+  if (mode !== "edit") return true;
+  return withoutTitleHeading(title, content) === content;
+}
+
+/** The other half of the same rule: does the body itself show the title? Only in edit mode, and only when
+ *  the source's first line is the note's own name. */
+export function titleInBody(mode: TitleSurface, title: string, content: string): boolean {
+  return mode === "edit" && withoutTitleHeading(title, content) !== content;
+}
+
 export function snippet(content: string, q: string, len = 90) {
+  // Cut from the indexable text, not the raw note: a snippet that quoted a `%%comment%%` would show what
+  // the note hides, and one that started inside the frontmatter block would show a property as body text.
+  // The mask keeps every offset, so the words a person sees are still the note's own.
+  content = indexableText(content);
   const i = content.toLowerCase().indexOf(q.toLowerCase());
   const start = Math.max(0, i - 25);
-  return (i < 0 ? content.slice(0, len) : content.slice(start, start + len)).replace(/\s+/g, " ");
+  // Trimmed, because the mask leaves spaces where a frontmatter block or a comment was, and a row that
+  // begins with a screenful of blank space says nothing about the note.
+  return (i < 0 ? content.slice(0, len) : content.slice(start, start + len)).replace(/\s+/g, " ").trim();
 }
 
 export const WELCOME: Omit<Note, "id" | "created" | "updated">[] = [
@@ -56,7 +109,7 @@ Your notes live **on this device**. They work offline and nothing is uploaded.
 - Link notes with double brackets: [[Ideas]] or [[Ideas|an alias]]
 - Open a note's **Links** panel to see backlinks
 - Check the **Graph** tab to see how your notes connect
-- Use the search tab to find anything
+- Use the search field to find anything
 
 ## Markdown
 - [x] Headings, lists, tasks

@@ -17,6 +17,8 @@ import { type OpenMenu, useRowMenu } from "./useRowMenu";
 export type NoteRowProps = {
   id: string;
   title: string;
+  /** One grey line of the note's own words, so a row can be recognised without opening it. */
+  preview?: string;
   selected: boolean;
   onOpen: (id: string) => void;
   /** Opens the row's menu. The row is the anchor and the element focus returns to. */
@@ -28,7 +30,7 @@ export type NoteRowProps = {
   onRender?: (id: string) => void;
 };
 
-export const NoteRow = memo(function NoteRow({ id, title, selected, onOpen, onMenu, menuOpen, onRender }: NoteRowProps) {
+export const NoteRow = memo(function NoteRow({ id, title, preview, selected, onOpen, onMenu, menuOpen, onRender }: NoteRowProps) {
   onRender?.(id);
   const { pressing, handlers, swallowClick } = useRowMenu(id, onMenu);
 
@@ -36,10 +38,11 @@ export const NoteRow = memo(function NoteRow({ id, title, selected, onOpen, onMe
     <button
       onClick={() => { if (swallowClick()) return; onOpen(id); }}
       {...handlers}
-      className={`block w-full select-none truncate rounded-md [-webkit-touch-callout:none] px-3 py-2.5 text-start text-[15px] active:bg-line ${selected ? "bg-line text-accent" : ""} ${menuOpen || pressing ? "note-row-pressing" : ""}`}
+      className={`block w-full select-none rounded-md [-webkit-touch-callout:none] px-3 py-2.5 text-start active:bg-line ${selected ? "bg-line" : ""} ${menuOpen || pressing ? "note-row-pressing" : ""}`}
       dir="auto"
     >
-      {title}
+      <span className={`block truncate text-[15px] ${selected ? "text-accent" : ""}`}>{title}</span>
+      {preview ? <span className="mt-0.5 block truncate text-xs text-dim">{preview}</span> : null}
     </button>
   );
 });

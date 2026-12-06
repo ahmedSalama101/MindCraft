@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Note } from "@/lib/notes";
+import { folderColor } from "@/lib/folders";
 import {
   GRAPH_DEFAULTS,
   type GraphNode,
@@ -35,9 +36,15 @@ export default function Graph({
   activeId,
   onOpen,
   depth = 0,
+  folderHues,
 }: {
   notes: Note[];
   activeId: string | null;
+  /** The folder colours the person set, exactly the map the list dot and the note's edge tab read.
+   *  A node is not given a colour of its own: a note in a folder takes the folder's hue from
+   *  `folderColor`, so changing a folder's colour changes its nodes at the same moment it changes its
+   *  dot. A note with no folder keeps the graph's own colouring (leaf, hub, open). */
+  folderHues?: Record<string, number>;
   onOpen: (id: string) => void;
   depth?: number;
 }) {
@@ -111,7 +118,7 @@ export default function Graph({
     // once per theme change rather than once per frame. Hard-coded hex here was a second palette: it did
     // not move when the theme did, and the violet it painted is not in the brand system at all.
     let themed: string | null = null;
-    let colours = { edge: "", node: "", leaf: "", active: "", label: "" };
+    let colours = { edge: "", node: "", leaf: "", active: "", label: "", bg: "" };
     const palette = () => {
       const key = document.documentElement.className;
       if (key === themed) return colours;
@@ -124,6 +131,7 @@ export default function Graph({
         leaf: rgb("--dim"),
         active: rgb("--accent"),
         label: rgb("--ink"),
+        bg: rgb("--bg"),
       };
       return colours;
     };
@@ -143,17 +151,19 @@ export default function Graph({
       ctx.stroke();
       // One path per colour: leaves, hubs, and the one note that is open. At 2,000 notes a call per node
       // was most of the frame.
-      const groups: [string, GraphNode[]][] = [
-        [c.leaf, []],
-        [c.node, []],
-        [c.active, []],
-      ];
+      // One bucket per colour, so a folder is one fill rather than one fill per node. A note inside a
+      // folder takes the folder's hue - the same value the list dot and the note's edge tab read - and a
+      // note with no folder keeps the graph's own colouring. The open note keeps its folder colour and is
+      // marked with a ring instead, so "which note am I in" never has to compete with "which folder".
+      const folderOf = new Map(notes.map((n) => [n.id, n.folder]));
+      const groups = new Map<string, GraphNode[]>();
       for (const n of nodes) {
-        const bucket = n.id === active ? groups[2] : n.deg ? groups[1] : groups[0];
-        bucket[1].push(n);
+        const folder = folderOf.get(n.id) ?? "";
+        const colour = folder ? folderColor(folder, folderHues) : n.deg ? c.node : c.leaf;
+        const bucket = groups.get(colour);
+        if (bucket) bucket.push(n); else groups.set(colour, [n]);
       }
       for (const [colour, group] of groups) {
-        if (!group.length) continue;
         ctx.fillStyle = colour;
         ctx.beginPath();
         for (const n of group) {
@@ -163,17 +173,41 @@ export default function Graph({
         }
         ctx.fill();
       }
+      const openNode = nodes.find((n) => n.id === active);
+      if (openNode) {
+        // The ring says "you are here" and nothing else, so it takes as little of the node as it can: 1.5px,
+        // sitting on the fill rather than 3px outside it with a gap. At 2.5px with a 3px offset the gold fill
+        // was a small disc inside a blue circle and the open note read blue, which is the opposite of what
+        // the folder colour is for.
+        ctx.strokeStyle = c.active;
+        ctx.lineWidth = 1.5 / v.zoom;
+        ctx.beginPath();
+        ctx.arc(openNode.x, openNode.y, 6 + Math.min(8, openNode.deg * 1.5) + 0.9 / v.zoom, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
       // A label is the expensive part of a frame and unreadable in a hairball: a large graph labels its
       // hubs and the note on screen, a small one labels everything. Zoomed far out, no label is legible.
       ctx.font = `${12 / v.zoom}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.fillStyle = c.label;
+      // A label sits outside the node, which puts it in the path of the edges: an edge crossing a title
+      // struck through the letters. A halo in the canvas colour masks the line under the text instead, and
+      // costs one extra stroke per label. It scales with the font so it stays a few pixels at any zoom.
+      ctx.strokeStyle = c.bg;
+      ctx.lineWidth = 3.5 / v.zoom;
+      ctx.lineJoin = "round";
+      ctx.miterLimit = 2;
       for (const n of nodes) {
         if (v.zoom < 0.45 && nodes.length > 150 && n.id !== active) continue;
         if (!labelled.has(n.id) && n.id !== active) continue;
         const r = 6 + Math.min(8, n.deg * 1.5);
-        ctx.fillText(n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title, n.x, n.y + r + 13 / v.zoom);
+        const text = n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title;
+        const ty = n.y + r + 13 / v.zoom;
+        ctx.strokeText(text, n.x, ty);
+        ctx.fillText(text, n.x, ty);
       }
+      ctx.lineWidth = 1;
     }
 
     const frame = () => {

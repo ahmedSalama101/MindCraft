@@ -1,4 +1,4 @@
-import { Marked, type Tokens, type TokenizerAndRendererExtension } from "marked";
+import { Marked, Renderer, type Tokens, type TokenizerAndRendererExtension } from "marked";
 import DOMPurify from "dompurify";
 import { Note, findByTitle } from "./notes";
 import { urlFor } from "./attachments";
@@ -6,6 +6,12 @@ import { linkAtStart } from "./links";
 import { classLanguage, isHighlightable, TOKEN_CLASSES } from "./highlight";
 import { renderMath } from "./math";
 import { beginRender, renderEmbed } from "./embed";
+import { parseFrontmatter, renderProperties } from "./frontmatter";
+import { maskComments } from "./comments";
+import { parseCalloutHeader, renderCallout, type CalloutHeader } from "./callouts";
+import { createFootnoteState, footnoteEntry, renderFootnoteList, renderFootnoteRef, type FootnoteState } from "./footnotes";
+import { ANCHOR_ID, BLOCK_NAME, blockId, headingIdFactory } from "./anchors";
+import { taskLabel } from "./tasks";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
@@ -148,9 +154,178 @@ const mathBlock: TokenizerAndRendererExtension = {
   },
 };
 
+/** One render's own state: the footnotes it collected and the heading ids it has handed out. It is
+ *  replaced at the start of every `renderMarkdown` call and put back afterwards, because an embed renders
+ *  its target through this same module and must not number its footnotes in the host's list. */
+type RenderState = { footnotes: FootnoteState; headingId: (text: string) => string };
+let state: RenderState | null = null;
+const renderState = (): RenderState =>
+  (state ??= { footnotes: createFootnoteState(), headingId: headingIdFactory() });
+
+/** The `data-task` offsets this render is handing out, in the order the checkboxes will be drawn, and
+ *  whether a box may be ticked at all. Both belong to one `renderMarkdown` call and are put back
+ *  afterwards for the same reason `state` is: an embed renders its target through this module. */
+let taskQueue: number[] | null = null;
+let tasksLive = false;
+
+/** The offset of every task item's `[`, in the note it is being rendered from.
+ *
+ *  A ticked box has to write back to the three characters it came from, and marked gives no positions, so
+ *  they are recovered here: a token's `raw` is a contiguous slice of its parent's `raw`, in order, which
+ *  places every list item exactly. Only the containers that can hold a list item are walked, so a long note
+ *  pays for its lists rather than for every inline token it has. */
+const TASK_CONTAINERS = new Set(["list", "list_item", "blockquote"]);
+
+function taskOffsets(tokens: Tokens.Generic[], text: string, base: number): number[] {
+  const found: number[] = [];
+  const walk = (list: Tokens.Generic[], parentRaw: string, parentStart: number) => {
+    let cursor = 0;
+    for (const t of list) {
+      const raw = typeof t.raw === "string" ? t.raw : "";
+      const hit = raw ? parentRaw.indexOf(raw, cursor) : -1;
+      const at = hit < 0 ? cursor : hit;
+      cursor = at + raw.length;
+      const start = parentStart + at;
+      if (t.type === "list_item" && t.task) {
+        // The first `[` in a task item is its checkbox: the marker comes before any content.
+        const bracket = raw.indexOf("[");
+        if (bracket >= 0) found.push(base + start + bracket);
+      }
+      const kids = (t.items ?? t.tokens) as Tokens.Generic[] | undefined;
+      if (Array.isArray(kids) && TASK_CONTAINERS.has(t.type)) walk(kids, raw, start);
+    }
+  };
+  walk(tokens, text, 0);
+  return found;
+}
+
+/** `> [!type] Title` and its body.
+ *
+ *  Read before markdown reads the blockquote, because the first line decides whether this is a callout at
+ *  all. The body is lexed again as markdown, so a list, a fence or a callout inside a callout works, and
+ *  the callout ends where the run of `>` lines ends, which is where the blockquote would have ended. */
+const callout: TokenizerAndRendererExtension = {
+  name: "callout",
+  level: "block",
+  tokenizer(src) {
+    // Read line by line rather than splitting `src`: this tokenizer is asked at every block start with
+    // everything that is left of the note, and splitting 760,000 characters there once per block is the
+    // quadratic cost the renderer's other scanners were already written to avoid.
+    const firstEnd = src.indexOf("\n");
+    const first = /^[ \t]{0,3}>[ \t]?(.*)$/.exec(src.slice(0, firstEnd < 0 ? src.length : firstEnd));
+    if (!first) return;
+    const header = parseCalloutHeader(first[1]);
+    if (!header) return;
+    const body: string[] = [];
+    let at = firstEnd < 0 ? src.length : firstEnd + 1;
+    while (at < src.length) {
+      const nl = src.indexOf("\n", at);
+      const quoted = /^[ \t]{0,3}>[ \t]?(.*)$/.exec(src.slice(at, nl < 0 ? src.length : nl));
+      if (!quoted) break;
+      body.push(quoted[1]);
+      at = nl < 0 ? src.length : nl + 1;
+    }
+    return { type: "callout", raw: src.slice(0, at), header, tokens: this.lexer.blockTokens(body.join("\n")) };
+  },
+  renderer(t) {
+    const tok = t as unknown as { header: CalloutHeader; tokens: Tokens.Generic[] };
+    return renderCallout(tok.header, this.parser.parse(tok.tokens)) + "\n";
+  },
+};
+
+/** `[^label]: the note` — the definition half of a footnote. It draws nothing where it is written: the
+ *  text belongs in the list at the end of the note, and leaving it in place is what made it render as its
+ *  own paragraph. */
+const footnoteDef: TokenizerAndRendererExtension = {
+  name: "footnoteDef",
+  level: "block",
+  tokenizer(src) {
+    const m = /^\[\^([^\]\n]{1,64})\]:[ \t]*([^\n]*)(?:\n|$)/.exec(src);
+    if (!m) return;
+    let at = m[0].length;
+    let text = m[2];
+    // A definition continues on the lines indented under it, which is how a long footnote is written.
+    while (at < src.length) {
+      const nl = src.indexOf("\n", at);
+      const line = src.slice(at, nl < 0 ? src.length : nl);
+      if (!/^[ \t]{2,}\S/.test(line)) break;
+      // Joined with a space: a wrapped footnote is one sentence, and `breaks: true` would turn the join
+      // into a <br> in the middle of it.
+      text += " " + line.trim();
+      at = nl < 0 ? src.length : nl + 1;
+    }
+    return { type: "footnoteDef", raw: src.slice(0, at), label: m[1].trim(), tokens: this.lexer.inlineTokens(text) };
+  },
+  renderer(t) {
+    const tok = t as unknown as { label: string; tokens: Tokens.Generic[] };
+    footnoteEntry(renderState().footnotes, tok.label).html = this.parser.parseInline(tok.tokens);
+    return "";
+  },
+};
+
 const md = new Marked({ gfm: true, breaks: true, async: false });
 md.use({
-  extensions: [mathBlock, mathInline, {
+  extensions: [mathBlock, callout, footnoteDef, mathInline, {
+    name: "footnoteRef", level: "inline",
+    start(src: string) { const at = src.indexOf("[^"); return at < 0 ? undefined : at; },
+    tokenizer(src: string) {
+      const m = /^\[\^([^\]\n]{1,64})\]/.exec(src);
+      if (!m) return;
+      return { type: "footnoteRef", raw: m[0], label: m[1].trim() };
+    },
+    renderer(t) {
+      const tok = t as unknown as { label: string };
+      return renderFootnoteRef(renderState().footnotes, tok.label);
+    },
+  }, {
+    name: "highlight", level: "inline",
+    // `a == b` is a comparison, not a highlight: the markers may not touch a space or another `=`.
+    start(src: string) { const at = src.indexOf("=="); return at < 0 ? undefined : at; },
+    tokenizer(src: string) {
+      const m = /^==(?![\s=])([^=\n]+?)(?<![\s=])==(?![\w=])/.exec(src);
+      if (!m) return;
+      return { type: "highlight", raw: m[0], tokens: this.lexer.inlineTokens(m[1]) };
+    },
+    renderer(t) {
+      const tok = t as unknown as { tokens: Tokens.Generic[] };
+      return `<mark>${this.parser.parseInline(tok.tokens)}</mark>`;
+    },
+  }, {
+    name: "blockRef", level: "inline",
+    start(src: string) { const at = src.indexOf("(("); return at < 0 ? undefined : at; },
+    tokenizer(src: string) {
+      const m = /^\(\(([^()\n]{1,64})\)\)/.exec(src);
+      if (!m) return;
+      const name = m[1].trim();
+      if (!BLOCK_NAME.test(name)) return;
+      return { type: "blockRef", raw: m[0], name };
+    },
+    renderer(t) {
+      const tok = t as unknown as { name: string };
+      // The label is the name that was written, not the text it points at: the referenced line may be a
+      // thousand characters away, and a link that silently quotes it would read as prose nobody wrote.
+      return `<a class="block-ref" href="#${blockId(tok.name)}">${esc(tok.name)}</a>`;
+    },
+  }, {
+    name: "blockAnchor", level: "inline",
+    start(src: string) { const at = src.indexOf("^"); return at < 0 ? undefined : at; },
+    tokenizer(src: string, tokens: Tokens.Generic[]) {
+      const m = /^\^([\p{L}\p{N}_-]{1,64})(?=[ \t]*(?:\n|$))/u.exec(src);
+      if (!m) return;
+      // `2^10` is a number, not an anchor: the marker has to begin its line or follow a space, which is
+      // what the token before it says. Without this, any superscript at the end of a line became an id.
+      const prev = tokens.at(-1);
+      const before = prev && prev.type === "text" ? String(prev.raw ?? "") : "";
+      // Either this is the first thing on the line, or the marker follows a space. `2^10` is a number and
+      // stays text; `note ^abc` is an anchor.
+      if (before && !/(?:^|\s)$/.test(before)) return;
+      return { type: "blockAnchor", raw: m[0], name: m[1] };
+    },
+    renderer(t) {
+      const tok = t as unknown as { name: string };
+      return `<span class="block-anchor" id="${blockId(tok.name)}"></span>`;
+    },
+  }, {
     name: "wikilink", level: "inline",
     // start() is a hint, not the reader: the anchored linkAtStart match decides where a link begins, and
     // marked tries an inline extension at every position before its own escape rule. ADR-0022 Amendment 1
@@ -168,18 +343,50 @@ md.use({
       // the cycle stack, the depth cap and the character budget.
       if (tok.embed) return renderEmbed(tok, ctx, renderMarkdown);
       const ok = !!findByTitle(ctx, tok.target);
-      return `<span class="wikilink${ok ? "" : " missing"}" role="link" tabindex="0" data-wiki="${esc(tok.target)}">${esc(tok.label)}</span>`;
+      // The heading is carried beside the target, not folded into it: `data-wiki` is what the click handler
+      // opens, and a target with `#section` glued on is a note that does not exist. The reader that scrolls
+      // to the section (Editor's read container) reads the second attribute.
+      const heading = tok.heading ? ` data-wiki-heading="${esc(tok.heading)}"` : "";
+      return `<span class="wikilink${ok ? "" : " missing"}" role="link" tabindex="0" data-wiki="${esc(tok.target)}"${heading}>${esc(tok.label)}</span>`;
     },
   }],
   renderer: {
+    /** A task item, with the words of the task as its checkbox's accessible name.
+     *
+     *  The box is drawn by `checkbox` before the item's text is parsed, so the name is added here, where the
+     *  item is in hand: the label comes from the item's own text rather than from the rendered html, so a
+     *  nested list's words cannot end up in the parent's name. */
+    listitem(t: Tokens.ListItem) {
+      const html = Renderer.prototype.listitem.call(this, t);
+      if (!t.task) return html;
+      const label = taskLabel(t.text ?? "");
+      return label ? html.replace("<input", `<input aria-label="${esc(label)}"`) : html;
+    },
+    /** A task checkbox, with the offset of its own marker when this render asked for tickable ones.
+     *
+     *  The offset is taken from the queue `taskOffsets` filled, in the order the boxes are drawn, so a
+     *  checkbox never has to be matched back to a line by its text. Without a live render there is no queue
+     *  and the box is drawn the way it always was: `disabled`, with no offset on it. */
+    checkbox(t: { checked?: boolean }) {
+      const at = taskQueue && taskQueue.length ? taskQueue.shift() : null;
+      const checked = t.checked ? ` checked=""` : "";
+      if (at === null || at === undefined) return `<input${checked} disabled="" type="checkbox">`;
+      return `<input${checked} type="checkbox" data-task="${at}">`;
+    },
     html(t: Tokens.HTML | Tokens.Tag) { return esc(t.text); },
+    heading(t: Tokens.Heading) {
+      // The id is what `[[Note#Heading]]` and a block reference jump to, so it comes from the one slug
+      // function in lib/anchors.ts. A repeated heading gets a counter rather than a duplicate id.
+      const id = renderState().headingId(t.text ?? "");
+      return `<h${t.depth} id="${esc(id)}">${this.parser.parseInline(t.tokens)}</h${t.depth}>\n`;
+    },
     code(t: Tokens.Code) {
+      const lang = classLanguage(t.lang || "");
       // The block leaves here as escaped text with the language it asked for. Colouring happens after the
       // note has painted (lib/highlight-hydrate.ts), so opening a code-heavy note never waits for a
       // grammar; the editor's textarea is never involved either way.
-      const lang = classLanguage(t.lang || "");
-      const state = isHighlightable(lang) ? "pending" : "settled";
-      return `<pre data-hl="${state}"><code${lang ? ` class="language-${lang}"` : ""}>${esc(t.text.replace(/\n$/, ""))}</code></pre>\n`;
+      const hl = isHighlightable(lang) ? "pending" : "settled";
+      return `<pre data-hl="${hl}"><code${lang ? ` class="language-${lang}"` : ""}>${esc(t.text.replace(/\n$/, ""))}</code></pre>\n`;
     },
     image(t: Tokens.Image) {
       const src = t.href || "";
@@ -213,8 +420,19 @@ export const ALLOWED_CLASSES = [
   // embed was refused or not written.
   "embed", "embed-caption", "embed-body", "embed-note",
   "embed-missing", "embed-circular", "embed-refused",
+  // The Obsidian-parity blocks (ADR-0026): a callout's box, its title and its body, the properties block
+  // a note's frontmatter is drawn as, the footnote list, and the anchors a link can land on.
+  "callout", "callout-title", "callout-body",
+  "properties", "property", "property-key", "property-value", "property-item", "property-empty",
+  "footnotes", "footnote-ref", "footnote-item", "footnote-back", "footnote-missing",
+  "block-anchor", "block-ref",
   ...TOKEN_CLASSES,
 ];
+
+/** A callout's type is part of its class (`callout-note`), and a note may name a type this build has never
+ *  seen, so the type half is allowed by shape. The prefix is what keeps the pattern from matching anything
+ *  but a callout. */
+export const CALLOUT_CLASS = /^callout-[a-z][a-z0-9-]{0,23}$/;
 
 /** KaTeX names its own internals (`mfrac`, `vlist-t2`, `reset-size6`, …). Inside a formula those are the
  *  library's vocabulary and there are far too many to list, so they are allowed by shape, and only inside
@@ -232,10 +450,13 @@ export const MATH_STYLE_PROPS = new Set([
 ]);
 
 const STYLE_VALUE = /^[#%.,+\-\w\s()]+$/;
+const STYLE_VALUE_REFUSED = /url|expression|javascript|import|var\(|attr\(|\\/i;
 
-/** A KaTeX style value, or null. A single declaration that is not on the list drops the whole attribute,
- *  which is the safe direction: a formula loses some spacing, never a property nobody reviewed. */
-export function safeMathStyle(value: string): string | null {
+/** A style value as a declaration list, or null. One declaration that is not on the caller's list drops the
+ *  whole attribute, which is the safe direction: a formula loses some spacing and a diagram loses some
+ *  colour, never a property nobody reviewed. Both callers below share this, so a value one of them refuses
+ *  cannot get in through the other. */
+function safeStyle(value: string, props: ReadonlySet<string>): string | null {
   const kept: string[] = [];
   for (const declaration of value.split(";")) {
     const text = declaration.trim();
@@ -244,26 +465,72 @@ export function safeMathStyle(value: string): string | null {
     if (colon < 0) return null;
     const prop = text.slice(0, colon).trim().toLowerCase();
     const val = text.slice(colon + 1).trim();
-    if (!MATH_STYLE_PROPS.has(prop)) return null;
+    if (!props.has(prop)) return null;
     if (!STYLE_VALUE.test(val)) return null;
-    if (/url|expression|javascript|import|var\(|attr\(|\\/i.test(val)) return null;
+    if (STYLE_VALUE_REFUSED.test(val)) return null;
     kept.push(`${prop}:${val}`);
   }
   return kept.length ? kept.join(";") : null;
 }
 
+/** A KaTeX style value, or null. */
+export function safeMathStyle(value: string): string | null {
+  return safeStyle(value, MATH_STYLE_PROPS);
+}
+
+/** A diagram is drawn by a library, and everything that makes it a diagram rather than a pile of shapes is
+ *  in the attributes the hook below would otherwise strip: the classes that say what a shape is, the inline
+ *  styles that colour and size it, the ids an arrowhead is referenced by, and the aria-* that tells a
+ *  reader what it means. Mermaid sanitises its finished SVG with `DOMPurify.sanitize`, and in this app that
+ *  call lands on this same instance (mermaid's core build imports dompurify as an external and Next
+ *  resolves it to this copy), so the hook runs over every element of the diagram.
+ *
+ *  Inside an `<svg>`, and only there, the bargain is the one the hook already makes with KaTeX inside
+ *  `.math`: the library's own vocabulary is kept by shape instead of by name. This cannot widen what a note
+ *  may carry. A note's raw HTML is escaped as text by the renderer, and `svg` is on the forbidden list, so
+ *  the only SVG this instance ever sanitises is one a diagram library built and then asked to have cleaned.
+ */
+export const DIAGRAM_CLASS = /^[A-Za-z][A-Za-z0-9_-]{0,40}$/;
+
+/** A diagram names its own parts so it can point at them: `marker-end="url(#id)"` is how an arrow gets its
+ *  head. Mermaid builds those ids from its own diagram id and its counters, so they are long, dotted and
+ *  dashed, and they are the only ids an SVG needs. */
+export const DIAGRAM_ID = /^[A-Za-z][A-Za-z0-9_.:-]{0,80}$/;
+
+/** The CSS properties a diagram sets inline: a shape's fill and stroke, a label's font and alignment, and
+ *  the sizing mermaid puts on the root. Reviewed, like `ALLOWED_CLASSES`, and separate from KaTeX's list
+ *  because the two vocabularies do not overlap: a formula never sets `fill`, a diagram never sets
+ *  `vertical-align`. */
+export const DIAGRAM_STYLE_PROPS = new Set([
+  "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
+  "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+  "color", "opacity", "paint-order", "shape-rendering",
+  "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align",
+  "text-anchor", "dominant-baseline", "white-space", "word-break", "overflow-wrap",
+  "display", "visibility", "overflow", "width", "height", "min-width", "max-width", "padding", "margin",
+]);
+
+/** A diagram's inline style, or null. Same value check as a formula's, so `url(`, `expression` and a
+ *  backslash are refused in both, over the diagram's own property list. */
+export function safeDiagramStyle(value: string): string | null {
+  return safeStyle(value, DIAGRAM_STYLE_PROPS);
+}
+
 const LANGUAGE_CLASS = /^language-[\w-]{1,30}$/;
 
-const TAGS = ["div", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "em", "strong", "del", "a", "span", "table", "thead", "tbody", "tr", "th", "td", "input", "img"];
+const TAGS = ["div", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "em", "strong", "del", "mark", "sup", "details", "summary", "a", "span", "table", "thead", "tbody", "tr", "th", "td", "input", "img"];
 // `style` and the two aria attributes are here for one element only, the formula wrapper and KaTeX's own
 // spans inside it; the hook below removes them everywhere else. `dir` is here for the embed elements, and
-// the hook is what keeps it there.
-const ATTRS = ["href", "title", "class", "data-wiki", "type", "checked", "disabled", "align", "start", "role", "tabindex", "src", "alt", "download", "style", "aria-label", "aria-hidden", "dir"];
+// the hook is what keeps it there. `id` is here for the anchors a link lands on (a heading, a block
+// reference, a footnote), and the hook is what keeps it to those.
+const ATTRS = ["href", "title", "class", "data-wiki", "id", "open", "type", "checked", "disabled", "align", "start", "role", "tabindex", "src", "alt", "download", "style", "aria-label", "aria-hidden", "dir"];
 
 /** The only elements that may carry `dir`: the embed box, its caption, its body and the line the app writes
  *  itself (a refusal, or "not written yet"). `dir` is what lets an Arabic note embedded in an English one
  *  read in its own direction, and nothing else in a rendered note has a reason to set one. */
 const DIR_OK = /^(embed|embed-caption|embed-body|embed-note)$/;
+
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 let hooked = false;
 function hook() {
@@ -276,12 +543,18 @@ function hook() {
     // walking up the tree for every one of them is what a 760,000-character note pays for.
     let inMathCache: boolean | null = null;
     const inMath = () => (inMathCache ??= el.closest(".math") !== null);
+    // A diagram's elements are in the SVG namespace, and a label inside one is XHTML inside a
+    // <foreignObject>, so the namespace alone does not cover the labels: walk up when it is not an SVG
+    // element. Cached per element for the same reason as inMath().
+    let inSvgCache: boolean | null = null;
+    const inSvg = () => (inSvgCache ??= el.namespaceURI === SVG_NS || el.closest("svg") !== null);
     if (el.hasAttribute("class")) {
-      const keep = (el.getAttribute("class") || "").split(/\s+/).filter((c) => ALLOWED_CLASSES.includes(c) || LANGUAGE_CLASS.test(c) || (inMath() && MATH_CLASS.test(c)));
+      const keep = (el.getAttribute("class") || "").split(/\s+/).filter((c) => ALLOWED_CLASSES.includes(c) || LANGUAGE_CLASS.test(c) || CALLOUT_CLASS.test(c) || (inMath() && MATH_CLASS.test(c)) || (inSvg() && DIAGRAM_CLASS.test(c)));
       keep.length ? el.setAttribute("class", keep.join(" ")) : el.removeAttribute("class");
     }
     if (el.hasAttribute("style")) {
-      const safe = inMath() ? safeMathStyle(el.getAttribute("style") || "") : null;
+      const raw = el.getAttribute("style") || "";
+      const safe = inMath() ? safeMathStyle(raw) : inSvg() ? safeDiagramStyle(raw) : null;
       if (safe) el.setAttribute("style", safe); else el.removeAttribute("style");
     }
     if (tag === "IMG") {
@@ -293,6 +566,9 @@ function hook() {
     if (tag === "A") {
       const href = el.getAttribute("href") || "";
       if (!href) { el.replaceWith(...Array.from(el.childNodes)); return; }
+      // A jump inside the note itself: a footnote's reference or a block reference. It is not a link out,
+      // so it opens nothing new and needs no rel.
+      if (href.startsWith("#")) return;
       if (/^blob:/i.test(href)) {
         if (!el.hasAttribute("download")) el.setAttribute("download", "");
         return;
@@ -304,7 +580,26 @@ function hook() {
       // DOMPurify drops `type` before this hook runs, so decide by where an input can come from: raw
       // HTML in a note is escaped as text by the renderer, so the only input left is a task checkbox.
       el.setAttribute("type", "checkbox");
-      el.setAttribute("disabled", "");
+      // A box is tickable only where a click can be written back: a live render, on a box that carries the
+      // offset of its marker, outside an embed (whose marker belongs to another note - ADR-0022). Every
+      // other box stays disabled, because a box that looks live and does nothing is worse than an honest
+      // disabled one.
+      const live = tasksLive && el.hasAttribute("data-task") && el.closest(".embed") === null;
+      if (live) el.removeAttribute("disabled");
+      else el.setAttribute("disabled", "");
+    }
+    // An id is an anchor a link lands on. Only the elements this renderer gives one may keep it, and only
+    // in the shape it produces, so a note cannot name an id the app's own markup already uses.
+    if (el.hasAttribute("id")) {
+      const id = el.getAttribute("id") || "";
+      const anchorable =
+        /^H[1-6]$/.test(tag) ||
+        (tag === "SPAN" && el.classList.contains("block-anchor")) ||
+        (tag === "SUP" && el.classList.contains("footnote-ref")) ||
+        (tag === "LI" && el.classList.contains("footnote-item"));
+      // A diagram's ids are how it points at itself (see DIAGRAM_ID); they are kept by shape, inside an
+      // <svg> only, which is a path a note's own markup cannot reach.
+      if (!((anchorable && ANCHOR_ID.test(id)) || (inSvg() && DIAGRAM_ID.test(id)))) el.removeAttribute("id");
     }
     // `dir` is allowed through only for the embed elements that need it (see DIR_OK), so a direction
     // cannot be set on anything else in a note.
@@ -313,9 +608,12 @@ function hook() {
     // pending LaTeX survive; every other one is removed.
     const isMathSpan = tag === "SPAN" && el.classList.contains("math");
     const keepData = (name: string) =>
-      (tag === "SPAN" && name === "data-wiki" && el.classList.contains("wikilink")) ||
+      inSvg() ||
+      (tag === "INPUT" && name === "data-task") ||
+      (tag === "SPAN" && (name === "data-wiki" || name === "data-wiki-heading") && el.classList.contains("wikilink")) ||
       (isMathSpan && (name === "data-tex" || name === "data-display")) ||
-      (tag === "PRE" && name === "data-hl");
+      (tag === "PRE" && name === "data-hl") ||
+      (tag === "DIV" && name === "data-callout" && el.classList.contains("callout"));
     for (const name of el.getAttributeNames()) {
       if (name.startsWith("data-") && !keepData(name)) {
         el.removeAttribute(name);
@@ -325,16 +623,21 @@ function hook() {
     const isMath = tag === "SPAN" && el.classList.contains("math");
     if (!isWiki && !isMath) {
       el.removeAttribute("data-wiki");
-      el.removeAttribute("role");
+      // A diagram's shapes are announced through role and aria-*. `tabindex` stays out even there: a
+      // focusable node inside a rendered note is an interaction surface this change does not open.
+      if (!inSvg()) el.removeAttribute("role");
       el.removeAttribute("tabindex");
     }
     // The formula's own label is what a screen reader reads; the glyphs KaTeX draws beside it are hidden
     // from it. Both attributes only survive inside the wrapper this renderer produced.
     for (const name of el.getAttributeNames()) {
       if (!name.toLowerCase().startsWith("aria-")) continue;
-      const keepLabel = name === "aria-label" && isMath;
+      // An input has no text of its own, so its label is the only name a reader can announce: a task
+      // checkbox carries the words of its task. Nothing else outside a formula may set one.
+      const keepLabel = name === "aria-label" && (isMath || tag === "INPUT");
       const keepHidden = name === "aria-hidden" && inMath();
-      if (!keepLabel && !keepHidden) el.removeAttribute(name);
+      // Inside a diagram every aria-* is the library describing one of its own shapes.
+      if (!keepLabel && !keepHidden && !inSvg()) el.removeAttribute(name);
     }
   });
 }
@@ -437,30 +740,65 @@ export const lexBlocks = (src: string) => {
   return (md.lexer(src) as Tokens.Generic[]).map(stripInline);
 };
 
-export function renderMarkdown(content: string, notes: Note[]): string {
+export type RenderOptions = {
+  /** Where this content starts in the note it was cut from, for a note drawn in parts: `data-task` carries
+   *  an offset into the whole note, and a chunk that numbered from its own first character would point at
+   *  the wrong marker. */
+  charOffset?: number;
+  /** `live` lets a task checkbox be ticked. Only the note's own reader asks for it, because only there is a
+   *  handler that writes the marker back; an AI answer, an embed and every other render get `inert`, which
+   *  is also the default. */
+  tasks?: "live" | "inert";
+};
+
+export function renderMarkdown(content: string, notes: Note[], options: RenderOptions = {}): string {
   hook();
   ctx = notes;
   // An embed renders its target through this same function, so the outermost call is where a render pass
   // begins: the cycle stack and the character budget in lib/embed.ts belong to it, and the nested calls
   // share them. The output is still a pure function of (text, notes) - the pass is reset on every call.
   const end = beginRender(content);
-  // `mathOff` is module state the tokenizers read while parsing, and a nested render happens in the middle
-  // of the parent's parse: without this, an embed of a dollar-heavy note would switch math off for the rest
-  // of the note around it.
+  // `mathOff`, `state` and the footnote list are module state the tokenizers and renderers read while
+  // parsing, and a nested render happens in the middle of the parent's parse: without this, an embed of a
+  // dollar-heavy note would switch math off for the rest of the note around it, and an embedded note's
+  // footnotes would land in the host's list.
   const outerMathOff = mathOff;
+  const outerState = state;
+  const outerQueue = taskQueue;
+  const outerLive = tasksLive;
   try {
-    mathOff = tooManyDollars(content);
-    const html = md.parse(content) as string;
-    return DOMPurify.sanitize(html, {
+    // The frontmatter block is the note's properties, not its body. It is drawn as a block of its own and
+    // never parsed as prose: a `---` under a line of text is a setext heading, which is how `title: Hi`
+    // used to come out as an <h2>. Comments are blanked rather than removed so every offset in the text
+    // that is parsed is still the offset of the same character in the note.
+    const front = parseFrontmatter(content);
+    const text = maskComments(front ? front.body : content);
+    mathOff = tooManyDollars(text);
+    state = { footnotes: createFootnoteState(), headingId: headingIdFactory() };
+    // Lexed once and parsed from those tokens rather than through `md.parse`, because the task offsets
+    // have to be attached to the very tokens the renderer will see. The output is identical: marked's own
+    // `parse` is `parser.parse(lexer(src))`.
+    const tokens = md.lexer(text) as Tokens.Generic[];
+    tasksLive = options.tasks === "live";
+    taskQueue = tasksLive ? taskOffsets(tokens, text, (options.charOffset ?? 0) + (front ? front.bodyStart : 0)) : null;
+    const html = md.parser(tokens) as string;
+    const out = (front && front.properties.length ? renderProperties(front.properties) : "") + html + renderFootnoteList(state.footnotes);
+    return DOMPurify.sanitize(out, {
       ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: true, ALLOW_ARIA_ATTR: true,
-      // `dir` is a value attribute, not a URL, but DOMPurify checks every allowed attribute's value against
-      // ALLOWED_URI_REGEXP and would drop "auto". Naming it here is what lets it through; the hook below is
-      // what keeps it on the three embed elements and nowhere else.
-      ADD_URI_SAFE_ATTR: ["dir"],
-      ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|blob:)/i, FORBID_ATTR: ["id", "name"], FORBID_TAGS: ["style", "script", "form", "iframe", "svg", "math"],
+      // DOMPurify checks every allowed attribute's value against ALLOWED_URI_REGEXP unless the attribute is
+      // on this list. That check is right for a URL and wrong for an enumerated value: it is what dropped
+      // `align="left"` (losing table alignment) and `start="3"` (an ordered list restarting at 1). Every
+      // attribute the renderer emits that is not a URL belongs here, and the URL attributes stay checked.
+      ADD_URI_SAFE_ATTR: ["dir", "align", "start", "tabindex", "open"],
+      // `#` is a jump inside the note (a footnote, a block reference), not a scheme: a fragment link
+      // cannot leave the page or run anything.
+      ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|blob:|#)/i, FORBID_ATTR: ["name"], FORBID_TAGS: ["style", "script", "form", "iframe", "svg", "math"],
     });
   } finally {
     mathOff = outerMathOff;
+    state = outerState;
+    taskQueue = outerQueue;
+    tasksLive = outerLive;
     end();
   }
 }

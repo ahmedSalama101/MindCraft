@@ -39,6 +39,11 @@ export type Settings = {
   mono: MonoChoice;
   /** Command id -> binding, for the bindings the person changed. Anything absent keeps its default. */
   hotkeys: Record<string, string>;
+  /** Folder name -> hue (0-359), for the folders whose colour the person set. Anything absent derives its
+   *  hue from the folder's name, so a folder is never uncoloured and this map stays empty until someone
+   *  changes something. It lives in settings rather than in the notebook because settings already travel
+   *  in the backup, so a colour survives export and import without changing the backup format. */
+  folderHues: Record<string, number>;
   editor: {
     mode: "edit" | "read";
     spellcheck: boolean;
@@ -64,6 +69,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lineWidth: 720,
   mono: "system",
   hotkeys: {},
+  folderHues: {},
   editor: {
     mode: "edit",
     spellcheck: true,
@@ -165,12 +171,29 @@ export function validateSettings(raw: unknown): ValidatedSettings {
   const defaults = DEFAULT_SETTINGS;
   if (!isObject(raw)) {
     if (raw !== undefined && raw !== null) problems.push({ field: "settings", message: "was not a settings record, so the defaults are being used" });
-    return { settings: { ...defaults, hotkeys: {}, editor: { ...defaults.editor }, features: { ...defaults.features } }, problems };
+    return { settings: { ...defaults, hotkeys: {}, folderHues: {}, editor: { ...defaults.editor }, features: { ...defaults.features } }, problems };
   }
 
-  const known = new Set(["schemaVersion", "rev", "theme", "accentHue", "uiFontSize", "editorFontSize", "lineWidth", "mono", "hotkeys", "editor", "features"]);
+  const known = new Set(["schemaVersion", "rev", "theme", "accentHue", "uiFontSize", "editorFontSize", "lineWidth", "mono", "hotkeys", "folderHues", "editor", "features"]);
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) problems.push({ field: key, message: "is not a preference this version knows, so it was dropped" });
+  }
+
+  // A colour the person set for a folder. An entry that is not a hue is dropped and said out loud, and the
+  // folder falls back to the colour its name gives it, which is what it had before this map existed.
+  const folderHues: Record<string, number> = {};
+  if (raw.folderHues !== undefined) {
+    if (!isObject(raw.folderHues)) {
+      problems.push({ field: "folderHues", message: "was not a set of folder colours, so every folder keeps the colour its name gives it" });
+    } else {
+      for (const [name, hue] of Object.entries(raw.folderHues)) {
+        if (typeof hue !== "number" || !Number.isFinite(hue) || hue < 0 || hue > 359) {
+          problems.push({ field: `folderHues.${name}`, message: "was not a colour this version understands, so that folder keeps the colour its name gives it" });
+          continue;
+        }
+        folderHues[name] = Math.round(hue);
+      }
+    }
   }
 
   const editorRaw = isObject(raw.editor) ? raw.editor : {};
@@ -237,6 +260,7 @@ export function validateSettings(raw: unknown): ValidatedSettings {
       lineWidth: number(raw.lineWidth, "lineWidth", defaults.lineWidth, 480, 1200, problems),
       mono: oneOf(raw.mono, "mono", defaults.mono, ["system", "serif", "sans"] as const, problems),
       hotkeys,
+      folderHues,
       editor: {
         mode: oneOf(editorRaw.mode, "editor.mode", defaults.editor.mode, ["edit", "read"] as const, problems),
         spellcheck: boolean(editorRaw.spellcheck, "editor.spellcheck", defaults.editor.spellcheck, problems),

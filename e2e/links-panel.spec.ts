@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, scriptDialogs, uniqueTitle } from "./helpers";
+import { newNote, openApp, openEditorMenu, openNote, scriptDialogs, uniqueTitle } from "./helpers";
 
 /**
  * The links panel used to answer one question - who links here - and nothing else. A note's own links were
@@ -16,7 +16,8 @@ test("the links panel shows what this note links to, and who names it without li
   await newNote(page, source, `# ${source}\n\n[[${target}]] and [[Not written yet]]\n`);
 
   await openNote(page, source);
-  await page.getByRole("button", { name: "Links" }).click();
+  await openEditorMenu(page);
+  await page.getByRole("button", { name: "Links and backlinks", exact: true }).click();
   const panel = page.getByRole("region", { name: "Links" });
 
   // What this note points at, including the target that has no note yet.
@@ -27,14 +28,15 @@ test("the links panel shows what this note links to, and who names it without li
   // Mentions are of the note in front of you, so the target is the one that has one: the mentioner names
   // it in plain text without linking to it.
   await openNote(page, target);
-  await page.getByRole("button", { name: "Links" }).click();
+  await openEditorMenu(page);
+  await page.getByRole("button", { name: "Links and backlinks", exact: true }).click();
   const targetPanel = page.getByRole("region", { name: "Links" });
   await expect(targetPanel.getByText("Mentions")).toBeVisible();
   await expect(targetPanel.getByRole("button", { name: mentioner, exact: true })).toBeVisible();
 
   // And the row opens the note that names it.
   await targetPanel.getByRole("button", { name: mentioner, exact: true }).click();
-  await expect(page.getByLabel("Note title")).toHaveValue(mentioner);
+  await expect(page.getByPlaceholder(/Start writing/)).toHaveValue(new RegExp(`^# ${mentioner}`));
 });
 
 test("a note that links here is a backlink, not a mention", async ({ page }) => {
@@ -46,10 +48,11 @@ test("a note that links here is a backlink, not a mention", async ({ page }) => 
   await newNote(page, linker, `# ${linker}\n\n[[${target}]]\n`);
 
   await openNote(page, target);
-  await page.getByRole("button", { name: "Links" }).click();
+  await openEditorMenu(page);
+  await page.getByRole("button", { name: "Links and backlinks", exact: true }).click();
   const panel = page.getByRole("region", { name: "Links" });
   await expect(panel.getByText("Linked from")).toBeVisible();
-  await expect(panel.getByRole("button", { name: linker, exact: true })).toBeVisible();
+  await expect(panel.getByRole("button").filter({ has: page.getByText(linker, { exact: true }) })).toBeVisible();
   // It is listed once, under backlinks, and not again as a mention.
   await expect(panel.getByText("No other note names this one without linking to it.")).toBeVisible();
 });

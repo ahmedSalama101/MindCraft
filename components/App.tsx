@@ -22,7 +22,8 @@ import {
   toMirror,
   writeMirror,
   writeSettings,
-} from "@/lib/settings";
+} from "@/lib/settings"
+import { folderColor, resolveFolderHue } from "@/lib/folders";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, NOTE_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
@@ -36,6 +37,8 @@ import { accentTokens } from "@/lib/accent";
 import AccentPicker from "./AccentPicker";
 import Palette, { PaletteAction } from "./Palette";
 import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
@@ -43,6 +46,25 @@ import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
 import NoteMenu, { type NoteMenuItem } from "./NoteMenu";
+
+/** The preview line under a row's title: the note's text with headings and fences stripped, cut to 96
+ *  characters. Cached per note object. Notes are replaced rather than mutated, so an identity hit is a
+ *  fresh answer, and a list of a few thousand rows stops running four regular expressions over every
+ *  note each time it is rebuilt. */
+const previewCache = new WeakMap<Note, string>();
+const previewOf = (n: Note) => {
+  const hit = previewCache.get(n);
+  if (hit !== undefined) return hit;
+  const text = n.content
+    .replace(/^#{1,6}\s.*$/gm, "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[*_`>#[\]]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 96);
+  previewCache.set(n, text);
+  return text;
+};
 import { NoteResultRow } from "./NoteResultRow";
 import type { MenuVia } from "./useRowMenu";
 import { createSession } from "@/lib/commands/session";
@@ -78,7 +100,53 @@ import type { CommandCall } from "@/lib/commands/types";
  *  Fixing 2-7 is the wiring work, not this file's business yet; what this comment guarantees is that the
  *  list is in one place and every item is a known gap rather than a surprise.
  */
-type Tab = "notes" | "search" | "graph" | "ai" | "settings";
+type Tab = "notes" | "bookmarks" | "graph" | "ai" | "settings";
+
+/** The folder's colour picker. It lives on the folder's own row rather than in Settings: the dot it
+ *  changes is a few pixels away, and a second list of folders in Settings would be a second truth about
+ *  what folders exist. Twelve hues, because the interface owns saturation and lightness and the person
+ *  owns only the hue - which is what keeps a colour chosen in light mode readable in dark. */
+const FOLDER_HUES = [0, 22, 42, 68, 96, 150, 178, 205, 232, 265, 296, 326];
+
+function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number; onPick: (h: number | null) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <button
+        aria-label={`Colour for ${folder}`}
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-[var(--ctl-1)] w-[var(--ctl-1)] items-center justify-center rounded-md text-dim active:bg-line max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]"
+      >
+        <MoreIcon size={16} />
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} aria-hidden="true" />
+          <div className="absolute end-0 top-8 z-30 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
+            <div className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">Colour</div>
+            <div className="grid grid-cols-6 gap-1.5 px-1">
+              {FOLDER_HUES.map((h) => (
+                <button
+                  key={h}
+                  aria-label={`Colour ${h}`}
+                  onClick={() => { onPick(h); setOpen(false); }}
+                  className={`h-6 w-6 rounded-full ${Math.abs(hue - h) < 1 ? "ring-2 ring-ink ring-offset-2 ring-offset-[rgb(var(--panel))]" : ""}`}
+                  style={{ background: `hsl(${h} 62% 52%)` }}
+                />
+              ))}
+            </div>
+            <button
+              onClick={() => { onPick(null); setOpen(false); }}
+              className="mt-2 w-full rounded-md px-2 py-1.5 text-start text-xs text-dim active:bg-[rgb(var(--sunken))]"
+            >
+              Default from name
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** Whether the device itself is dark. Only consulted when the theme mode is `system`, which no control
  *  sets yet: a backup can carry it, and a value that says "follow the phone" must not be read as "dark". */
@@ -544,6 +612,20 @@ export default function App() {
   }, [notes, folders, refuseWrite, serial]);
 
   const openTitle = (t: string) => { const f = findByTitle(live, t); f ? openNote(f.id) : create(t); };
+  /** The note a heading link opened, so it mounts on its reading surface and the jump has something to land
+   *  on. It is one note, not a mode for the session: any other note still opens the way it always did. */
+  const [openRead, setOpenRead] = useState<{ id: string } | null>(null);
+  const [pendingHeading, setPendingHeading] = useState<{ title: string; heading: string } | null>(null);
+  const openTitleInRead = (t: string, heading: string) => {
+    const f = findByTitle(live, t);
+    if (!f) { create(t); return; }
+    setPendingHeading({ title: f.title, heading });
+    setOpenRead({ id: f.id });
+    openNote(f.id);
+  };
+  useEffect(() => {
+    if (openRead && active?.id !== openRead.id) setOpenRead(null);
+  }, [active?.id, openRead]);
   const newFolder = () => {
     const name = prompt("Folder name (use / for nested, e.g. Work/Ideas)")?.trim().replace(/^\/+|\/+$/g, "");
     if (name && !folders.includes(name)) session.run(createFolder({ name }));
@@ -587,6 +669,21 @@ export default function App() {
   /** Paints and mirrors first, then writes the record. A preference that waits for a transaction before it
    *  is painted is a lag the person sees; a write that fails is reported, and the mirror keeps this session
    *  looking right until a write lands. ADR-0012 amendment 1 says the same thing in one line. */
+  /** A folder's colour, set from the folder's own row. Painted first and written after, like the theme:
+   *  the dot, the tab and (later) every node in the graph change on the same frame, because they all read
+   *  the one resolver. `null` removes the override and the name gives the colour again. */
+  const setFolderHue = async (folder: string, hue: number | null) => {
+    const next = { ...prefs.folderHues };
+    if (hue === null) delete next[folder]; else next[folder] = hue;
+    setPrefs({ ...prefs, folderHues: next });
+    try {
+      const written = await patchSettings(() => ({ folderHues: next }));
+      setPrefs(written);
+    } catch (err) {
+      setToast(err instanceof SettingsConflict ? err.message : `That colour could not be saved. ${describeStorageError(err)}`);
+    }
+  };
+
   const setThemeMode = async (mode: Settings["theme"]) => {
     const next = { ...prefs, theme: mode };
     setPrefs(next);
@@ -794,7 +891,7 @@ export default function App() {
     { id: "theme", label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, run: toggleTheme },
     { id: "tplnew", label: "New template", hint: "Templates", run: newTemplate },
     ...templates.map((t) => ({ id: "tpl:" + t.id, label: "New note from template: " + t.title, hint: "template", run: () => fromTemplate(t) })),
-    { id: "search", label: "Search notes", run: () => { setTab("search"); setOpen(false); } },
+    { id: "search", label: "Search notes", run: () => { setTab("notes"); setOpen(false); document.getElementById("note-search")?.focus(); } },
     { id: "graph", label: "Open graph", run: () => { setTab("graph"); setOpen(false); } },
     { id: "ai", label: "Open AI", run: () => { setTab("ai"); setOpen(false); } },
     { id: "more", label: "Settings, backup and import", run: () => { setTab("settings"); setOpen(false); } },
@@ -1080,9 +1177,28 @@ export default function App() {
     location.reload();
   };
 
-  const tree = (
+  const activeFolder = live.find((n) => n.id === activeId)?.folder ?? "";
+  /** The tree is built only when it is on screen. It used to be built on every render, including the
+   *  renders a keystroke in the search field causes, and the results pane is what shows while there is a
+   *  query - so every letter typed paid for a list nobody was looking at. */
+  const tree = () => (
     <div className="flex-1 overflow-auto px-2 pb-4">
-      {live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title)).map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+      {(() => {
+        const loose = live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title));
+        if (loose.length === 0) return null;
+        return (
+          <div>
+            <div className="flex items-center justify-between px-3 pb-1 pt-4">
+              <span className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">
+                <span className="h-1.5 w-1.5 rounded-full" style={{ background: "hsl(227 62% 52%)" }} />
+                Unfiled
+              </span>
+              <span className="text-[10px] text-dim">{loose.length}</span>
+            </div>
+            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+          </div>
+        );
+      })()}
       {allFolders.map((f) => {
         const depth = f.split("/").length - 1;
         const hidden = [...collapsed].some((c) => f.startsWith(c + "/"));
@@ -1091,18 +1207,23 @@ export default function App() {
         const isC = collapsed.has(f);
         return (
           <div key={f} style={{ paddingInlineStart: depth * 12 }}>
-            <div className="flex items-center">
-              <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex-1 truncate rounded-md px-3 py-2.5 text-start text-[15px] font-medium text-dim active:bg-line">{isC ? "▸" : "▾"} {f.split("/").pop()} <span className="text-xs">({items.length})</span></button>
-              <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="rounded-md px-3 py-2 text-dim active:bg-line">+</button>
+            <div className="flex items-center justify-between gap-[var(--gap-2)] px-[var(--gap-3)] pb-[var(--gap-1)] pt-[var(--gap-4)]">
+              <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex min-w-0 items-center gap-2 text-start text-[10px] font-semibold uppercase tracking-[0.09em] text-dim active:bg-line">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: folderColor(f, prefs.folderHues) }} />
+                <span className="truncate">{f.split("/").pop()}{items.length > 1 ? ` (${items.length})` : ""}</span>
+              </button>
+              <span className="flex shrink-0 items-center gap-[var(--gap-1)]">
+                <FolderColorMenu folder={f} hue={resolveFolderHue(f, prefs.folderHues)} onPick={(h) => setFolderHue(f, h)} />
+                <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="flex h-[var(--ctl-1)] w-[var(--ctl-1)] items-center justify-center rounded-md text-sm text-dim active:bg-line max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]">+</button>
+                <span className="text-[10px] text-dim">{items.length}</span>
+              </span>
             </div>
-            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })}
       {live.length === 0 && <p className="p-4 text-sm text-dim">No notes yet. Tap + to write your first one.</p>}
-      {trashed.length > 0 && (
-        <button onClick={() => { setTrashOpen(true); setOpen(false); }} className="mt-2 w-full rounded-md px-3 py-2 text-start text-xs text-dim active:bg-line">Trash ({trashed.length})</button>
-      )}
+
     </div>
   );
 
@@ -1126,17 +1247,60 @@ export default function App() {
       {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
       {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
     </div>
-  ) : tree;
+  ) : null;
 
-  const searchPane = (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-3 pb-2"><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search notes, or tag:work path:Work/Ideas "exact phrase"' dir="auto" className="w-full rounded-lg bg-panel px-3 py-3 outline-none" /></div>
-      <div className="flex-1 overflow-auto px-2 pb-4">
-        {q && results.length === 0 && <p className="p-4 text-sm text-dim">Nothing found.</p>}
-        {results.map((n) => (
-          <NoteResultRow key={n.id} id={n.id} title={n.title} detail={snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder")} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />
-        ))}
-      </div>
+  /** What is in the field, shown in place of the tree while there is a query. */
+  const resultsPane = (
+    <div className="flex-1 overflow-auto px-2 pb-4">
+      {results.length === 0 && (
+        <div className="p-4">
+          <p className="text-sm text-dim">Nothing matches &ldquo;{q}&rdquo;.</p>
+          <button onClick={() => setPalette(true)} className="mt-2 rounded-lg border border-line px-2.5 py-1.5 text-xs text-dim active:bg-line">
+            Search everything, or run a command
+          </button>
+        </div>
+      )}
+      {results.map((n) => (
+        <NoteResultRow key={n.id} id={n.id} title={n.title} detail={snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder")} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />
+      ))}
+    </div>
+  );
+
+  /** Bookmarks is a place, not a filter: the notes in the Bookmarks folder, each holding a link. Cheap on
+   *  purpose - the folder convention and the row, not a fetch, a favicon or a tag. */
+  const bookmarkNotes = live.filter((n) => n.folder === "Bookmarks");
+  const bookmarksPane = (
+    <div className="min-h-0 flex-1 overflow-auto px-2 pb-4">
+      {bookmarkNotes.length === 0 ? (
+        <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
+          <BookmarksIcon size={22} className="text-line-strong" />
+          <p className="text-sm font-medium">Nothing saved yet</p>
+          <p className="max-w-[13rem] text-xs text-dim">Paste a link into any note, or save one here to read later.</p>
+          <button onClick={() => create("Untitled bookmark", "Bookmarks", "https://")} className="mt-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[rgb(var(--on-accent))]">Save a link</button>
+        </div>
+      ) : (
+        bookmarkNotes.map((n) => {
+          const url = (n.content.match(/https?:\/\/[^\s)]+/) ?? [])[0];
+          let domain = "";
+          try { domain = url ? new URL(url).hostname.replace(/^www\./, "") : ""; } catch { domain = ""; }
+          return (
+            <div key={n.id} className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 active:bg-line">
+              <button onClick={() => openNote(n.id)} className="flex min-w-0 flex-1 items-start gap-2.5 text-start">
+                <LinkIcon size={15} className="mt-0.5 shrink-0 text-dim" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium" dir="auto">{n.title}</span>
+                  <span className="block truncate text-xs text-dim">{domain || "no link yet"}</span>
+                </span>
+              </button>
+              {url && (
+                <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="mt-0.5 shrink-0 text-dim" aria-label="Open link">
+                  <ExternalIcon size={14} />
+                </a>
+              )}
+            </div>
+          );
+        })
+      )}
     </div>
   );
 
@@ -1146,7 +1310,7 @@ export default function App() {
   const commit = (process.env.NEXT_PUBLIC_BUILD_COMMIT ?? "").slice(0, 7);
 
   const settingsPane = (
-    <div className="safe-t flex-1 overflow-auto p-5">
+    <div className="safe-t flex-1 overflow-auto px-5 pb-5 pt-[max(1.25rem,var(--safe-top))]">
       <h2 className="mb-1 text-xl font-semibold">Settings</h2>
       <p className="mb-6 text-sm text-dim">{live.length} notes · stored only on this device · open source (Apache-2.0)</p>
 
@@ -1213,9 +1377,15 @@ export default function App() {
 
   if (!ready) return <div className="h-dvh bg-bg" />;
 
-  const showSidebar = (tab === "notes" || tab === "search") && !open && !trashOpen;
+  const showSidebar = (tab === "notes" || tab === "bookmarks") && !open && !trashOpen;
   const showMain = open || trashOpen || tab === "graph" || tab === "settings" || tab === "ai";
-  const tabs: [Tab, string, string][] = [["notes", "Notes", "☰"], ["search", "Search", "⌕"], ["graph", "Graph", "◉"], ["ai", "AI", "✦"], ["settings", "More", "⋯"]];
+  const tabs: [Tab, string, React.ReactNode][] = [
+    ["notes", "Notes", <NoteIcon key="i" size={18} />],
+    ["bookmarks", "Bookmarks", <BookmarksIcon key="i" size={18} />],
+    ["graph", "Graph", <GraphIcon key="i" size={18} />],
+    ["ai", "AI", <AIMark key="i" size={18} />],
+    ["settings", "More", <MoreIcon key="i" size={18} />],
+  ];
 
   return (
     <div className="flex h-dvh flex-col bg-bg text-ink">
@@ -1238,52 +1408,124 @@ export default function App() {
         </div>
       )}
       <div
-        className="flex min-h-0 flex-1 flex-col md:flex-row md:gap-[var(--sheet-gap)] md:p-[var(--sheet-gap)]"
+        className="flex min-h-0 flex-1 flex-col md:flex-row md:gap-[var(--sheet-gap)] md:p-[var(--sheet-gap)] md:pb-[5.5rem]"
         style={{ "--measure": `${prefs.lineWidth}px` } as React.CSSProperties}
       >
-      <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-14 md:flex-col md:border-0 md:bg-transparent">
-        {tabs.map(([t, label, icon]) => (
-          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-xs md:flex-none md:py-4 ${tab === t ? "text-accent" : "text-dim"}`}>
-            <span className="text-lg leading-none">{icon}</span>{label}
-          </button>
-        ))}
-      </nav>
+      
 
-      <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:overflow-hidden md:rounded-[var(--radius-sheet)] md:bg-panel md:shadow-[var(--shadow-sheet)] ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
-        <div className="safe-t flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 pb-2 pt-4">
+      <aside className={`${showSidebar ? "flex" : "hidden"} mx-3 my-3 min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-sheet)] bg-panel shadow-[var(--shadow-sheet)] md:mx-0 md:my-0 md:flex md:w-80 md:flex-none ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
+        <div className="safe-t flex flex-wrap items-center justify-between gap-x-[var(--gap-3)] gap-y-[var(--gap-3)] px-[var(--gap-4)] pb-[var(--gap-3)] pt-[max(var(--gap-4),var(--safe-top))]">
           <div className="flex shrink-0 items-baseline gap-2">
             <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
             <SaveStatus state={save} />
           </div>
-          <div className="flex gap-1">
-            <button onClick={() => setPalette(true)} aria-label="Command palette" title={`Command palette (${labelFor("palette.toggle", bindings) ?? "no shortcut"})`} className="max-w-[6rem] shrink-0 truncate rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{labelFor("palette.toggle", bindings) === labelFor("palette.toggle") ? "⌘K" : (labelFor("palette.toggle", bindings) ?? "Palette")}</button>
-            <button onClick={newFolder} aria-label="New folder" className="shrink-0 whitespace-nowrap rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
-            <button onClick={() => create()} aria-label="New note" className="shrink-0 whitespace-nowrap rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
+          {/* The three controls are one group: same target, same gap, same shape. The two that are not the
+              primary action carry the sunken fill so they read as buttons rather than as bare glyphs, and
+              the + keeps the accent so there is still exactly one filled control in the row. */}
+          <div className="flex shrink-0 items-center gap-[var(--gap-2)]">
+          {/* The mark breathes and its aura breathes with it: one 3.6s cycle, transform and opacity only.
+              The button clips the aura, so the glow lives inside the disc instead of bleeding onto the sheet. */}
+          <button onClick={() => setTab("ai")} aria-label="AI" aria-current={tab === "ai" ? "page" : undefined} className={`relative flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center overflow-hidden rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "ai" ? "bg-[rgb(var(--accent)/0.12)]" : "bg-[rgb(var(--sunken))]"}`}>
+            <span className="ai-aura" aria-hidden="true" />
+            <span className="ai-breathe flex items-center justify-center"><AIMark size={22} animate={false} /></span>
+          </button>
+          <button onClick={() => setTab("graph")} aria-label="Graph" aria-current={tab === "graph" ? "page" : undefined} className={`flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "graph" ? "bg-[rgb(var(--accent)/0.12)] text-accent" : "bg-[rgb(var(--sunken))] text-dim"}`}>
+            <GraphIcon size={20} />
+          </button>
+          <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <button aria-label="New" className="flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center rounded-full bg-accent text-[rgb(var(--on-accent))] active:opacity-90 max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]">
+                  <PlusIcon size={18} />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-[15rem] rounded-xl border border-line bg-panel p-1.5 text-sm shadow-[var(--shadow-island)]">
+                  <DropdownMenu.Item onSelect={() => create()} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">New note</DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={newFolder} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">New folder</DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={newTemplate} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">New template</DropdownMenu.Item>
+                  {templates.map((t) => (
+                    <DropdownMenu.Item key={t.id} onSelect={() => fromTemplate(t)} className="cursor-default truncate rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">Note from template: {t.title}</DropdownMenu.Item>
+                  ))}
+                  <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                  <DropdownMenu.Item onSelect={openDaily} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">Open today&apos;s daily note</DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={() => fileRef.current?.click()} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">Import backup or .md file</DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+            </div>
+            <div className="flex w-full">
+            {/* The field takes the text and filters as you type. It is not a button wearing a field's
+                clothes: what you type is what you get. The shortcut is a quiet label inside it, and it
+                disappears while there is text, because a hint that stays while you type is clutter. */}
+            <div className="flex h-[var(--ctl-2)] min-w-0 flex-1 items-center gap-[var(--gap-2)] rounded-lg border border-line px-[var(--gap-3)] max-md:h-[var(--ctl-3)]">
+              <SearchIcon size={16} className="shrink-0 text-dim" />
+              <input
+                id="note-search"
+                value={q}
+                onChange={(e) => { setQ(e.target.value); setTab("notes"); }}
+                onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } if (e.key === "Enter" && e.currentTarget.value.startsWith(">")) { e.preventDefault(); setQ(""); setPalette(true); } }}
+                placeholder="Search notes"
+                dir="auto"
+                aria-label="Search notes"
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+              />
+              {!q && <kbd className="hidden shrink-0 rounded border border-line px-1.5 py-0.5 text-[10px] text-dim md:inline-block">{labelFor("palette.toggle", bindings) ?? "⌘K"}</kbd>}
+            </div>
+            
           </div>
+          <div className="flex h-[var(--ctl-2)] w-full rounded-lg bg-[rgb(var(--sunken))] p-[var(--gap-1)] max-md:h-[var(--ctl-3)]">
+              {([["notes", "Notes"], ["bookmarks", "Bookmarks"]] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => { setTab(id); setOpen(false); }}
+                  aria-current={tab === id ? "page" : undefined}
+                  className={`flex-1 rounded-md text-xs ${tab === id ? "bg-panel font-medium text-ink" : "text-dim"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
         </div>
-        {tab === "search" ? searchPane : <div className="flex min-h-0 flex-1 flex-col">{filteredTree}{tagsPane}</div>}
+        {tab === "bookmarks" ? bookmarksPane : <div className="flex min-h-0 flex-1 flex-col">{q ? resultsPane : <>{tagFilter ? filteredTree : tree()}{tagsPane}</>}</div>}
+        <div className="mt-auto flex items-center justify-between border-t border-line px-[var(--gap-4)] py-[var(--gap-1)] text-xs text-dim">
+          <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Trash ({trashed.length})</button>
+          <button onClick={() => setTab("settings")} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Settings</button>
+        </div>
       </aside>
 
-      <main className={`${showMain ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:mx-auto md:flex md:max-w-[calc(var(--measure)+7rem)] md:overflow-hidden md:rounded-[var(--radius-sheet)] md:bg-panel md:shadow-[var(--shadow-sheet)]`}>
+      <main className={`${showMain ? "flex" : "hidden"} relative min-h-0 min-w-0 flex-1 flex-col md:mx-auto md:flex md:max-w-[calc(var(--measure)+7rem)] md:overflow-hidden md:rounded-[var(--radius-sheet)] md:bg-panel md:shadow-[var(--shadow-sheet)]`}>
+        {/* The folder's tab on the sheet's edge: the one colour on the note that is not the accent, and the
+            fastest way to see where a note lives without reading its meta line. An unfiled note gets the
+            accent's own hue, so the edge is never blank. */}
+        {open && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute start-0 top-0 z-10 h-32 w-1 rounded-ee-full"
+            style={{ background: activeFolder ? folderColor(activeFolder, prefs.folderHues) : "rgb(var(--accent))" }}
+          />
+        )}
         {tab === "ai" ? (
           <AIPanel notes={live} cfg={cfg} setCfg={setCfg} activeId={activeId} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
-            <div className="safe-t flex flex-wrap items-center gap-2 px-3 pb-1 pt-3 text-sm">
-              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="min-w-0 flex-1 rounded-md bg-panel px-2 py-1.5 outline-none" />
-              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
+            <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
+              {/* The graph's filter row is on the same control scale as the sheets: one height for every
+                  control in the row, one radius, one horizontal rhythm, so it reads as the same app as the
+                  header above the list rather than as a toolbar that arrived from somewhere else. */}
+              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
+              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)]">
                 <option value="">All folders</option>
                 {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
-              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
+              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)]">
                 <option value="">All tags</option>
                 {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
               </select>
-              <button onClick={() => setOrphans(!orphans)} className={`rounded-md px-2 py-1.5 ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
+              <button onClick={() => setOrphans(!orphans)} className={`h-[var(--ctl-2)] rounded-lg border border-line px-[var(--gap-3)] ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
               {/* The local graph: how many links out from the open note to draw. At the size this app
                   allows, the whole picture is a hairball, and the useful question is "what is around
                   this note". 0 keeps the whole notebook. */}
-              <label className="flex items-center gap-1 rounded-md bg-panel px-2 py-1.5 text-dim">
+              <label className="flex h-[var(--ctl-2)] items-center gap-[var(--gap-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)] text-dim">
                 <span>Depth</span>
                 <input
                   type="range"
@@ -1300,15 +1542,15 @@ export default function App() {
             </div>
             {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
             <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
-            <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} depth={gDepth} /></div>
+            <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} depth={gDepth} folderHues={prefs.folderHues} /></div>
           </div>
         ) : tab === "settings" ? settingsPane : trashOpen ? (
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
-          <Editor key={active.id} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
+          <Editor key={active.id} initialMode={openRead?.id === active.id ? "read" : "edit"} onOpenHeadingTitle={openTitleInRead} pendingHeading={pendingHeading} onHeadingDone={() => setPendingHeading(null)} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
-            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
+            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}

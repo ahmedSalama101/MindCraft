@@ -12,6 +12,8 @@ import {
   waitForDialogs,
   waitForWorkspace,
   type DialogLog,
+  waitForReady,
+  createNote,
 } from "./helpers";
 
 /** The everyday notebook flows: a note is created, edited, deleted, and each time the device is
@@ -28,8 +30,33 @@ test.describe("notes", () => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/");
-    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+    await waitForReady(page);
     expect(errors).toEqual([]);
+  });
+
+  test("typing a new note title names it in the list and header", async ({ page }) => {
+    const title = uniqueTitle("Typed title");
+    await createNote(page);
+    const editor = page.getByPlaceholder(/Start writing/);
+    await editor.fill("");
+    await editor.pressSequentially(`# ${title}\n\nMy new note\n`);
+    await waitForWorkspace(page, (w) => w.notes.some((n) => n.content.includes(title)), "the typed heading on the device");
+    await expect(noteRow(page, title), "typing the full heading must name the note in the list").toBeVisible();
+    await expect(page.getByLabel("Note title"), "matching first heading replaces the title field").toHaveCount(0);
+    expect((await readWorkspace(page)).notes.find((n) => n.content.includes(title))?.title).toBe(title);
+  });
+
+  test("an explicit list rename stays named after reopening the editor", async ({ page }) => {
+    const title = uniqueTitle("Explicit rename");
+    await newNote(page, title, "A body without a title heading.\n");
+    await reloadApp(page);
+    const body = await openNote(page, title);
+    await expect(page.getByLabel("Note title")).toHaveValue(title);
+    await body.press("End");
+    await body.pressSequentially("More words.");
+    await waitForWorkspace(page, (w) => w.notes.some((n) => n.title === title && n.content.includes("More words.")), "the explicit name remains while typing");
+    await reloadApp(page);
+    await expect(noteRow(page, title)).toBeVisible();
   });
 
   test("a created note reaches the device and survives a reload", async ({ page }) => {
@@ -58,6 +85,8 @@ test.describe("notes", () => {
 
     const body = await openNote(page, title);
     await body.fill(second);
+    // Read mode always exposes the title header; edit mode delegates a matching H1 to the body.
+    await page.getByRole("button", { name: "Read", exact: true }).click();
     const titleField = page.getByLabel("Note title");
     await titleField.fill(renamed);
     await titleField.press("Enter");

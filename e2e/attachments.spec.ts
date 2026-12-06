@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, readStoredFiles, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace } from "./helpers";
+import { newNote, openApp, readStoredFiles, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace , openEditorMenu } from "./helpers";
 
 /**
  * An attachment is two writes: the bytes into their own database, then a reference to them in the note.
@@ -208,8 +208,9 @@ test.describe("attachments", () => {
       (window as unknown as { __failFileWrites?: boolean }).__failFileWrites = true;
     });
 
+    await openEditorMenu(page);
     const chooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: "Attach file" }).first().click();
+    await page.getByRole("button", { name: "Attach file", exact: true }).click();
     const chooser = await chooserPromise;
     await chooser.setFiles({ name: "big.txt", mimeType: "text/plain", buffer: Buffer.from("bytes that cannot land\n") });
 
