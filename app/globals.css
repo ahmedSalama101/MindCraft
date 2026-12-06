@@ -27,6 +27,11 @@
   --on-accent: 255 255 255;   /* 5.17:1 on the fill */
   --accent-ink: 83 119 255; /* #5377FF  the hue as text, 5.04:1 on --bg */
   --accent-2: 169 155 199;
+  /* The AI mark's field: one gradient, three stops, raised in dark so the low corner does not sink
+     into the panel. */
+  --ai-field-1: #4e77ff;
+  --ai-field-2: #8e63ff;
+  --ai-field-3: #ff5fae;
   --on-accent-2: 12 13 16;
   --accent-2-ink: 169 155 199;
   /* status */
@@ -61,6 +66,9 @@
   --on-accent: 255 255 255; /* 5.17:1 on the fill */
   --accent-ink: 32 79 255; /* #204FFF  5.08:1 on --bg */
   --accent-2: 169 155 199;
+  --ai-field-1: #1e48ff;
+  --ai-field-2: #7b4bff;
+  --ai-field-3: #ff2e9a;
   --on-accent-2: 19 21 26;
   --accent-2-ink: 107 92 140;
   --danger: 179 38 30;
@@ -344,3 +352,14 @@ body :focus-visible {
   font-family: var(--font-arabic);
   line-height: 1.85;
 }
+
+/* The AI mark drifts inside its own field. The field is fixed to the icon's coordinate space and the
+   shapes move through it, so the colour changes because of where a shape is, not because anything
+   animates colour. Reduced motion freezes the rest frame, which is the drawing itself. */
+@keyframes ai-drift-0 { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(0.6px, -1px); } 50% { transform: translate(0.3px, 0.8px); } 75% { transform: translate(-0.9px, -0.4px); } }
+@keyframes ai-drift-1 { 0%, 100% { transform: translate(0, 0); } 20% { transform: translate(-0.8px, 0.9px); } 45% { transform: translate(0.9px, -0.6px); } 70% { transform: translate(-0.4px, -0.9px); } }
+@keyframes ai-drift-2 { 0%, 100% { transform: translate(0, 0); } 30% { transform: translate(0.8px, 0.7px); } 60% { transform: translate(-0.7px, -0.8px); } }
+.ai-star-0 { animation: ai-drift-0 7.4s ease-in-out infinite; }
+.ai-star-1 { animation: ai-drift-1 9.1s ease-in-out infinite; }
+.ai-star-2 { animation: ai-drift-2 8.3s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .ai-star-0, .ai-star-1, .ai-star-2 { animation: none; } }

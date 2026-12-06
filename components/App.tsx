@@ -36,6 +36,8 @@ import { accentTokens } from "@/lib/accent";
 import AccentPicker from "./AccentPicker";
 import Palette, { PaletteAction } from "./Palette";
 import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { decideStartup } from "@/lib/startup";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
@@ -78,7 +80,7 @@ import type { CommandCall } from "@/lib/commands/types";
  *  Fixing 2-7 is the wiring work, not this file's business yet; what this comment guarantees is that the
  *  list is in one place and every item is a known gap rather than a surprise.
  */
-type Tab = "notes" | "search" | "graph" | "ai" | "settings";
+type Tab = "notes" | "bookmarks" | "graph" | "ai" | "settings";
 
 /** Whether the device itself is dark. Only consulted when the theme mode is `system`, which no control
  *  sets yet: a backup can carry it, and a value that says "follow the phone" must not be read as "dark". */
@@ -794,7 +796,7 @@ export default function App() {
     { id: "theme", label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, run: toggleTheme },
     { id: "tplnew", label: "New template", hint: "Templates", run: newTemplate },
     ...templates.map((t) => ({ id: "tpl:" + t.id, label: "New note from template: " + t.title, hint: "template", run: () => fromTemplate(t) })),
-    { id: "search", label: "Search notes", run: () => { setTab("search"); setOpen(false); } },
+    { id: "search", label: "Search notes", run: () => { setTab("notes"); setOpen(false); document.getElementById("note-search")?.focus(); } },
     { id: "graph", label: "Open graph", run: () => { setTab("graph"); setOpen(false); } },
     { id: "ai", label: "Open AI", run: () => { setTab("ai"); setOpen(false); } },
     { id: "more", label: "Settings, backup and import", run: () => { setTab("settings"); setOpen(false); } },
@@ -1128,15 +1130,58 @@ export default function App() {
     </div>
   ) : tree;
 
-  const searchPane = (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-3 pb-2"><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder='Search notes, or tag:work path:Work/Ideas "exact phrase"' dir="auto" className="w-full rounded-lg bg-panel px-3 py-3 outline-none" /></div>
-      <div className="flex-1 overflow-auto px-2 pb-4">
-        {q && results.length === 0 && <p className="p-4 text-sm text-dim">Nothing found.</p>}
-        {results.map((n) => (
-          <NoteResultRow key={n.id} id={n.id} title={n.title} detail={snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder")} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />
-        ))}
-      </div>
+  /** What is in the field, shown in place of the tree while there is a query. */
+  const resultsPane = (
+    <div className="flex-1 overflow-auto px-2 pb-4">
+      {results.length === 0 && (
+        <div className="p-4">
+          <p className="text-sm text-dim">Nothing matches &ldquo;{q}&rdquo;.</p>
+          <button onClick={() => setPalette(true)} className="mt-2 rounded-lg border border-line px-2.5 py-1.5 text-xs text-dim active:bg-line">
+            Search everything, or run a command
+          </button>
+        </div>
+      )}
+      {results.map((n) => (
+        <NoteResultRow key={n.id} id={n.id} title={n.title} detail={snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder")} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />
+      ))}
+    </div>
+  );
+
+  /** Bookmarks is a place, not a filter: the notes in the Bookmarks folder, each holding a link. Cheap on
+   *  purpose - the folder convention and the row, not a fetch, a favicon or a tag. */
+  const bookmarkNotes = live.filter((n) => n.folder === "Bookmarks");
+  const bookmarksPane = (
+    <div className="min-h-0 flex-1 overflow-auto px-2 pb-4">
+      {bookmarkNotes.length === 0 ? (
+        <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
+          <BookmarksIcon size={22} className="text-line-strong" />
+          <p className="text-sm font-medium">Nothing saved yet</p>
+          <p className="max-w-[13rem] text-xs text-dim">Paste a link into any note, or save one here to read later.</p>
+          <button onClick={() => create("Untitled bookmark", "Bookmarks", "https://")} className="mt-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[rgb(var(--on-accent))]">Save a link</button>
+        </div>
+      ) : (
+        bookmarkNotes.map((n) => {
+          const url = (n.content.match(/https?:\/\/[^\s)]+/) ?? [])[0];
+          let domain = "";
+          try { domain = url ? new URL(url).hostname.replace(/^www\./, "") : ""; } catch { domain = ""; }
+          return (
+            <div key={n.id} className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 active:bg-line">
+              <button onClick={() => openNote(n.id)} className="flex min-w-0 flex-1 items-start gap-2.5 text-start">
+                <LinkIcon size={15} className="mt-0.5 shrink-0 text-dim" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium" dir="auto">{n.title}</span>
+                  <span className="block truncate text-xs text-dim">{domain || "no link yet"}</span>
+                </span>
+              </button>
+              {url && (
+                <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="mt-0.5 shrink-0 text-dim" aria-label="Open link">
+                  <ExternalIcon size={14} />
+                </a>
+              )}
+            </div>
+          );
+        })
+      )}
     </div>
   );
 
@@ -1213,9 +1258,15 @@ export default function App() {
 
   if (!ready) return <div className="h-dvh bg-bg" />;
 
-  const showSidebar = (tab === "notes" || tab === "search") && !open && !trashOpen;
+  const showSidebar = (tab === "notes" || tab === "bookmarks") && !open && !trashOpen;
   const showMain = open || trashOpen || tab === "graph" || tab === "settings" || tab === "ai";
-  const tabs: [Tab, string, string][] = [["notes", "Notes", "☰"], ["search", "Search", "⌕"], ["graph", "Graph", "◉"], ["ai", "AI", "✦"], ["settings", "More", "⋯"]];
+  const tabs: [Tab, string, React.ReactNode][] = [
+    ["notes", "Notes", <NoteIcon key="i" size={18} />],
+    ["bookmarks", "Bookmarks", <BookmarksIcon key="i" size={18} />],
+    ["graph", "Graph", <GraphIcon key="i" size={18} />],
+    ["ai", "AI", <AIMark key="i" size={18} />],
+    ["settings", "More", <MoreIcon key="i" size={18} />],
+  ];
 
   return (
     <div className="flex h-dvh flex-col bg-bg text-ink">
@@ -1241,10 +1292,10 @@ export default function App() {
         className="flex min-h-0 flex-1 flex-col md:flex-row md:gap-[var(--sheet-gap)] md:p-[var(--sheet-gap)]"
         style={{ "--measure": `${prefs.lineWidth}px` } as React.CSSProperties}
       >
-      <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-14 md:flex-col md:border-0 md:bg-transparent">
+      <nav aria-label="Places" className="safe-b order-last mx-3 mb-2 flex items-center gap-0.5 rounded-[22px] bg-panel px-1.5 py-1.5 shadow-[var(--shadow-island)] md:order-first md:mx-0 md:mb-0 md:w-14 md:flex-col md:rounded-none md:bg-transparent md:px-0 md:py-0 md:shadow-none">
         {tabs.map(([t, label, icon]) => (
-          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-xs md:flex-none md:py-4 ${tab === t ? "text-accent" : "text-dim"}`}>
-            <span className="text-lg leading-none">{icon}</span>{label}
+          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "bookmarks") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 rounded-2xl py-2 text-[10px] leading-none md:flex-none md:rounded-xl md:py-3 md:text-[11px] ${tab === t ? "bg-[rgb(var(--accent)/0.10)] text-accent md:bg-transparent" : "text-dim"}`} aria-current={tab === t ? "page" : undefined}>
+            <span className="flex h-5 items-center justify-center">{icon}</span>{label}
           </button>
         ))}
       </nav>
@@ -1255,13 +1306,47 @@ export default function App() {
             <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
             <SaveStatus state={save} />
           </div>
-          <div className="flex gap-1">
-            <button onClick={() => setPalette(true)} aria-label="Command palette" title={`Command palette (${labelFor("palette.toggle", bindings) ?? "no shortcut"})`} className="max-w-[6rem] shrink-0 truncate rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{labelFor("palette.toggle", bindings) === labelFor("palette.toggle") ? "⌘K" : (labelFor("palette.toggle", bindings) ?? "Palette")}</button>
-            <button onClick={newFolder} aria-label="New folder" className="shrink-0 whitespace-nowrap rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
-            <button onClick={() => create()} aria-label="New note" className="shrink-0 whitespace-nowrap rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
+          <div className="flex w-full gap-2">
+            {/* The field takes the text and filters as you type. It is not a button wearing a field's
+                clothes: what you type is what you get. The shortcut is a quiet label inside it, and it
+                disappears while there is text, because a hint that stays while you type is clutter. */}
+            <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line px-2.5">
+              <SearchIcon size={16} className="shrink-0 text-dim" />
+              <input
+                id="note-search"
+                value={q}
+                onChange={(e) => { setQ(e.target.value); setTab("notes"); }}
+                onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } if (e.key === "Enter" && e.currentTarget.value.startsWith(">")) { e.preventDefault(); setQ(""); setPalette(true); } }}
+                placeholder="Search notes"
+                dir="auto"
+                aria-label="Search notes"
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+              />
+              {!q && <kbd className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[10px] text-dim">{labelFor("palette.toggle", bindings) ?? "⌘K"}</kbd>}
+            </div>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <button aria-label="New" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent text-[rgb(var(--on-accent))] active:opacity-90">
+                  <PlusIcon size={18} />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-[15rem] rounded-xl border border-line bg-panel p-1.5 text-sm shadow-[var(--shadow-island)]">
+                  <DropdownMenu.Item onSelect={() => create()} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">New note</DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={newFolder} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">New folder</DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={newTemplate} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">New template</DropdownMenu.Item>
+                  {templates.map((t) => (
+                    <DropdownMenu.Item key={t.id} onSelect={() => fromTemplate(t)} className="cursor-default truncate rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">Note from template: {t.title}</DropdownMenu.Item>
+                  ))}
+                  <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                  <DropdownMenu.Item onSelect={openDaily} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">Open today&apos;s daily note</DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={() => fileRef.current?.click()} className="cursor-default rounded-lg px-2.5 py-2 outline-none data-[highlighted]:bg-[rgb(var(--sunken))]">Import backup or .md file</DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
           </div>
         </div>
-        {tab === "search" ? searchPane : <div className="flex min-h-0 flex-1 flex-col">{filteredTree}{tagsPane}</div>}
+        {tab === "bookmarks" ? bookmarksPane : <div className="flex min-h-0 flex-1 flex-col">{q ? resultsPane : <>{filteredTree}{tagsPane}</>}</div>}
       </aside>
 
       <main className={`${showMain ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:mx-auto md:flex md:max-w-[calc(var(--measure)+7rem)] md:overflow-hidden md:rounded-[var(--radius-sheet)] md:bg-panel md:shadow-[var(--shadow-sheet)]`}>

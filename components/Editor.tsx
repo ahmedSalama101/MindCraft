@@ -233,7 +233,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
 
   return (
     <div className="flex h-full flex-col bg-panel">
-      <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2 md:mx-auto md:w-full md:max-w-[var(--measure)] md:items-end md:border-b-0 md:px-0 md:pb-2 md:pt-5">
+      <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2 md:mx-auto md:w-full md:max-w-[var(--measure)] md:items-center md:border-b-0 md:px-0 md:pb-2 md:pt-5">
         <button onClick={onBack} aria-label="Back" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:hidden">←</button>
         <div className="min-w-0 flex-1">
           <input
@@ -252,13 +252,13 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           </div>
         </div>
         <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:px-3">{mode === "edit" ? "Read" : "Edit"}</button>
-        <button onClick={() => setAi(true)} aria-label="AI" className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm text-accent active:bg-line md:px-3">✦</button>
-        <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:px-3 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
+        <button onClick={() => setAi(true)} aria-label="AI" className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm text-accent active:bg-line md:h-8 md:px-2.5">✦</button>
+        <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:h-8 md:px-2.5 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
         <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:inline-block md:px-3 ${outline ? "bg-line" : "bg-panel"}`}>≡</button>
-        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:inline-block md:px-3">📎</button>
+        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:inline-block md:h-8 md:px-2.5">📎</button>
         <input ref={filePick} type="file" hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); if (files.length) onAttach(files); e.target.value = ""; }} />
         <div className="relative">
-          <button onClick={() => setMenu(!menu)} aria-label="More" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:px-3">⋯</button>
+          <button onClick={() => setMenu(!menu)} aria-label="More" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:h-8 md:px-2.5">⋯</button>
           {menu && (
             <div className="absolute right-0 top-11 z-20 w-56 rounded-lg border border-line bg-panel p-2 shadow-xl">
               <label className="block px-2 py-1 text-xs text-dim">Folder</label>
