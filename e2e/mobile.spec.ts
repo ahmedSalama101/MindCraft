@@ -265,7 +265,7 @@ test("an embed on a phone is not editable in place, and its caption opens the ta
   const target = uniqueTitle("Phone embed target");
   await newNote(page, target, "the embedded words\n", { expectRow: false });
   // At this width the note list is hidden while a note is open, so the second note starts from the list.
-  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("button", { name: "Back to notes", exact: true }).click();
   const parent = uniqueTitle("Phone embed parent");
   await newNote(page, parent, `![[${target}]]\n`, { expectRow: false });
 
