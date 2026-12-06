@@ -262,10 +262,11 @@ const MENUITEM = "block w-full rounded px-2 py-2 text-start text-sm active:bg-li
 const MENUDIV = "my-1 h-px bg-line";
 
 export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory, bodyRef, mode: modeProp, onMode }: Props) {
-  /** Which surface this editor starts on. A note a heading link asked for opens for reading, which is what
-   *  `initialMode` means there; otherwise the stored mode decides, and live when nothing is stored. */
+  /** Which surface this editor starts on. `initialMode` says one thing: a heading link asked for this note to
+   *  be read, so it opens for reading. Everything else is the stored mode, and live when nothing is stored -
+   *  the "edit" App passes for a new note is not a mode choice and does not decide the surface. */
   const [mode, setModeState] = useState<EditMode>(
-    initialMode === "read" ? "read" : modeProp ?? initialMode ?? "live",
+    initialMode === "read" ? "read" : modeProp ?? "live",
   );
   /** Picking a mode stores it, so the mode a person picked is the mode they come back to. */
   const pickedMode = useRef(false);

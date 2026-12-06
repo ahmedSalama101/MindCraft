@@ -9,7 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
 import Editor from "@/components/Editor";
-import { WORKSPACE_KEY, readRecord, updateRecord, writeDoc } from "@/lib/store";
+import { WORKSPACE_KEY, deleteRecord, readRecord, updateRecord, writeDoc } from "@/lib/store";
 import { SETTINGS_KEY, SETTINGS_SCHEMA_VERSION } from "@/lib/settings";
 import type { AIConfig } from "@/lib/ai";
 import { uid, type Note } from "@/lib/notes";
@@ -67,7 +67,30 @@ const openNote = async (title: string) => {
 
 const unmount = async () => { await act(async () => { root?.unmount(); }); container?.remove(); root = undefined; };
 
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); document.body.innerHTML = ""; });
+/** The command palette's New note action: the keyboard route a person takes to a note that did not exist a
+ *  moment ago, so the editor mounts fresh with whatever the stored mode is by then. */
+const openPalette = async () => {
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  await settle(40);
+};
+
+const newNote = async () => {
+  await openPalette();
+  const item = Array.from(container.querySelectorAll("button, [role='option'], li"))
+    .find((b) => ((b.textContent ?? "").trim()).startsWith("New note"));
+  if (!item) throw new Error("no New note action in the palette");
+  await click(item);
+  await settle(120);
+};
+
+/** The text of the textarea that holds the note's body, whichever surface is showing. */
+const openText = (root: HTMLElement) => root.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "";
+
+// The settings record lives in the device store, which outlives a test, so each one starts from a device
+// that has never written a preference unless the test writes one.
+beforeEach(async () => { localStorage.clear(); sessionStorage.clear(); document.body.innerHTML = ""; await deleteRecord("settings", SETTINGS_KEY); });
 afterEach(unmount);
 
 describe("the mode a note opens on", () => {
@@ -155,5 +178,43 @@ describe("a stored mode that arrives after the editor is mounted", () => {
     await act(async () => { root!.render(createElement(Editor, { ...props(n), mode: "live" })); });
     await settle(20);
     expect(surface(container), "their choice is the newer one").toBe("source");
+  });
+});
+
+describe("the mode a new note opens on", () => {
+  it("opens on live when the profile has never picked a mode", async () => {
+    await writeDoc(WORKSPACE_KEY, { notes: [note("One", "hello")], folders: [] });
+    await mountApp();
+    await openNote("One");
+    await newNote();
+    expect(openText(container), "the note that just opened is the new one").toContain("Untitled");
+    expect(surface(container)).toBe("live");
+  });
+
+  it("opens on live when the device still holds the old build's edit", async () => {
+    await writeDoc(WORKSPACE_KEY, { notes: [note("One", "hello")], folders: [] });
+    await putSettings({ schemaVersion: 3, rev: 1, editor: { mode: "edit" } });
+    await mountApp();
+    await openNote("One");
+    await newNote();
+    expect(openText(container), "the note that just opened is the new one").toContain("Untitled");
+    expect(surface(container), "the stored edit is the old build's default, not a Source pick").toBe("live");
+    expect((await storedMode()).editor?.mode, "and it is live on disk from now on").toBe("live");
+  });
+
+  it("opens on Source when the person picked Source", async () => {
+    await writeDoc(WORKSPACE_KEY, { notes: [note("One", "hello")], folders: [] });
+    await mountApp();
+    await openNote("One");
+    await click(container.querySelector('button[aria-label="More actions"]')!);
+    await settle(20);
+    const source = Array.from(container.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === "Source");
+    if (!source) throw new Error("no Source item in the more menu");
+    await click(source);
+    await settle(80);
+    expect(await storedMode(), "the pick is stored before the next note is made").toMatchObject({ editor: { mode: "edit" } });
+    await newNote();
+    expect(openText(container), "the note that just opened is the new one").toContain("Untitled");
+    expect(surface(container), "their choice is what the new note opens on").toBe("source");
   });
 });
