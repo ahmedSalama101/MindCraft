@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blocksOf, MAX_BLOCKS, MAX_BRACKETS, MAX_LINES, UNSPLIT } from "./blocks";
+import { blocksOf, MAX_BLOCKS, MAX_BRACKETS, MAX_INLINE_LINKS, MAX_LINES, UNSPLIT } from "./blocks";
 import { MAX_BRACKETS_PER_PARSE, lexBlocks } from "./markdown";
 
 /**
@@ -213,6 +213,30 @@ describe("the budgets are checked before the work they bound", () => {
     // and an index note full of wiki links, which is the idiom this app is for.
     expect(blocksOf("line\n".repeat(1_200)).some((b) => b.kind === UNSPLIT)).toBe(false);
     const index = Array.from({ length: 500 }, (_, i) => `- [[Note ${i}]]`).join("\n");
+    const blocks = blocksOf(index);
+    expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
+    expect(blocks.map((b) => index.slice(b.start, b.end)).join("")).toBe(index);
+  });
+});
+
+describe("the inline-link cap, which targets the shape that actually blows up", () => {
+  it("allows one under and refuses one over, quickly", () => {
+    const allowed = "[a](b) ".repeat(MAX_INLINE_LINKS);
+    const blocks = blocksOf(allowed);
+    expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
+    expect(blocks.map((b) => allowed.slice(b.start, b.end)).join("")).toBe(allowed);
+
+    const started = performance.now();
+    const refused = blocksOf("[a](b) ".repeat(MAX_INLINE_LINKS + 1));
+    expect(refused).toHaveLength(1);
+    expect(refused[0].kind).toBe(UNSPLIT);
+    expect(performance.now() - started).toBeLessThan(20);
+  });
+
+  it("leaves a wiki-link index note completely alone", () => {
+    // "[[Note]]" has no "](" in it, so the cap that guards inline links cannot touch the note this feature
+    // exists for: an index with 2,000 wiki links.
+    const index = Array.from({ length: 2_000 }, (_, i) => `[[Note ${i}]]`).join(" ");
     const blocks = blocksOf(index);
     expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
     expect(blocks.map((b) => index.slice(b.start, b.end)).join("")).toBe(index);
