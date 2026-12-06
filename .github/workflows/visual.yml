@@ -1,0 +1,90 @@
+name: Visual and size
+
+# The measuring stick for the Tailwind 4 migration (ADR-0020). It builds the app the way the browser suite
+# does (root path), compares 32 screenshots against e2e/visual-baseline/ and the built CSS and JS sizes
+# against metrics.baseline.json.
+#
+# INFORMATIONAL for now: continue-on-error is set so the harness can prove itself without blocking anyone.
+# It becomes blocking in the migration PR (PR 1), by deleting the continue-on-error line below.
+#
+# Baselines are pictures of one machine's font rasterisation, so they are made on this runner image and
+# never on a laptop or a sandbox. To make or refresh them, push the commit to the branch ci/visual-baseline:
+# the job rewrites e2e/visual-baseline/ and metrics.baseline.json here, commits them back to that branch as
+# github-actions, and then runs the comparison against what it just wrote. Copy those files into your PR.
+# (Running the workflow by hand with "update" set to true does the same without committing: it uploads the
+# files as the artifact "visual-baseline".)
+on:
+  pull_request:
+  push:
+    branches: [main, ci/visual-baseline]
+  workflow_dispatch:
+    inputs:
+      update:
+        description: "Rewrite the screenshots instead of comparing (upload them as an artifact)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual:
+    name: Visual and size (informational)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      UPDATE: ${{ inputs.update || github.ref == 'refs/heads/ci/visual-baseline' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Size against the baseline
+        if: ${{ env.UPDATE != 'true' }}
+        run: node scripts/metrics.mjs --check
+      - name: Screenshots against the baseline
+        if: ${{ env.UPDATE != 'true' }}
+        run: npm run visual:check
+      - name: Rewrite the screenshots and the size baseline
+        if: ${{ env.UPDATE == 'true' }}
+        run: |
+          npm run visual -- --update-snapshots
+          node scripts/metrics.mjs --update-baseline
+      - name: Commit the new baseline to the branch (ci/visual-baseline only)
+        if: ${{ github.ref == 'refs/heads/ci/visual-baseline' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add e2e/visual-baseline metrics.baseline.json
+          git diff --cached --quiet || git commit -m "visual: baselines drawn on the CI runner (ubuntu-24.04)"
+          git push
+      - name: Compare against the baseline just written (must be green on the same runner)
+        if: ${{ env.UPDATE == 'true' }}
+        run: |
+          node scripts/metrics.mjs --check
+          npm run visual:check
+      - name: Upload the new baseline
+        if: ${{ env.UPDATE == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-baseline
+          path: e2e/visual-baseline/
+          retention-days: 14
+      - name: Upload the differences
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
