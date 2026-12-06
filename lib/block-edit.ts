@@ -1,4 +1,4 @@
-import { blocksOf, UNSPLIT, type Block } from "./blocks";
+import { blocksOf, overBudget, UNSPLIT, type Block } from "./blocks";
 
 /** A note's text and the blocks it was split into. The pair is what `restep` takes, so the two can never be
  *  passed out of step: the blocks are the split of exactly that text. */
@@ -15,9 +15,46 @@ export type Restep = { blocks: Block[]; lexed: number };
  *  close the block by being typed: a fenced code block ends at a line that is three backticks. */
 const CODE = "code";
 
+/** The kind of block whose first two lines decide whether it is one at all. */
+const TABLE = "table";
+
 /** The kind of block that holds only the line endings between two blocks. It is not editable: a caret that
  *  lands here is moved to the nearest block with text in it. */
 export const SPACE = "space";
+
+/** The line of `text` that holds `at`, as a range. */
+function lineOf(text: string, at: number): { start: number; end: number } {
+  const start = text.lastIndexOf("\n", at - 1) + 1;
+  const nl = text.indexOf("\n", at);
+  return { start, end: nl < 0 ? text.length : nl };
+}
+
+/** The characters that make a line something other than prose when they lead it: a heading, a quote, a list
+ *  item, a rule, a fence, a table row, a setext underline, a definition. */
+const MARKERS = "#>-*+|`~=:";
+
+/** Where a line's block prefix ends: up to four spaces of indentation (the fourth is what makes an indented
+ *  code block, so it is part of what the line is), then any run of marker characters, then the space that
+ *  makes a list marker a marker. Everything before this decides what the line is; everything after it
+ *  is the line's text, and changing the text cannot change what the line is. */
+function prefixEnd(line: string): number {
+  let i = 0;
+  while (i < 4 && (line[i] === " " || line[i] === "\t")) i++;
+  let j = i;
+  while (j < line.length && MARKERS.includes(line[j])) j++;
+  let d = i;
+  while (d < line.length && line[d] >= "0" && line[d] <= "9") d++;
+  if (d > i && (line[d] === "." || line[d] === ")")) j = Math.max(j, d + 1);
+  if (j > i && line[j] === " ") j++;
+  return j;
+}
+
+/** The block prefix of the line holding `at`, as text, so the prefix before an edit can be compared with the
+ *  prefix after it. */
+function prefixAt(text: string, at: number): string {
+  const line = text.slice(lineOf(text, at).start, lineOf(text, at).end);
+  return line.slice(0, prefixEnd(line));
+}
 
 /** The index of the block containing `offset`. Blocks tile the note, so this is the last block that starts at
  *  or before the offset; an offset at the very end belongs to the last block. */
@@ -63,17 +100,26 @@ function common(a: string, b: string): { prefix: number; suffix: number } {
   return { prefix, suffix };
 }
 
+/** True when a code block's own text ends with a closing fence. A fence that is still open swallows every
+ *  line after it, so a window holding one cannot say where the block ends and the note has to be re-split. */
+function closesItself(text: string): boolean {
+  const lines = text.split("\n");
+  if (lines.length < 2) return false;
+  return /^(`{3,}|~{3,})$/.test(lines[lines.length - 1].trim());
+}
+
 /**
  * The blocks for `next`, given the split of the text it replaced.
  *
  * Three outcomes, and which one applies is decided by what the edit could have changed rather than by how
  * long the note is:
  *
- * 1. **No parse.** The edit changed characters inside one block, added and removed no line ending, and the
- *    block is not a fenced code block. A block boundary can only move at a line ending - the lexer's
- *    top-level tokens end where a blank line, a fence or a new construct starts - so an edit with no line
- *    ending in it cannot create or destroy one. The boundaries are shifted by the edit's length and every
- *    block keeps its kind. This is ordinary typing, and `lexed` is 0.
+ * 1. **No parse.** The edit is inside one block, added and removed no line ending, sits after the block
+ *    prefix of its line, and leaves that prefix exactly as it was - so the line still starts the same way
+ *    and the block still means the same thing. The prefix is what decides it: one character at the start of
+ *    a line is a list marker, a heading, a quote, a fence or a table row, and deleting one takes it away, all
+ *    with no line ending involved. The boundaries shift by the edit's length, every block keeps its kind,
+ *    and `lexed` is 0. An edit that would leave its block empty never takes this path.
  *
  * 2. **One window.** Anything else re-lexes the changed block and one neighbour on each side, never the
  *    note. A window starts and ends on block boundaries, which are token boundaries, so lexing the window
@@ -92,7 +138,11 @@ export function restep(prev: Split, next: string): Restep {
   const n = prev.blocks.length;
   if (n === 0) return next ? { blocks: blocksOf(next), lexed: next.length } : { blocks: [], lexed: 0 };
   if (n === 1 && prev.blocks[0].kind === UNSPLIT) {
-    return { blocks: next ? [{ start: 0, end: next.length, kind: UNSPLIT }] : [], lexed: 0 };
+    // Refused stays refused while the note is still past a cap, so the caps are not re-checked on every
+    // keystroke of exactly the note they exist for. A refusal that was never about size - a raw the source
+    // does not contain - is not sticky: that note splits again as soon as it can.
+    if (overBudget(next)) return { blocks: next ? [{ start: 0, end: next.length, kind: UNSPLIT }] : [], lexed: 0 };
+    return { blocks: blocksOf(next), lexed: next.length };
   }
 
   const { prefix, suffix } = common(prev.text, next);
@@ -104,9 +154,46 @@ export function restep(prev: Split, next: string): Restep {
   const last = blockAt(prev.blocks, editEnd > prefix ? editEnd - 1 : prefix);
   const oneBlock = first === last;
   const plain = !/[\r\n]/.test(removed) && !/[\r\n]/.test(inserted);
+  const block = prev.blocks[first];
 
-  if (oneBlock && plain) {
-    const block = prev.blocks[first];
+  // The fast path asks what the line is, not whether a line ending moved. A single character at the start of
+  // a line changes what that line is - "- " makes a list item, "#" a heading, ">" a quote, "```" a fence, "|"
+  // a table row - and deleting one changes it back, with no line ending involved either way. So the edit has
+  // to sit after the line's block prefix and leave that prefix exactly as it was.
+  const lineStart = oneBlock && plain ? lineOf(prev.text, prefix).start : 0;
+  const prefixOld = oneBlock && plain ? prefixAt(prev.text, prefix) : "";
+  const prefixNew = oneBlock && plain ? prefixAt(next, prefix) : "";
+  const keepsPrefix = oneBlock && plain && prefix >= lineStart + prefixOld.length && prefixOld === prefixNew;
+  // And the block that comes out has to be one the splitter would produce: not empty (a caret cannot land in
+  // one), not whitespace only, and not ending in a line ending - a block's text never does, the trailing line
+  // endings are a `space` block of their own.
+  const end = block.end + delta;
+  const body = end > block.start ? next.slice(block.start, end) : "";
+  const keepsText = keepsPrefix && end > block.start && !/^\s*$/.test(body) && !/^[\r\n]/.test(body) && !/[\r\n]$/.test(body);
+  // A table is a table because of what its second line is, not because of a marker at the start of a line, so
+  // an edit on its header or delimiter row can turn it into a paragraph. Cell edits below the delimiter row
+  // cannot, and they keep the fast path.
+  const tableSafe = block.kind !== TABLE || (next.slice(block.start, prefix).match(/\n/g) ?? []).length >= 2;
+  // Two more shapes where what the line is lives in its whole text rather than at its start. A line of nothing
+  // but rule or underline characters is a rule or a setext underline wherever the edit lands in it, and a tab
+  // is indentation, which a list item reads as the start of a code block.
+  const line = oneBlock && plain ? lineOf(prev.text, prefix) : null;
+  const lineText = line ? prev.text.slice(line.start, line.end) : "";
+  const linePlain = !lineText.includes("\t") && !/^[\s#>|*+`~=:_\-.0-9]*$/.test(lineText);
+  // Removing the last character of a line can leave nothing but rule or marker characters behind, and a line
+  // like that is a different thing to the parser than the line it replaced: it stops being the continuation
+  // of the line above it. Typing at the end of a line is not that, and neither is deleting a character from a
+  // line that still has a word in it.
+  const newLine = line ? next.slice(line.start, Math.max(line.start, line.end + delta)) : "";
+  const lineEndSafe = !line || !(removed.length > 0 && editEnd >= line.end && /^[\s#>|*+`~=:_\-.0-9]*$/.test(newLine));
+  // The line has to look like prose on both sides of the edit. A line that is only markers or rule characters,
+  // that carries a tab, or that opens a fence is a line whose meaning lives in its shape, and the window path
+  // is what decides those.
+  const prose = (t: string) => !t.includes("\t") && !/^[\s#>|*+`~=:_\-.0-9]*$/.test(t) && /[\p{L}\p{N}]/u.test(t);
+  const lineProse = !line || (prose(lineText) && prose(newLine));
+  const prefixFence = !line || /[`~]{3,}/.test(prev.text.slice(line.start, line.start + prefixOld.length));
+
+  if (keepsText && tableSafe && linePlain && lineEndSafe && lineProse && !prefixFence) {
     if (block.kind !== SPACE && block.kind !== CODE && block.kind !== UNSPLIT) {
       const blocks = prev.blocks.slice();
       blocks[first] = { start: block.start, end: block.end + delta, kind: block.kind };
@@ -118,21 +205,43 @@ export function restep(prev: Split, next: string): Restep {
     }
   }
 
-  const a = Math.max(0, first - 1);
-  const b = Math.min(n - 1, last + 1);
-  const base = prev.blocks[a].start;
-  const windowText =
-    prev.text.slice(base, prefix) + inserted + prev.text.slice(editEnd, prev.blocks[b].end);
-  const windowBlocks = blocksOf(windowText);
-  if (!windowBlocks.length || windowBlocks.some((w) => w.kind === UNSPLIT)) {
-    return { blocks: blocksOf(next), lexed: next.length };
-  }
+  // The window. An edit can merge the block it landed in with a neighbour - a line that stops being a list
+  // item joins the paragraph above it - and a merge can reach past one neighbour, so the window grows until
+  // its two edge blocks come back exactly as they were. When they do, the middle is what the note would give
+  // for that range, because a block token only ever starts at a line start inside the window. When the edges
+  // do not settle within four blocks a side, the note is re-split instead of guessed at.
+  let lo = Math.max(0, first - 1);
+  let hi = Math.min(n - 1, last + 1);
+  for (let widen = 0; widen < 4; widen++) {
+    // A blank line looks the same everywhere, so it is no evidence that the window is stable: both edges are
+    // widened to blocks that have text in them, or to the ends of the note.
+    while (lo > 0 && prev.blocks[lo].kind === SPACE) lo--;
+    while (hi < n - 1 && prev.blocks[hi].kind === SPACE) hi++;
+    const base = prev.blocks[lo].start;
+    const windowText = prev.text.slice(base, prefix) + inserted + prev.text.slice(editEnd, prev.blocks[hi].end);
+    const windowBlocks = blocksOf(windowText);
+    if (!windowBlocks.length || windowBlocks.some((w) => w.kind === UNSPLIT)) break;
+    const openFence = windowBlocks.some((w) => w.kind === CODE && !closesItself(windowText.slice(w.start, w.end)));
+    if (openFence) break;
 
-  const blocks: Block[] = prev.blocks.slice(0, a);
-  for (const w of windowBlocks) blocks.push({ start: base + w.start, end: base + w.end, kind: w.kind });
-  for (let k = b + 1; k < n; k++) {
-    const old = prev.blocks[k];
-    blocks.push({ start: old.start + delta, end: old.end + delta, kind: old.kind });
+    const left = prev.blocks[lo];
+    const right = prev.blocks[hi];
+    const firstW = windowBlocks[0];
+    const lastW = windowBlocks[windowBlocks.length - 1];
+    const leftOk = lo === 0 || (firstW.kind === left.kind && firstW.end === left.end - base);
+    const rightOk = hi === n - 1 || (lastW.kind === right.kind && lastW.end - lastW.start === right.end - right.start);
+    if (leftOk && rightOk) {
+      const blocks: Block[] = prev.blocks.slice(0, lo);
+      for (const w of windowBlocks) blocks.push({ start: base + w.start, end: base + w.end, kind: w.kind });
+      for (let k = hi + 1; k < n; k++) {
+        const old = prev.blocks[k];
+        blocks.push({ start: old.start + delta, end: old.end + delta, kind: old.kind });
+      }
+      return { blocks, lexed: windowText.length };
+    }
+    if (lo === 0 && hi === n - 1) break;
+    lo = Math.max(0, lo - 1);
+    hi = Math.min(n - 1, hi + 1);
   }
-  return { blocks, lexed: windowText.length };
+  return { blocks: blocksOf(next), lexed: next.length };
 }

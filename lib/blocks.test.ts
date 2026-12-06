@@ -275,3 +275,17 @@ describe("lexBlocks itself, which until now only this file called", () => {
     expect(blocksOf(text).map((b) => b.kind)).toEqual(["table", "space", "paragraph"]);
   });
 });
+
+describe("a raw longer than what is left of the note", () => {
+  // marked gives a blockquote or a list at the end of a note a trailing newline the source does not have. The
+  // scan used to place the invented character anyway, which made the trailing space block end past the note:
+  // `end` came back undefined, and the editor slices with it.
+  it("every block still ends at a number inside the note", () => {
+    for (const text of ["> quote", "- item", ">-\t*-1#.-----\n=-~~-~~--a-a--", "1. one", "```\nfence"]) {
+      const blocks = blocksOf(text);
+      expect(blocks.every((b) => Number.isInteger(b.start) && Number.isInteger(b.end)), JSON.stringify(text)).toBe(true);
+      expect(blocks[blocks.length - 1].end).toBe(text.length);
+      expect(blocks.map((b) => text.slice(b.start, b.end)).join("")).toBe(text);
+    }
+  });
+});

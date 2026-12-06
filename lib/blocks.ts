@@ -78,6 +78,12 @@ const whole = (content: string): Block[] => [{ start: 0, end: content.length, ki
  *  characters, the "[" that are not part of a "[[" pair (the shape whose cost is quadratic), and bytes as a
  *  backstop. Blank lines inside a fence are ignored, because a fence is one token and cheap however many
  *  blank lines it holds. */
+/** Whether a note is past one of the caps, so `blocksOf` would refuse to split it. Exported for the editor:
+ *  a refusal stays refused only while this is still true. */
+export function overBudget(content: string): boolean {
+  return tooExpensive(content);
+}
+
 function tooExpensive(content: string): boolean {
   if (content.length > MAX_CHARS) return true;
   let brackets = 0;
@@ -197,8 +203,12 @@ export function blocksOf(content: string): Block[] {
     if (body && found === -1) return whole(content);
     const bodyEnd = found + needle.length;
     push(at, bodyEnd, String(token.type));
-    if (tail) push(bodyEnd, bodyEnd + tail.length, "space");
-    at = bodyEnd + tail.length;
+    // A token's raw can be longer than what is left of the note: marked gives a list or a blockquote at the end
+    // of a note a trailing newline the source does not have. Clamped, the invented characters fall off the end
+    // instead of producing a block whose end is past the note.
+    const tailEnd = Math.min(bodyEnd + tail.length, copy.length);
+    if (tail) push(bodyEnd, tailEnd, "space");
+    at = tailEnd;
   }
   if (!out.length) return whole(content);
   if (at < copy.length) {

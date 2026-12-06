@@ -129,7 +129,10 @@ describe("restep: an edit that can move a boundary", () => {
     tiles(next, blocks);
     expect(blocks[0].kind).toBe("code");
     expect(next.slice(blocks[0].start, blocks[0].end)).toBe("```\nconst a = 1;\n```");
-    expect(blocks.length).toBeGreaterThan(before.blocks.length);
+    // The text that was the closing fence is now an opening one, so "after" is inside a code block rather
+    // than a paragraph of its own.
+    const last = blocks[blocks.length - 1];
+    expect(next.slice(last.start, last.end)).toBe("```\n\nafter");
   });
 
   it("typing inside a fence is a window, not a shift, because the next line could close it", () => {
@@ -235,5 +238,143 @@ describe("splice", () => {
     const b = blocks[2];
     expect(text.slice(b.start, b.end)).toBe("beta");
     expect(splice(text, b, "BETA!")).toBe("alpha\n\nBETA!\n\ngamma");
+  });
+});
+
+/** restep has to agree with a full split on the block structure, because the editor keys on it: a stale kind
+ *  or a boundary left where the parser no longer draws one is a block that renders as the wrong thing. The
+ *  only thing restep is allowed to save is the parse. */
+function agreesWithFullSplit(text: string, blocks: { start: number; end: number; kind: string }[]) {
+  const full = blocksOf(text);
+  if (full.some((b) => b.kind === UNSPLIT)) return;
+  expect(blocks.map((b) => ({ start: b.start, end: b.end, kind: b.kind }))).toEqual(full.map((b) => ({ start: b.start, end: b.end, kind: b.kind })));
+  expect(blocks.every((b) => b.end > b.start), "a block with no text in it").toBe(true);
+}
+
+describe("restep: a single character can change what a line is", () => {
+  it("deleting the space in a list marker splits one list into list, paragraph, list", () => {
+    const text = "a\n\n- one\n\n- two\n\n- three\n\n- four\n\nb";
+    const before = split(text);
+    const at = text.indexOf("- three") + 1;
+    const next = text.slice(0, at) + text.slice(at + 1);
+    const { blocks } = restep(before, next);
+    tiles(next, blocks);
+    agreesWithFullSplit(next, blocks);
+  });
+
+  it("deleting the space in the only list item makes it a paragraph", () => {
+    const text = "one\n\n- x\n";
+    const before = split(text);
+    const at = text.indexOf("- x") + 1;
+    const next = text.slice(0, at) + text.slice(at + 1);
+    const { blocks } = restep(before, next);
+    tiles(next, blocks);
+    agreesWithFullSplit(next, blocks);
+    expect(blocks.some((b) => b.kind === "list")).toBe(false);
+  });
+
+  it("deleting the first character of the note leaves no empty block behind", () => {
+    const text = "a\n\nb\n";
+    const before = split(text);
+    const next = text.slice(1);
+    const { blocks } = restep(before, next);
+    tiles(next, blocks);
+    agreesWithFullSplit(next, blocks);
+    expect(blocks.every((b) => b.end > b.start)).toBe(true);
+  });
+
+  for (const marker of ["#", "-", ">", "`", "|", "*", "1."]) {
+    it(`typing ${JSON.stringify(marker)} at the start of a line inside a paragraph changes the block`, () => {
+      const text = "alpha\nbeta\n\ngamma";
+      const before = split(text);
+      const at = text.indexOf("beta");
+      const next = text.slice(0, at) + marker + text.slice(at);
+      const { blocks } = restep(before, next);
+      tiles(next, blocks);
+      agreesWithFullSplit(next, blocks);
+    });
+  }
+
+  it("a character typed after the marker leaves the line what it was", () => {
+    const text = "alpha\n\n- one\n- two";
+    const before = split(text);
+    const at = text.indexOf("- one") + 2;
+    const next = text.slice(0, at) + "x" + text.slice(at);
+    const { lexed } = restep(before, next);
+    expect(lexed).toBe(0);
+  });
+});
+
+describe("restep against a full split, over many single edits", () => {
+  it("9,000 edits from correct states, across seven seeds and nineteen notes", () => {
+    const corpus = [
+      "a\n\n- one\n\n- two\n\n- three\n\nb",
+      "one\n\n- x\n",
+      "a\n\nb\n",
+      "alpha\nbeta\n\ngamma",
+      "# Title\n\nprose here\n\n- item one\n- item two\n\n> quoted\n\n```\ncode\n```\n\nafter",
+      "| a | b |\n| - | - |\n| 1 | 2 |\n\nbelow",
+      "intro\n\n1. first\n2. second\n\n- [ ] open\n- [x] done",
+      "line one\nline two\n\n### heading\n\ntext with [[a wiki link]] in it",
+      "> quoted\n> more\n\nplain\n\n---\n\nend",
+      "```js\nconst a = 1;\n```\n\n- item\n\n# head",
+      "مرحبا بالعالم\n\n- بند أول\n- بند ثاني\n\nEnglish here",
+      "",
+      "    indented code\n    more\n\nafter",
+      "text\n===\n\nparagraph",
+      "- a\n  - b\n    - c\n\n1) one\n2) two",
+      "para\n\n---\n\n```\nfence\n```\n\n| x | y |\n| - | - |\n| 1 | 2 |\n\nend",
+      "> quote",
+      "- item",
+      "1. one",
+      Array.from({ length: 30 }, (_, i) => `Paragraph ${i}\nsecond ${i}`).join("\n\n"),
+    ];
+    const inserts = ["#", "-", ">", "`", "|", "*", " ", "a", "\n", "1.", "=", "~", "\t"];
+    let edits = 0;
+    for (const seed0 of [1, 42, 7, 99, 12345, 555, 31337]) {
+      let seed = seed0;
+      const rand = () => ((seed = (seed * 1_103_515_245 + 12_345) & 0x7fffffff) / 0x7fffffff);
+      for (const text of corpus) {
+        let current = text;
+        for (let step = 0; step < 80; step++) {
+          if (!current.length) break;
+          const at = Math.floor(rand() * current.length);
+          const kind = rand();
+          let next: string;
+          if (kind < 0.34) next = current.slice(0, at) + current.slice(at + 1);
+          else if (kind < 0.67) next = current.slice(0, at) + inserts[Math.floor(rand() * inserts.length)] + current.slice(at);
+          else next = current.slice(0, at) + "-" + current.slice(at + 1);
+          if (next === current) continue;
+          // Each edit is applied from a correct state, so one divergence cannot mask the next one.
+          const result = restep(split(current), next);
+          tiles(next, result.blocks);
+          agreesWithFullSplit(next, result.blocks);
+          current = next;
+          edits++;
+        }
+      }
+    }
+    expect(edits).toBeGreaterThan(8_000);
+  });
+});
+
+describe("a refusal is sticky only while the note is still past a cap", () => {
+  it("a note over the bracket cap keeps its refusal without a parse", () => {
+    const huge = "[a]\n".repeat(4_000);
+    const before = split(huge);
+    expect(before.blocks[0].kind).toBe(UNSPLIT);
+    const { blocks, lexed } = restep(before, huge + "x");
+    expect(lexed).toBe(0);
+    expect(blocks[0].kind).toBe(UNSPLIT);
+  });
+
+  it("a note that was refused and is now small splits again", () => {
+    // The other refusal: a raw the source does not contain. It is not about size, so it must not stick.
+    const before = { text: ">-\t*-1#.-----\n=-~~-~~--a-a--", blocks: [{ start: 0, end: 29, kind: UNSPLIT }] };
+    const next = before.text + "\n\nplain";
+    const { blocks, lexed } = restep(before, next);
+    expect(lexed).toBe(next.length);
+    expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
+    tiles(next, blocks);
   });
 });
