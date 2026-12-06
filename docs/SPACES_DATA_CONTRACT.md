@@ -311,13 +311,14 @@ validate. Both are honest and both are dead ends for the person holding one note
 
 ```ts
 rescueSurvey(): Promise<RescueSurvey | RescueFailure>
-  // copies: { id, kind: "space" | "legacy", key, name, notes, lastModified, sample: string[2],
-  //            attachments: { referenced, missing } }[]
+  // copies:   { id, kind: "space" | "legacy", key, name, notes, lastModified, sample: string[2],
+  //              attachments: { referenced, missing } }[]
+  // archived: { id, name, notes, lastModified, archivedAt, sample }[]   // newest first
   // index: { status: "ok" | "absent" | "invalid", problems: string[] }, conflict: boolean,
   // attachments: { count, bytes }   // every attachment on the device, which a JSON export carries
 rescueExport(id, "json" | "markdown"): Promise<{ status: "exported", copy, filename, text, notes } | …>
-rescueChoose(id): Promise<{ status: "chosen", spaceId, archived: string[] } | …>
-rescueRebuildIndex(): Promise<{ status: "rebuilt", spaces: Space[], archived: string[] } | …>
+rescueChoose(id): Promise<{ status: "chosen", spaceId, archived: RescueArchived[] } | …>
+rescueRebuildIndex(): Promise<{ status: "rebuilt", spaces: Space[], archived: RescueArchived[] } | …>
 rescueIndexState(): Promise<{ status: "ok" | "absent" | "invalid", problems: string[] }>
 ```
 
@@ -326,8 +327,13 @@ rescueIndexState(): Promise<{ status: "ok" | "absent" | "invalid", problems: str
   `attach:` reference is named in the file, with a line saying how many are missing from the device, so
   nothing disappears silently.
 - **Nothing is deleted on any path.** A copy that loses a choice is written under
-  `archive:<stamp>:<key>` byte for byte before any other write, and a damaged index is archived the same
-  way. The archive keys come back in `archived`.
+  `archive:<epoch ms>:<key>` byte for byte before any other write, and a damaged index is archived the same
+  way. `archived` describes each one, and its `id` is the store key, so `rescueExport(id, …)` reads an
+  archived copy exactly like a live one.
+- **`rescueSurvey` lists the archive too**, not only the choice that made it. A reload clears whatever the
+  screen remembered, so the survey is the only source a Settings section can use to stay on screen while a
+  copy is saved. The damaged index record is archived as well but is not listed: it is not a copy of
+  anybody's notes and cannot be exported as one.
 - **A choice does not depend on an export.** It archives raw records, so it works on a device where the
   other copy cannot be read. It refuses only when the chosen copy itself cannot be read, or while the
   index is damaged (rebuild first).

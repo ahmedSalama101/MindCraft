@@ -94,7 +94,7 @@ describe("a device holding two different copies", () => {
     // Every note of the chosen copy is in the notebook that opens now.
     expect((await readDoc<{ notes: Note[] }>(workspaceKey(id)))?.notes.map((note) => note.title)).toEqual(["From the old build", "Second old note"]);
     // The copy that lost is still on the device, byte for byte, under its archive key.
-    expect((await readDoc<{ notes: Note[] }>(outcome.archived[0]))?.notes.map((note) => note.title)).toEqual(["In the space"]);
+    expect((await readDoc<{ notes: Note[] }>(outcome.archived[0].id))?.notes.map((note) => note.title)).toEqual(["In the space"]);
     // And the old record is the marked mirror, so the next start does not refuse.
     expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.mirror).toBe(true);
     const started = await ensureSpaces();
@@ -107,8 +107,29 @@ describe("a device holding two different copies", () => {
     if (outcome.status !== "chosen") throw new Error("the choice failed");
 
     expect((await readDoc<{ notes: Note[] }>(workspaceKey(id)))?.notes.map((note) => note.title)).toEqual(["In the space"]);
-    expect((await readDoc<{ notes: Note[] }>(outcome.archived[0]))?.notes.map((note) => note.title)).toEqual(["From the old build", "Second old note"]);
+    expect((await readDoc<{ notes: Note[] }>(outcome.archived[0].id))?.notes.map((note) => note.title)).toEqual(["From the old build", "Second old note"]);
     expect((await ensureSpaces()).status).toBe("ready");
+  });
+
+  it("keeps the archive visible to the survey, so it survives a reload, and exports it by id", async () => {
+    // The Settings section has to stay on screen "while there is a saved copy", and a reload wipes whatever
+    // the screen remembered. The survey is the source, and the id it hands back is exportable.
+    const id = await twoCopies();
+    const outcome = await rescueChoose("legacy");
+    if (outcome.status !== "chosen") throw new Error("the choice failed");
+    expect(outcome.archived).toHaveLength(1);
+    expect(outcome.archived[0]).toMatchObject({ name: "Notes", notes: 1, sample: ["In the space"] });
+
+    const survey = await rescueSurvey();
+    if (survey.status !== "ok") throw new Error("the survey failed");
+    expect(survey.archived).toHaveLength(1);
+    expect(survey.archived[0].id).toBe(outcome.archived[0].id);
+    expect(survey.archived[0].archivedAt).toBeGreaterThan(0);
+
+    const exported = await rescueExport(survey.archived[0].id, "json");
+    if (exported.status !== "exported") throw new Error("the archived copy did not export");
+    expect(JSON.parse(exported.text).notes.map((note: Note) => note.title)).toEqual(["In the space"]);
+    expect(id).toBeTruthy();
   });
 
   it("deletes nothing on any path: every original key is still readable afterwards", async () => {
@@ -160,10 +181,13 @@ describe("a device whose list of notebooks is damaged", () => {
     const adopted = rebuilt.spaces.find((space) => space.id !== first && space.id !== second);
     expect(adopted?.name).toBe("The notebook from before spaces");
     expect((await readDoc<{ notes: Note[] }>(workspaceKey(adopted!.id)))?.notes.map((note) => note.title)).toEqual(["Only in the old record"]);
-    // The damaged record and the old record are both archived, byte for byte.
-    expect(rebuilt.archived.some((key) => key.endsWith(SPACES_KEY))).toBe(true);
-    expect(rebuilt.archived.some((key) => key.endsWith(WORKSPACE_KEY))).toBe(true);
-    expect((await readDoc<{ spaces: string }>(rebuilt.archived[0]))?.spaces).toBe("not a list");
+    // The damaged record and the old record are both archived, byte for byte, and each is described.
+    const indexArchive = rebuilt.archived.find((entry) => entry.name === "The list of notebooks (as it was)");
+    expect(indexArchive, "the damaged index is archived and described").toBeTruthy();
+    expect((await readDoc<{ spaces: string }>(indexArchive!.id))?.spaces).toBe("not a list");
+    const legacyArchive = rebuilt.archived.find((entry) => entry.name === "The notebook from before spaces");
+    expect(legacyArchive, "the old record is archived with its note counted").toMatchObject({ notes: 1, sample: ["Only in the old record"] });
+    expect(legacyArchive!.archivedAt).toBeGreaterThan(0);
 
     const record = await readSpaces();
     expect(record.status).toBe("ok");

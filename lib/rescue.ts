@@ -41,6 +41,9 @@ export type RescueCopy = {
 export type RescueSurvey = {
   status: "ok";
   copies: RescueCopy[];
+  /** Copies kept under an archive key, newest first. Listed by the survey rather than by the choice that
+   *  made them, because a reload clears whatever the screen remembered and the archive outlives it. */
+  archived: RescueArchived[];
   index: { status: "ok" | "absent" | "invalid"; problems: string[] };
   /** True when a start would refuse because two copies disagree. */
   conflict: boolean;
@@ -56,15 +59,57 @@ export type RescueExportResult =
   | RescueRefusal
   | RescueFailure;
 
-export type RescueChooseResult = { status: "chosen"; spaceId: string; archived: string[] } | RescueRefusal | RescueFailure;
+export type RescueChooseResult = { status: "chosen"; spaceId: string; archived: RescueArchived[] } | RescueRefusal | RescueFailure;
 
-export type RescueRebuildResult = { status: "rebuilt"; spaces: Space[]; archived: string[] } | RescueRefusal | RescueFailure;
+export type RescueRebuildResult = { status: "rebuilt"; spaces: Space[]; archived: RescueArchived[] } | RescueRefusal | RescueFailure;
 
 const ATTACH_RE = /attach:([A-Za-z0-9_-]+)/g;
 const LEGACY_NAME = "The notebook from before spaces";
+const DAMAGED_INDEX_NAME = "The list of notebooks (as it was)";
 
-const stamp = () => new Date().toISOString().replace(/[:.]/g, "-");
-const archiveKey = (at: string, key: string) => `archive:${at}:${key}`;
+/** One copy kept under an archive key. `id` is the store key, so it can be handed straight back to
+ *  `rescueExport` later: the archive is a real record, not a label, and a person can export it after a
+ *  reload the same way they export a live notebook. */
+export type RescueArchived = {
+  id: string;
+  name: string;
+  notes: number;
+  lastModified: number;
+  archivedAt: number;
+  sample: string[];
+};
+
+const ARCHIVE_PREFIX = "archive:";
+const stamp = () => String(Date.now());
+
+/** `archive:<epoch ms>:<the key it came from>`. The time is in the key so a survey can date an archive
+ *  without another record, and the inner key says what was archived. */
+function parseArchiveKey(key: string): { archivedAt: number; inner: string } | null {
+  if (!key.startsWith(ARCHIVE_PREFIX)) return null;
+  const rest = key.slice(ARCHIVE_PREFIX.length);
+  const at = rest.indexOf(":");
+  if (at < 0) return null;
+  const ms = Number(rest.slice(0, at));
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  return { archivedAt: ms, inner: rest.slice(at + 1) };
+}
+
+/** Writes a record under an archive key and returns the entry a screen can show. The record itself is
+ *  written by the caller; this only picks the key, which is unique even for two archives in one
+ *  millisecond of the same record. */
+async function archive(key: string, at: string): Promise<string> {
+  let candidate = `${ARCHIVE_PREFIX}${at}:${key}`;
+  let n = 2;
+  while ((await readDoc(candidate)) !== null) candidate = `${ARCHIVE_PREFIX}${at}-${n++}:${key}`;
+  return candidate;
+}
+
+function archivedName(inner: string, names: Map<string, string>): string {
+  if (inner === WORKSPACE_KEY) return LEGACY_NAME;
+  if (inner === SPACES_KEY) return DAMAGED_INDEX_NAME;
+  if (inner.startsWith("workspace:")) return names.get(inner.slice("workspace:".length)) ?? RECOVERED_SPACE_NAME;
+  return inner;
+}
 
 /** A record as a notebook, repaired the way a load repairs one: every note kept, what cannot be read
  *  counted rather than dropped. A rescue that silently loses a note is worse than the refusal it is
@@ -145,9 +190,25 @@ export async function rescueSurvey(): Promise<RescueSurvey | RescueFailure> {
       conflict = targetDoc !== undefined && !sameNotebook(targetDoc, legacyDoc);
     }
 
+    const archived: RescueArchived[] = [];
+    for (const key of await docKeys()) {
+      const parsed = parseArchiveKey(key);
+      if (parsed === null) continue;
+      const inner = parsed.inner;
+      // Only a notebook can be exported, so only a notebook is listed. The damaged index record is
+      // archived too and stays on the device; it is not a copy of anybody's notes.
+      if (inner !== WORKSPACE_KEY && !inner.startsWith("workspace:")) continue;
+      const doc = await readRecord(key);
+      if (doc === null) continue;
+      const copy = copyOf(key, "space", key, archivedName(inner, names), doc, files.ids);
+      archived.push({ id: key, name: copy.name, notes: copy.notes, lastModified: copy.lastModified, archivedAt: parsed.archivedAt, sample: copy.sample });
+    }
+    archived.sort((a, b) => b.archivedAt - a.archivedAt);
+
     return {
       status: "ok",
       copies,
+      archived,
       index: index.status === "ok" ? { status: "ok", problems: [] } : index.status === "absent" ? { status: "absent", problems: [] } : { status: "invalid", problems: index.problems },
       conflict,
       attachments: { count: files.count, bytes: files.bytes },
@@ -194,6 +255,18 @@ export async function rescueExport(id: string, format: "json" | "markdown"): Pro
   try {
     const survey = await rescueSurvey();
     if (survey.status !== "ok") return survey;
+    // An archived copy is a real record under its own key, so it exports exactly like a live one.
+    const archivedEntry = survey.archived.find((candidate) => candidate.id === id);
+    if (archivedEntry) {
+      const doc = await readRecord(archivedEntry.id);
+      if (doc === null) return { status: "refused", reason: "That archived copy could not be read." };
+      const copy: RescueCopy = { id: archivedEntry.id, kind: "legacy", key: archivedEntry.id, name: archivedEntry.name, notes: archivedEntry.notes, lastModified: archivedEntry.lastModified, sample: archivedEntry.sample, attachments: attachmentsIn(doc.notes, (await storedFiles()).ids) };
+      if (format === "json") {
+        const { blob } = await buildBackup(doc.notes, doc.folders);
+        return { status: "exported", copy, filename: filenameFor(copy, "json"), text: await blob.text(), notes: doc.notes.length };
+      }
+      return { status: "exported", copy, filename: filenameFor(copy, "md"), text: markdownOf(copy, doc), notes: doc.notes.length };
+    }
     const copy = survey.copies.find((candidate) => candidate.id === id);
     if (!copy) return { status: "refused", reason: "That notebook is not on this device any more." };
     const doc = await readRecord(copy.key);
@@ -231,14 +304,14 @@ export async function rescueChoose(id: string): Promise<RescueChooseResult> {
     // Archive first, and archive the raw records rather than the repaired ones: a rescue copy has to be
     // exactly what was on the device.
     const at = stamp();
-    const archived: string[] = [];
+    const archived: RescueArchived[] = [];
     for (const other of survey.copies) {
       if (other.key === chosen.key) continue;
       const raw = await readDoc<unknown>(other.key);
       if (raw === null) continue;
-      const key = archiveKey(at, other.key);
+      const key = await archive(other.key, at);
       await writeDoc(key, raw);
-      archived.push(key);
+      archived.push({ id: key, name: other.name, notes: other.notes, lastModified: other.lastModified, archivedAt: Number(at), sample: other.sample });
     }
 
     // The chosen copy becomes the notebook that opens.
@@ -281,12 +354,21 @@ export async function rescueRebuildIndex(): Promise<RescueRebuildResult> {
   try {
     const raw = await readDoc<unknown>(SPACES_KEY);
     const at = stamp();
-    const archived: string[] = [];
-    if (raw !== null) {
-      const key = archiveKey(at, SPACES_KEY);
-      await writeDoc(key, raw);
-      archived.push(key);
-    }
+    const archived: RescueArchived[] = [];
+    const archiveRecord = async (key: string, value: unknown, name: string, doc: { notes: Note[] } | null) => {
+      const archivedKey = await archive(key, at);
+      await writeDoc(archivedKey, value);
+      const times = doc?.notes.map((note) => Math.max(note.updated, note.created)).filter((time) => Number.isFinite(time)) ?? [];
+      archived.push({
+        id: archivedKey,
+        name,
+        notes: doc?.notes.length ?? 0,
+        lastModified: times.length > 0 ? Math.max(...times) : 0,
+        archivedAt: Number(at),
+        sample: (doc?.notes ?? []).slice(0, 2).map((note) => note.title),
+      });
+    };
+    if (raw !== null) await archiveRecord(SPACES_KEY, raw, DAMAGED_INDEX_NAME, null);
     const known = harvest(raw);
     const spaces: Space[] = [];
     const docs = new Map<string, { notes: Note[]; folders: string[] }>();
@@ -321,9 +403,7 @@ export async function rescueRebuildIndex(): Promise<RescueRebuildResult> {
       }
       // The raw record is archived before the key is reused as the mirror, so the bytes an older build wrote
       // are still on the device even after the key changes meaning.
-      const key = archiveKey(at, WORKSPACE_KEY);
-      await writeDoc(key, legacyRaw);
-      archived.push(key);
+      await archiveRecord(WORKSPACE_KEY, legacyRaw, LEGACY_NAME, doc);
     }
 
     if (spaces.length === 0) spaces.push({ id: newSpaceId(), name: DEFAULT_SPACE_NAME, created: now });
