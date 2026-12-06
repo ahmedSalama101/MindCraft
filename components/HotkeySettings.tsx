@@ -60,7 +60,11 @@ export default function HotkeySettings({
           const wasDropped = dropped[command] !== undefined;
           return (
             <li key={command} className="flex flex-wrap items-center gap-2 py-1">
-              <span className="min-w-0 flex-1 text-sm">{title}</span>
+              {/* A phone squeezes a flex-1 title to a sliver beside a long chord: "Command palette" became a
+                  6px column the key chip sat on top of (measured at 390px). The title takes the whole first line
+                  and the chord and buttons wrap under it, so the row reads as two lines instead of a broken one.
+                  From the sm breakpoint there is room for the one-line row it always had. */}
+              <span className="min-w-0 basis-full text-sm sm:basis-auto sm:flex-1">{title}</span>
               <kbd className="rounded bg-line px-2 py-1 font-mono text-xs" data-command={command}>
                 {active ? "Press the new shortcut" : (labelFor(command, table) ?? "none")}
               </kbd>
