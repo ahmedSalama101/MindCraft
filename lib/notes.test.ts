@@ -52,6 +52,13 @@ describe("backlinks", () => {
     const linker = mk({ id: "b2", title: "X", content: "[[ideas]]" });
     expect(backlinks([target, linker], target)).toHaveLength(1);
   });
+
+  it("lists a note that embeds the target, once, however many times it embeds it", () => {
+    const target = mk({ id: "a1", title: "Ideas" });
+    const embedder = mk({ id: "b2", title: "Hub", content: "![[Ideas]]\n\nand again ![[Ideas]]" });
+    const both = mk({ id: "c3", title: "Both", content: "![[Ideas]] and [[Ideas]]" });
+    expect(backlinks([target, embedder, both], target).map((n) => n.id)).toEqual(["b2", "c3"]);
+  });
 });
 
 describe("uniqueTitle", () => {

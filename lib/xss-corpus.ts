@@ -45,4 +45,14 @@ export const XSS_CORPUS: Payload[] = [
   { name: "htmlClass inside math", note: "$\\htmlClass{evil}{x}$" },
   { name: "htmlStyle inside math", note: "$\\htmlStyle{position:fixed;inset:0}{x}$" },
   { name: "script inside a math error", note: "$\\frac{<script>alert(1)</script>}{$" },
+  // Embed-shaped: the payload arrives through the embedded note, not through the parent's own text, and
+  // the sanitizer's rules have to hold one level down as well.
+  { name: "embed of a note whose body carries a javascript: link", note: "![[Hostile]]" },
+  { name: "embed of a note that embeds itself", note: "![[Loop]]" },
+  { name: "embed whose target looks like a script tag", note: "![[<script>alert(1)</script>]]" },
+  { name: "embed whose heading carries a payload", note: '![[Hostile#<img src=x onerror=alert(1)>]]' },
+  // A bang is not a separator: the prefix belongs to the grammar, so "wow![[Hostile]]" is an embed with
+  // the word "wow" in front of it, not a link that happens to follow an exclamation mark. Surprising
+  // enough to name (ADR-0022, Consequences).
+  { name: "an embed directly after a word and a bang", note: "wow![[Hostile]]" },
 ];

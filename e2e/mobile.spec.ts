@@ -258,3 +258,26 @@ test.describe("phone layout", () => {
     await expect(page.getByPlaceholder(/Start writing/)).toBeVisible();
   });
 });
+
+test("an embed on a phone is not editable in place, and its caption opens the target", async ({ page }) => {
+  scriptDialogs(page);
+  await openApp(page);
+  const target = uniqueTitle("Phone embed target");
+  await newNote(page, target, "the embedded words\n", { expectRow: false });
+  // At this width the note list is hidden while a note is open, so the second note starts from the list.
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  const parent = uniqueTitle("Phone embed parent");
+  await newNote(page, parent, `![[${target}]]\n`, { expectRow: false });
+
+  await page.getByRole("button", { name: "Read", exact: true }).click();
+  const embed = page.locator(".embed");
+  await expect(embed).toBeVisible();
+
+  // An embed is read-only in this build: a tap on its body must not open a field over the target's text.
+  await embed.getByText("the embedded words").tap();
+  await expect(page.getByPlaceholder(/Start writing/)).toHaveCount(0);
+  await expect(embed).toBeVisible();
+
+  await embed.locator(".embed-caption [data-wiki]").tap();
+  await expect(page.getByLabel("Note title"), "the caption navigates to the embedded note").toHaveValue(target);
+});

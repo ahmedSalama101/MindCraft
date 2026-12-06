@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { sliceSection } from "./embed";
 import { ALLOWED_CLASSES, MATH_CLASS, MAX_BRACKETS_PER_PARSE, lexBlocks, renderChunks, renderMarkdown, safeMathStyle, MAX_MATH_CANDIDATES } from "./markdown";
 import type { Note } from "./notes";
 import { XSS_CORPUS } from "./xss-corpus";
 
 const mk = (over: Partial<Note>): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 0, updated: 0, ...over });
-const NOTES: Note[] = [mk({ id: "a1", title: "Ideas" }), mk({ id: "b2", title: "Welcome to MindCraft" })];
+const NOTES: Note[] = [
+  mk({ id: "a1", title: "Ideas" }),
+  mk({ id: "b2", title: "Welcome to MindCraft" }),
+  // The two notes the embed-shaped corpus entries point at: one whose body carries payloads, and one
+  // that embeds itself.
+  mk({ id: "x1", title: "Hostile", content: '[click me](javascript:alert(1))\n\n<img src=x onerror=alert(1)>\n\n[[Ideas]]\n' }),
+  mk({ id: "x2", title: "Loop", content: "![[Loop]]\n" }),
+];
 
 const FORBIDDEN = ["script", "iframe", "style", "form", "object", "base", "template", "math", "svg", "video", "audio", "embed", "link", "meta", "frame", "frameset"];
 
@@ -209,5 +217,134 @@ describe("lexBlocks on a note with a table, the shape that used to throw", () =>
 
   it("keeps block structure and leaves no inline token arrays anywhere in the tree", () => {
     expect(JSON.stringify(lexBlocks(TABLE))).not.toContain('"tokens"');
+  });
+});
+
+describe("transclusion: ![[Target]]", () => {
+  const target = mk({
+    id: "t1",
+    title: "Target",
+    content: "# Target\n\nbody of the target\n\n## One\n\none body\n\n### Sub\n\nsub body\n\n## Two\n\ntwo body\n",
+  });
+  const big = mk({ id: "big", title: "Big", content: "y".repeat(250_000) });
+  const EMBEDS: Note[] = [...NOTES, target, big];
+
+  it("shows the target's body under a caption that names it, between the parent's own text", () => {
+    const html = renderMarkdown("before\n\n![[Target]]\n\nafter", EMBEDS);
+    expect(html).toContain('class="embed"');
+    expect(html).toContain('data-wiki="Target"');
+    expect(html).toContain("body of the target");
+    expect(html).toContain("before");
+    expect(html).toContain("after");
+  });
+
+  it("leaves the parent note's bytes alone", () => {
+    const content = "![[Target]]\n";
+    const note = mk({ id: "p", title: "Parent", content });
+    renderMarkdown(note.content, [...EMBEDS, note]);
+    expect(note.content).toBe(content);
+  });
+
+  it("slices a heading from the heading line to the next heading of the same or a higher level", () => {
+    expect(sliceSection(target.content, "one")).toBe("## One\n\none body\n\n### Sub\n\nsub body\n\n");
+    const html = renderMarkdown("![[Target#One]]", EMBEDS);
+    expect(html).toContain("one body");
+    expect(html).toContain("sub body");
+    expect(html).toContain(">One<");
+    expect(html).not.toContain("two body");
+    expect(html).not.toContain("body of the target");
+  });
+
+  it("finds the heading whatever its case", () => {
+    expect(renderMarkdown("![[Target#one]]", EMBEDS)).toContain("one body");
+  });
+
+  it("names a heading that is not there instead of showing the whole note", () => {
+    const html = renderMarkdown("![[Target#Nope]]", EMBEDS);
+    expect(html).toContain("Nope");
+    expect(html).toContain("Target");
+    expect(html).not.toContain("body of the target");
+  });
+
+  it("says a missing target is not written yet, and offers to create it", () => {
+    const html = renderMarkdown("![[Nowhere]]", EMBEDS);
+    expect(html).toContain("not written yet");
+    expect(html).toContain('data-wiki="Nowhere"');
+    expect(html).toContain("Create");
+  });
+
+  it("refuses a cycle with a visible line, renders the other note once, and terminates", () => {
+    const a = mk({ id: "a", title: "A", content: "A body here\n\n![[B]]\n" });
+    const b = mk({ id: "b", title: "B", content: "B body here\n\n![[A]]\n" });
+    const html = renderMarkdown(a.content, [a, b]);
+    expect(html).toContain("B body here");
+    expect((html.match(/A body here/g) ?? []).length).toBe(1);
+    expect(html).toContain("Circular embed: A → B → A");
+  });
+
+  it("refuses a note that embeds itself", () => {
+    const c = mk({ id: "c", title: "C", content: "C body\n\n![[C]]\n" });
+    const html = renderMarkdown(c.content, [c]);
+    expect((html.match(/C body/g) ?? []).length).toBe(1);
+    expect(html).toContain("Circular embed: C → C");
+  });
+
+  it("caps depth at two and shows the deeper embed as a link that was not expanded", () => {
+    const a = mk({ id: "a", title: "A", content: "body of A\n\n![[B]]\n" });
+    const b = mk({ id: "b", title: "B", content: "body of B\n\n![[C]]\n" });
+    const c = mk({ id: "c", title: "C", content: "body of C\n\n![[D]]\n" });
+    const d = mk({ id: "d", title: "D", content: "body of D\n" });
+    const html = renderMarkdown(a.content, [a, b, c, d]);
+    expect(html).toContain("body of B");
+    expect(html).toContain("body of C");
+    expect(html).not.toContain("body of D");
+    expect(html).toContain("not expanded");
+    expect(html).toContain('data-wiki="D"');
+  });
+
+  it("caps the characters drawn from embeds at 400,000 and says which note was too large", () => {
+    const html = renderMarkdown("![[Big]]\n\n![[Big]]\n", EMBEDS);
+    expect((html.match(/class="embed"/g) ?? []).length).toBe(1);
+    expect(html).toContain("Big");
+    expect(html).toContain("too large");
+    expect(html.length).toBeLessThan(400_000);
+  });
+
+  it("counts that budget per note, not for the whole session", () => {
+    expect(renderMarkdown("![[Big]]", EMBEDS)).toContain('class="embed"');
+    expect(renderMarkdown("![[Big]]", EMBEDS)).toContain('class="embed"');
+  });
+
+  it("renders an escaped bang as a literal ! and an ordinary link", () => {
+    const html = renderMarkdown("\\![[Target]]", EMBEDS);
+    expect(html).not.toContain('class="embed"');
+    expect(html).toContain('class="wikilink"');
+    expect(html).toContain("!<span");
+  });
+
+  it("renders an embed inside an inline code span as code", () => {
+    const html = renderMarkdown("write `![[Target]]` to embed", EMBEDS);
+    expect(html).not.toContain('class="embed"');
+    expect(html).toContain("<code>![[Target]]</code>");
+  });
+
+  it("treats a bang after a word as the prefix, not as punctuation before a link", () => {
+    const html = renderMarkdown("wow![[Target]]", EMBEDS);
+    expect(html).toContain('class="embed"');
+    expect(html).toContain("wow");
+  });
+
+  it("renders an embed inside a fence as text", () => {
+    const html = renderMarkdown("```\n![[Target]]\n```", EMBEDS);
+    expect(html).not.toContain('class="embed"');
+    expect(html).toContain("![[Target]]");
+  });
+
+  it("keeps a task checkbox inside an embed inert", () => {
+    const list = mk({ id: "l", title: "List", content: "- [ ] a task line\n" });
+    const html = renderMarkdown("![[List]]", [...EMBEDS, list]);
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain("disabled");
+    expect(html).not.toContain("data-task");
   });
 });
