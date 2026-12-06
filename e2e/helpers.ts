@@ -96,10 +96,20 @@ export type DialogLog = {
  * the behaviour under test: a purge guarded by two questions must be tested by answering them
  * separately.
  */
+const scriptedPages = new WeakSet<Page>();
+const setupTitles = new WeakMap<Page, string>();
+
 export function scriptDialogs(page: Page): DialogLog {
+  scriptedPages.add(page);
   const messages: string[] = [];
   const queue: boolean[] = [];
   page.on("dialog", async (dialog) => {
+    const setupTitle = setupTitles.get(page);
+    if (setupTitle !== undefined && dialog.type() === "prompt") {
+      setupTitles.delete(page);
+      await dialog.accept(setupTitle);
+      return;
+    }
     messages.push(dialog.message());
     const planned = queue.shift();
     const accept = planned === undefined ? true : planned;
@@ -233,12 +243,10 @@ export async function newNote(
   await expect(body).toBeVisible();
   await page.getByRole("button", { name: "Back to notes", exact: true }).click();
   const row = noteRow(page, "Untitled");
-  const dialogHandlers = page.listeners("dialog");
-  page.removeAllListeners("dialog");
-  page.once("dialog", (dialog) => void dialog.accept(title));
+  if (scriptedPages.has(page)) setupTitles.set(page, title);
+  else page.once("dialog", (dialog) => void dialog.accept(title));
   await row.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Rename…", exact: true }).click();
-  for (const handler of dialogHandlers) page.on("dialog", handler);
   await noteRow(page, title).click();
   if (options.expectRow !== false) await expect(noteRow(page, title)).toBeVisible();
   await body.fill(content);
