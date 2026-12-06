@@ -1464,7 +1464,7 @@ export default function App() {
         {open && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute left-0 top-0 z-10 h-32 w-1 rounded-br-full"
+            className="pointer-events-none absolute start-0 top-0 z-10 h-32 w-1 rounded-ee-full"
             style={{ background: activeFolder ? folderColor(activeFolder, prefs.folderHues) : "rgb(var(--accent))" }}
           />
         )}
