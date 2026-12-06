@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
+import BackButton from "./BackButton";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
 import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, docKeys, putRecords, readDoc, readRecord, setPurgeInProgress, setStoreUnreadable, storeIsUnreadable, updateDoc, writeDoc } from "@/lib/store";
 import { createSerialQueue } from "@/lib/write-queue";
@@ -1311,7 +1312,10 @@ export default function App() {
 
   const settingsPane = (
     <div className="safe-t flex-1 overflow-auto px-5 pb-5 pt-[max(1.25rem,var(--safe-top))]">
-      <h2 className="mb-1 text-xl font-semibold">Settings</h2>
+      <div className="-ms-2 mb-1 flex items-center gap-1">
+        <BackButton onClick={() => setTab("notes")} />
+        <h2 className="text-xl font-semibold">Settings</h2>
+      </div>
       <p className="mb-6 text-sm text-dim">{live.length} notes · stored only on this device · open source (Apache-2.0)</p>
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-dim">Appearance</h3>
@@ -1505,7 +1509,7 @@ export default function App() {
           />
         )}
         {tab === "ai" ? (
-          <AIPanel notes={live} cfg={cfg} setCfg={setCfg} activeId={activeId} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
+          <AIPanel notes={live} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
