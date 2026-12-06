@@ -48,6 +48,7 @@ import type { MenuVia } from "./useRowMenu";
 import { createSession } from "@/lib/commands/session";
 import { appendCapture, appendToNote, createFolder, createNote, deleteNote, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
 import { effectiveBindings, labelFor, resolve } from "@/lib/commands/keymap";
+import { afterCommand, afterTyping, undoRoute } from "@/lib/editor/undo-routing";
 import HotkeySettings from "./HotkeySettings";
 import type { CommandCall } from "@/lib/commands/types";
 
@@ -405,21 +406,31 @@ export default function App() {
   const patch = (id: string, p: Partial<Note>) => {
     // The editor reports one field at a time, so each field goes to the command that owns it and gets an
     // undo entry. Anything else keeps the plain update until it has a command of its own.
-    if (p.content !== undefined) { session.run(textEdit({ noteId: id, content: p.content })); return; }
+    if (p.content !== undefined) {
+      // A keystroke in the body: whatever a command wrote before this, the field owns its own undo again.
+      programmaticWrite.current = afterTyping(programmaticWrite.current);
+      session.run(textEdit({ noteId: id, content: p.content }));
+      return;
+    }
     if (p.folder !== undefined) { session.run(moveNote({ noteId: id, folder: p.folder })); return; }
     setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, ...p, updated: Date.now() } : n)));
   };
   /** The find bar's replaces run as commands, so they show in the undo history as "Replace"/"Replace all"
    *  and never merge with the keystroke after them. */
+  /** True while the note body was last written by a command rather than by typing. Undo inside the body
+   *  reads it: a replace leaves the browser with nothing to undo, so the app's history has to step in. */
+  const programmaticWrite = useRef(false);
   const runCommand = (call: CommandCall) => {
     const out = session.run(call);
-    if (!out.ok) alert(out.reason);
+    if (!out.ok) { alert(out.reason); return; }
+    programmaticWrite.current = afterCommand(programmaticWrite.current, call.id);
   };
   const replaceAcross = (changes: { noteId: string; content: string }[]) => {
     // One command, not one per note: an In-all-notes replace is one action, so it is one undo entry, and
     // it does not merge with the next keystroke the way a plain text.edit does.
     const out = session.run(replaceAcrossNotes({ changes }));
-    if (!out.ok) setToast(out.reason);
+    if (!out.ok) { setToast(out.reason); return; }
+    programmaticWrite.current = afterCommand(programmaticWrite.current, "text.replaceAcross");
   };
 
   /** A rename goes through the command now that lib/links.ts is on main: the command takes a unique
@@ -724,17 +735,37 @@ export default function App() {
       // question the table asks is where the key was pressed.
       const el = (e.target as HTMLElement | null) ?? (document.activeElement as HTMLElement | null);
       const editable = Boolean(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable));
-      const binding = resolve(
-        { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.isComposing },
-        editable ? "textField" : "other",
-        bindings,
-      );
+      const stroke = { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.isComposing };
+      let binding = resolve(stroke, editable ? "textField" : "other", bindings);
+      if (!binding && editable && programmaticWrite.current) {
+        // The one exception to `notTextField`: a command wrote this body, so the browser has no entry to
+        // undo and the app's history is the only place the previous text exists. Only undo and redo are
+        // taken this way - a bare "/" must still reach the field.
+        const own = resolve(stroke, "other", bindings);
+        if (own && (own.command === "edit.undo" || own.command === "edit.redo")) binding = own;
+      }
       if (!binding) return;
       if (binding.command === "palette.toggle") { e.preventDefault(); setPalette((p) => !p); return; }
       // The default is prevented only when the command layer actually reversed something, so the
       // browser's own undo still works inside the textarea when the session has nothing to reverse.
-      if (binding.command === "edit.undo") { if (session.undo().ok) e.preventDefault(); return; }
-      if (binding.command === "edit.redo") { if (session.redo().ok) e.preventDefault(); }
+      if (binding.command === "edit.undo" || binding.command === "edit.redo") {
+        if (undoRoute({ inTextField: editable, programmatic: programmaticWrite.current }) !== "app") return;
+        // The caret goes back where the person left it, clamped to the text the undo produced: the field is
+        // re-rendered from state, and without this the caret would land at the end of the note.
+        const field = el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT") ? (el as HTMLTextAreaElement) : null;
+        const caret = field ? field.selectionStart : null;
+        const out = binding.command === "edit.undo" ? session.undo() : session.redo();
+        if (!out.ok) return;
+        e.preventDefault();
+        programmaticWrite.current = false;
+        if (field && caret !== null) {
+          requestAnimationFrame(() => {
+            field.focus();
+            const at = Math.min(caret, field.value.length);
+            field.setSelectionRange(at, at);
+          });
+        }
+      }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);

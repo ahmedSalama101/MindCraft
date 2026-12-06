@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp } from "./helpers";
+import { openApp, waitForWorkspace } from "./helpers";
 
 /**
  * Regex mode in find and replace, end to end.
@@ -86,4 +86,56 @@ test("whole word turns itself off when regex mode comes on", async ({ page }) =>
   await page.getByRole("checkbox", { name: "Regex" }).check();
   await expect(wholeWord).not.toBeChecked();
   await expect(wholeWord).toBeDisabled();
+});
+
+/** Sets up a note, a pattern and a replacement, and runs Replace all. Returns the body, still focused or not. */
+async function replaceAllInNote(page: import("@playwright/test").Page, title: string, body: string) {
+  await openApp(page);
+  await writeNote(page, title, body);
+  await openFind(page);
+  await page.getByRole("checkbox", { name: "Regex" }).check();
+  await page.getByRole("textbox", { name: "Find", exact: true }).fill("(\\d{4})-(\\d{2})");
+  await page.getByRole("textbox", { name: "Replace with" }).fill("$2/$1");
+  await findBar(page).getByRole("button", { name: "Replace all" }).click();
+  const editor = page.locator("textarea").first();
+  await expect(editor).toHaveValue("12/2026 01/2027");
+  return editor;
+}
+
+test("with the caret still in the body, Ctrl+Z takes the replace back and it is saved", async ({ page }) => {
+  const editor = await replaceAllInNote(page, "Undo in field", "2026-12 2027-01");
+
+  // The caret goes back into the body, where the person was working. This is the state a command-written
+  // value has no native undo for, so the app's own undo has to answer the key here.
+  await editor.click();
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("Control+z");
+
+  await expect(editor).toHaveValue("2026-12 2027-01");
+  // On screen is the app's claim; the device is the fact.
+  await waitForWorkspace(
+    page,
+    (workspace) => workspace.notes.some((note) => note.title === "Undo in field" && note.content === "2026-12 2027-01"),
+    "the undone text, not just the undone screen",
+  );
+});
+
+test("the first keystroke after a replace gives the field its own undo back", async ({ page }) => {
+  const editor = await replaceAllInNote(page, "Typing again", "2026-12 2027-01");
+
+  await editor.click();
+  await editor.press("End");
+  await page.keyboard.type("!");
+  await expect(editor).toHaveValue("12/2026 01/2027!");
+
+  // Typed text is the field's own: from here Ctrl+Z is the browser's, and it must not reach the app's
+  // history and reverse the replace.
+  await page.keyboard.press("Control+z");
+  await expect(editor).toHaveValue(/12\/2026/);
+  await expect(editor).not.toHaveValue("2026-12 2027-01");
+  await waitForWorkspace(
+    page,
+    (workspace) => workspace.notes.some((note) => note.title === "Typing again" && note.content.includes("12/2026")),
+    "the replaced text still on the device",
+  );
 });
