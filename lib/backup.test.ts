@@ -455,6 +455,23 @@ describe("a file that carries every space", () => {
     expect(raw.folders).toBeUndefined();
   });
 
+  it("carries a favourite on the note, because it is part of the note and not a second list", async () => {
+    // A favourite kept in a list of ids would need that list to travel in the file too, and a file without
+    // it would restore the notes and silently lose every star. On the note, it is already in the file.
+    await clearFiles();
+    const favourited: BackupSpace = {
+      id: "space-fav",
+      name: "Home",
+      created: 10,
+      notes: [mk({ id: "fav00001", title: "Kept", content: "kept", favouritedAt: 700 })],
+      folders: [],
+    };
+    const { blob } = await buildSpacesBackup([favourited], {}, DEFAULT_SETTINGS, "space-fav");
+    const parsed = parseSpacesBackup(await blob.text());
+    expect(parsed.spaces[0].notes[0].favouritedAt).toBe(700);
+    expect(parsed.spaceProblems).toEqual([]);
+  });
+
   it("round-trips every space, its notes, folders, name and deleted stamp", async () => {
     await clearFiles();
     const { blob } = await buildSpacesBackup([spaceA, spaceB, spaceOld], {}, DEFAULT_SETTINGS, spaceA.id);

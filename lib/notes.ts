@@ -3,7 +3,13 @@ import { preparedNote } from "./link-cache";
 import { indexableText } from "./index-text";
 import { NOTE_CONTENT_LIMIT } from "./limits";
 
-export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
+/** `favouritedAt` is when the note was favourited, not whether it is: the favourites list is ordered by
+ *  it, so a boolean would need a second list to know the order, and that second list is the thing that
+ *  goes stale when a note is renamed, moved or deleted. It lives on the note for the same reason: a
+ *  rename rewrites titles and links and never the record, so the mark survives it, and a note carried to
+ *  another space carries it too. Absent means not favourited, which is what every note written before
+ *  this field reads as. */
+export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; favouritedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
 
 /** A note in the trash keeps its row and its content; only this stamp marks it. Notes written before
  *  the trash existed simply have no `deletedAt`, which reads as "not deleted". */
@@ -272,9 +278,14 @@ export function sanitizeNotesWithReport(
     const importedFrom = keepProvenance && typeof o.importedFrom === "string" && IMPORTED_FROM_RE.test(o.importedFrom) ? o.importedFrom : undefined;
     const importedHash = keepProvenance && typeof o.importedHash === "string" && CONTENT_HASH_RE.test(o.importedHash) ? o.importedHash : undefined;
     const importedLength = keepProvenance && typeof o.importedLength === "number" && Number.isInteger(o.importedLength) && o.importedLength >= 0 ? o.importedLength : undefined;
+    // A favourite is a moment, so it is kept only when it is a usable one. It is not provenance: a file
+    // that says its note was favourited is telling the truth about that note, and dropping it would lose
+    // a star on every restore.
+    const favouritedAt = typeof o.favouritedAt === "number" && Number.isFinite(o.favouritedAt) && o.favouritedAt > 0 ? o.favouritedAt : undefined;
     notes.push({
       id, title, folder: cleanFolder(o.folder), content, created: n(o.created), updated: n(o.updated),
-      ...(deletedAt ? { deletedAt } : {}), ...(importedFrom ? { importedFrom } : {}),
+      ...(deletedAt ? { deletedAt } : {}), ...(favouritedAt ? { favouritedAt } : {}),
+      ...(importedFrom ? { importedFrom } : {}),
       ...(importedHash ? { importedHash } : {}), ...(importedLength !== undefined ? { importedLength } : {}),
     });
   });

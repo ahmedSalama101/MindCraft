@@ -4,9 +4,9 @@ import { createHistory, record } from "./history";
 import { createRegistry, redoLast, undoLast } from "./registry";
 import { isDeleted } from "@/lib/notes";
 import {
-  appendCapture, appendToNote, createFolder, createNote, deleteNote, duplicateNote, fromTemplate, insertText, moveNote, noteCommands,
-  prefixLine, renameNote, replaceAcrossNotes, replaceAllInNote, replaceInNote, restoreFromTrash, textEdit,
-  wrapSelection,
+  appendCapture, appendToNote, createFolder, createNote, deleteNote, duplicateNote, favouriteNote, fromTemplate, insertText,
+  moveNote, noteCommands, prefixLine, renameNote, replaceAcrossNotes, replaceAllInNote, replaceInNote, restoreFromTrash,
+  textEdit, toggleFavourite, wrapSelection,
 } from "./note-commands";
 import type { CommandCall, NotesState } from "./types";
 
@@ -547,6 +547,7 @@ describe("every registered command", () => {
     { name: "note.delete", call: deleteNote({ noteId: "a1", at: 100 }), exact: false },
     { name: "note.restore", call: restoreFromTrash({ noteId: "a1", at: 100 }), exact: false },
     { name: "note.append", call: appendToNote({ noteId: "a1", text: "\n![](attach:file0001)\n", at: 100 }) },
+    { name: "note.favourite", call: toggleFavourite({ noteId: "a1", at: 100 }) },
   ];
 
   for (const { name, call, exact = true } of cases) {
@@ -569,7 +570,7 @@ describe("every registered command", () => {
     });
   }
 
-  it("registers exactly the sixteen commands that exist today", () => {
+  it("registers exactly the seventeen commands that exist today", () => {
     expect(registry.list().map((c) => c.id).sort()).toEqual(cases.map((c) => c.name).sort());
   });
 
@@ -657,5 +658,71 @@ describe("note.append", () => {
   it("undoes to the previous body, so an attachment reference is one undo away from gone", () => {
     const { undone } = roundTrip(base(), appendToNote({ noteId: "a1", text: "\n![](attach:file0001)\n", at: 100 }));
     expect(undone.notes[0].content).toBe(alpha.content);
+  });
+});
+
+describe("note.favourite", () => {
+  const favourited = (): NotesState => ({ notes: [mk({ favouritedAt: 200 }), beta], folders: ["Projects", "Templates"] });
+
+  it("stamps the moment it was favourited and leaves the note's own updated time alone", () => {
+    // A star is not an edit: stamping `updated` would move the note to the top of an updated-ordered list
+    // and write a revision for a change to none of its text.
+    const out = dispatch(base(), toggleFavourite({ noteId: "a1", at: 700 }));
+    expect(out.state.notes[0].favouritedAt).toBe(700);
+    expect(out.state.notes[0].updated).toBe(alpha.updated);
+    expect(out.state.notes[0].content).toBe(alpha.content);
+    expect(out.state.notes[1]).toEqual(beta);
+  });
+
+  it("takes the mark off by removing the field, so a note that stopped being one is stored like a note that never was", () => {
+    const out = dispatch(favourited(), toggleFavourite({ noteId: "a1", at: 700 }));
+    expect("favouritedAt" in out.state.notes[0]).toBe(false);
+    expect(out.state.notes[0].updated).toBe(alpha.updated);
+  });
+
+  it("keeps the moment a note already had, so a second tap cannot reorder the list", () => {
+    const out = dispatch(favourited(), favouriteNote({ noteId: "a1", on: true, at: 900 }));
+    expect(out.state.notes[0].favouritedAt).toBe(200);
+  });
+
+  it("changes nothing when asked to remove a favourite the note never had", () => {
+    const out = dispatch(base(), favouriteNote({ noteId: "a1", on: false, at: 900 }));
+    expect(out.state.notes).toEqual(base().notes);
+  });
+
+  it("undoes to the moment the note was favourited, not the moment of the undo", () => {
+    // A toggle as the inverse would mint the undo's own clock as the new moment, and the note would come
+    // back at the top of the list instead of where it was.
+    const { undone } = roundTrip(favourited(), favouriteNote({ noteId: "a1", on: false, at: 999 }));
+    expect(undone.notes[0].favouritedAt).toBe(200);
+  });
+
+  it("undoes an added favourite by removing it again", () => {
+    const { undone } = roundTrip(base(), toggleFavourite({ noteId: "a1", at: 700 }));
+    expect("favouritedAt" in undone.notes[0]).toBe(false);
+  });
+
+  it("says which way it went, so the history is not just the word Favourite", () => {
+    const added = dispatch(base(), toggleFavourite({ noteId: "a1", at: 700 }));
+    const removed = dispatch(favourited(), toggleFavourite({ noteId: "a1", at: 700 }));
+    expect(added.entry.label).toBe("Add to favourites");
+    expect(removed.entry.label).toBe("Remove from favourites");
+  });
+
+  it("refuses a note that is not here", () => {
+    expect(registry.dispatch(base(), toggleFavourite({ noteId: "gone", at: 700 })).ok).toBe(false);
+  });
+
+  it("keeps the star through a rename, because a rename rewrites the title and the links and not the record", () => {
+    const out = dispatch(favourited(), renameNote({ noteId: "a1", title: "Alpha renamed", at: 800 }));
+    expect(out.state.notes[0].title).toBe("Alpha renamed");
+    expect(out.state.notes[0].favouritedAt).toBe(200);
+  });
+
+  it("keeps the star through the trash and back", () => {
+    const deleted = dispatch(favourited(), deleteNote({ noteId: "a1", at: 800 }));
+    expect(deleted.state.notes[0].favouritedAt).toBe(200);
+    const restored = dispatch(deleted.state, restoreFromTrash({ noteId: "a1", at: 900 }));
+    expect(restored.state.notes[0].favouritedAt).toBe(200);
   });
 });

@@ -90,6 +90,20 @@ describe("a restore of a file that carries several spaces", () => {
     expect(outcome.report.spaceProblems).toEqual([]);
   });
 
+  it("puts a favourite back with its note, at the moment it was favourited", async () => {
+    await started();
+    const fav: BackupSpace = {
+      id: "space-fav", name: "Home", created: 10,
+      notes: [noteIn("fav00001", "Kept", "kept", { favouritedAt: 700 })],
+      folders: [],
+    };
+    const outcome = await restoreSpacesBackup(await fileOf([fav], fav.id), { now: 1000 });
+    expect(outcome.status).toBe("restored");
+
+    const doc = await readDoc<{ notes: Note[] }>(workspaceKey("space-fav"));
+    expect(doc?.notes[0].favouritedAt).toBe(700);
+  });
+
   it("leaves the device in the space it was in, not the one the file says was open", async () => {
     const device = await started();
     await restoreSpacesBackup(await fileOf([home, client]), { now: 1000 });
