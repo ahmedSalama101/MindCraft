@@ -75,6 +75,7 @@ import { appendCapture, appendToNote, createFolder, createNote, deleteNote, inse
 import { effectiveBindings, labelFor, resolve } from "@/lib/commands/keymap";
 import { afterCommand, afterTyping, undoRoute } from "@/lib/editor/undo-routing";
 import HotkeySettings from "./HotkeySettings";
+import RescueSection from "./RescueSection";
 import type { CommandCall } from "@/lib/commands/types";
 
 /** Direct writers that are not commands: the known bypasses of the command layer.
@@ -1522,6 +1523,8 @@ export default function App() {
         <p className="text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders, attached files and your preferences, so restoring it on a new phone brings everything back.</p>
       </div>
 
+      <RescueSection failed={loadFailed} />
+
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">This device</h3>
       <div className="mb-3 space-y-3">
         <button onClick={() => setPalette(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Command palette ({labelFor("palette.toggle", bindings) ?? "no shortcut"})</button>
@@ -1555,6 +1558,9 @@ export default function App() {
         <SaveBanner
           message={save.state === "error" ? `Not saved. ${save.error}` : `Storage problem: ${storageProblem}`}
           onRetry={retrySave}
+          // A storage problem that is not a failed write is not fixed by trying again: the way out is in
+          // Settings, and the banner is the only thing on screen while the start is refusing.
+          action={storageProblem ? { label: "What now?", onClick: () => { setOpen(false); setTrashOpen(false); setTab("settings"); } } : undefined}
         />
       )}
       {noteMenu && (() => {
