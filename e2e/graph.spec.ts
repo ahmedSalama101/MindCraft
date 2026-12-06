@@ -47,3 +47,22 @@ test("the graph still draws every note after switching away and back", async ({ 
   await expect(countLine).toHaveText(new RegExp(`^${seeded + 1} of ${seeded + 1} notes`));
   await expect(page.locator("canvas")).toBeVisible();
 });
+
+/**
+ * An embed is a link, so it is an edge: the note that embeds another depends on it exactly as much as one
+ * that names it with a plain link. The canvas has no DOM to ask, so the edge is read back through the
+ * local graph's count, which is what a person reads to know what the picture is showing.
+ */
+test("an embed draws an edge, so the local graph reaches the embedded note", async ({ page }) => {
+  await openApp(page);
+  await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
+
+  const leaf = uniqueTitle("Embedded leaf");
+  await newNote(page, leaf, "no links here at all\n");
+  const hub = uniqueTitle("Embedding hub");
+  await newNote(page, hub, `![[${leaf}]]\n`);
+
+  await goToSection(page, "Graph");
+  await page.getByLabel("Graph depth").fill("1");
+  await expect(page.getByText(/within 1 link$/)).toHaveText("2 notes within 1 link");
+});

@@ -258,6 +258,20 @@ body :focus-visible {
 .prose-md img { max-width: 100%; border-radius: 6px; }
 .prose-md .tag { color: rgb(var(--accent-ink)); font-weight: 500; }
 
+/* ---- Transcluded notes (![[Target]], ADR-0022) ------------------------------------------------
+   An embed is a block the renderer draws in place of a link: a caption that names the target, then
+   the target's own rendered body. It reads as a quotation of another note, so it is inset and edged
+   rather than coloured, and the caption is the one part that acts. */
+.prose-md .embed { border: 1px solid rgb(var(--line)); border-radius: 10px; background: rgb(var(--panel)); padding: .1rem .9rem .7rem; margin: .8rem 0; }
+.prose-md .embed-caption { font-size: .75rem; letter-spacing: .02em; margin: .55rem 0 .1rem; }
+.prose-md .embed-caption .wikilink { border-bottom: none; }
+.prose-md .embed-note { color: rgb(var(--dim)); font-size: .9rem; margin: .5rem 0 .2rem; }
+.prose-md .embed-missing { border-style: dashed; }
+.prose-md .embed-refused, .prose-md .embed-circular { border-style: dashed; }
+.prose-md .embed-circular .embed-note { color: rgb(var(--danger)); }
+/* The parser closes the paragraph an embed sits in, which leaves an empty one on each side of the box. */
+.prose-md p:empty { display: none; }
+
 /* ---- The note menu (design ruling, 2026-12-05) ------------------------------------------------
    Overlay shadow and --panel fill, 1px --line edge, 10px radius, 240px fixed width (set in the
    component), 6px inner padding. Rows: 44px where the pointer is coarse, 36px on a fine pointer,

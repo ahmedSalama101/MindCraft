@@ -144,3 +144,50 @@ describe("the renderer and the link set agree", () => {
     expect(renderedLinks(content)).toEqual(["Target", "Target", "Target"]);
   });
 });
+
+describe("an embed is a link with a ! in front", () => {
+  it("is one link whose raw and start include the !", () => {
+    const [l] = scanLinks("![[A]]");
+    expect(l).toMatchObject({ target: "A", embed: true, raw: "![[A]]", start: 0, end: 6 });
+  });
+
+  it("leaves a plain link with embed false", () => {
+    expect(scanLinks("[[A]]")[0]).toMatchObject({ embed: false, raw: "[[A]]", start: 0 });
+  });
+
+  it("keeps the heading and the alias, and puts start on the !", () => {
+    const [l] = scanLinks("see ![[A#Part|shown]] now");
+    expect(l).toMatchObject({ target: "A", heading: "Part", alias: "shown", embed: true, start: 4, raw: "![[A#Part|shown]]" });
+  });
+
+  it("is not a link where a plain link would not be one either", () => {
+    expect(scanLinks("```\n![[A]]\n```")).toEqual([]);
+    expect(scanLinks("<!-- ![[A]] -->")).toEqual([]);
+    // An escaped ! is literal text, so what follows is an ordinary link, not an embed.
+    expect(scanLinks("\\![[A]]")[0]).toMatchObject({ embed: false, raw: "[[A]]" });
+  });
+
+  it("counts as a target for backlinks, the graph and the outbound list", () => {
+    expect(linkTargets("![[A]] and [[B]]")).toEqual(["A", "B"]);
+  });
+});
+
+describe("renaming a note that is embedded somewhere", () => {
+  // The plan calls this the likeliest bug in the feature: without the prefix the rename silently turns
+  // every embed of the note into a plain link, and nothing else in the app would report it.
+  it("keeps the ! on an embed", () => {
+    expect(renameLinks("![[Old]]", "Old", "New")).toBe("![[New]]");
+  });
+
+  it("keeps the ! with the heading and the alias", () => {
+    expect(renameLinks("![[Old#Part|shown]]", "Old", "New")).toBe("![[New#Part|shown]]");
+  });
+
+  it("rewrites an embed and a plain link to the same note in one pass", () => {
+    expect(renameLinks("![[Old]] then [[Old]] then [[Old|alias]]", "Old", "New")).toBe("![[New]] then [[New]] then [[New|alias]]");
+  });
+
+  it("leaves an embed of another note alone", () => {
+    expect(renameLinks("![[Older]]", "Old", "New")).toBe("![[Older]]");
+  });
+});

@@ -28,6 +28,8 @@ export type WikiLink = {
   end: number;
   /** The exact text of the link as written. */
   raw: string;
+  /** True for `![[Target]]`: the same link, drawn as the target's body instead of its name. */
+  embed: boolean;
 };
 
 export const norm = (s: string) => s.trim().toLowerCase();
@@ -36,7 +38,7 @@ export const norm = (s: string) => s.trim().toLowerCase();
  *  because that is how a link inside a table cell has to be written, and the renderer reads it that way.
  *  A backslash is not allowed inside the target, so `[[a\|b]]` cannot be mistaken for a target ending in
  *  a backslash. */
-const LINK = /\[\[([^\]|#\n\\]+?)(?:#([^\]|\n]*?))?(?:(\\?)\|([^\]\n]+?))?\]\]/g;
+const LINK = /!?\[\[([^\]|#\n\\]+?)(?:#([^\]|\n]*?))?(?:(\\?)\|([^\]\n]+?))?\]\]/g;
 
 /** The same expression anchored at the start, for a renderer that is handed the rest of the text and has
  *  to decide whether a link begins here. It is the same grammar as the scan, so the two cannot drift. */
@@ -52,6 +54,8 @@ export type LinkParts = {
   /** What the reader sees. */
   label: string;
   separator: "|" | "\\|";
+  /** True when the link was written with the `!` that asks the renderer to draw its target. */
+  embed: boolean;
 };
 
 /** Reads a link that begins exactly at the start of `src`, or null. This is the one place the grammar is
@@ -63,6 +67,7 @@ export function linkAtStart(src: string): LinkParts | null {
   const alias = m[4];
   return {
     raw: m[0],
+    embed: m[0].startsWith("!"),
     target: (m[1] ?? "").trim(),
     ...(heading && heading.trim() ? { heading: heading.trim() } : {}),
     ...(alias !== undefined ? { alias: alias.trim() } : {}),
@@ -155,8 +160,10 @@ export function maskNonProse(src: string, opts: { blankCodeSpans?: boolean } = {
   }
 
   // backslash escapes: the escaped character can no longer start or end a link. An escaped pipe is left
-  // alone on purpose: inside a table cell `\|` is how the alias separator is written.
-  for (const m of src.matchAll(/\\([\\[\]`*_#~])/g)) blank(chars, m.index!, m.index! + m[0].length);
+  // alone on purpose: inside a table cell `\|` is how the alias separator is written. `!` is here because
+  // `\![[x]]` is a literal exclamation mark followed by an ordinary link, which is what the renderer draws
+  // for it; without this the scan would call it an embed and the two would disagree.
+  for (const m of src.matchAll(/\\([\\[\]`*_#~!])/g)) blank(chars, m.index!, m.index! + m[0].length);
 
   // A caller that has no use for the text inside a code span (the tag scan) gets it blanked too, so
   // there is still exactly one definition of what is not prose.
@@ -201,7 +208,9 @@ export function renameLinks(content: string, from: string, to: string): string {
     out += content.slice(at, l.start);
     const heading = l.heading ? `#${l.heading}` : "";
     const alias = l.alias === undefined ? "" : `${l.separator}${l.alias}`;
-    out += `[[${to}${heading}${alias}]]`;
+    // the `!` is part of the link, so a rename has to write it back: without this every embed of the
+    // renamed note would silently become a plain link, and nothing in the app would report it
+    out += `${l.embed ? "!" : ""}[[${to}${heading}${alias}]]`;
     at = l.end;
   }
   return at === 0 ? content : out + content.slice(at);

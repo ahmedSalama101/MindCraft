@@ -5,6 +5,7 @@ import { urlFor } from "./attachments";
 import { linkAtStart } from "./links";
 import { classLanguage, isHighlightable, TOKEN_CLASSES } from "./highlight";
 import { renderMath } from "./math";
+import { beginRender, renderEmbed } from "./embed";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
@@ -151,15 +152,21 @@ const md = new Marked({ gfm: true, breaks: true, async: false });
 md.use({
   extensions: [mathBlock, mathInline, {
     name: "wikilink", level: "inline",
+    // start() is a hint, not the reader: the anchored linkAtStart match decides where a link begins, and
+    // marked tries an inline extension at every position before its own escape rule. ADR-0022 Amendment 1
+    // measured this; a second reader here disagreed with the scan and bought nothing.
     start(src: string) { return src.indexOf("[["); },
     tokenizer(src: string) {
       // the grammar is lib/links.ts and only lib/links.ts; a second expression here is how the reader
       // and the backlinks drifted apart before
       const l = linkAtStart(src);
-      if (l) return { type: "wikilink", raw: l.raw, target: l.target, label: l.label };
+      if (l) return { type: "wikilink", raw: l.raw, target: l.target, label: l.label, heading: l.heading, embed: l.embed };
     },
     renderer(t) {
-      const tok = t as unknown as { target: string; label: string };
+      const tok = t as unknown as { target: string; label: string; heading?: string; embed?: boolean };
+      // The one branch point transclusion adds to this file: an embed is drawn by lib/embed.ts, which owns
+      // the cycle stack, the depth cap and the character budget.
+      if (tok.embed) return renderEmbed(tok, ctx, renderMarkdown);
       const ok = !!findByTitle(ctx, tok.target);
       return `<span class="wikilink${ok ? "" : " missing"}" role="link" tabindex="0" data-wiki="${esc(tok.target)}">${esc(tok.label)}</span>`;
     },
@@ -202,6 +209,10 @@ md.use({
 export const ALLOWED_CLASSES = [
   "wikilink", "missing", "attach-img", "attach-missing",
   "math", "math-block", "math-error", "math-pending",
+  // An embed's own elements (ADR-0022): the box, its caption, its body, and the line that says why an
+  // embed was refused or not written.
+  "embed", "embed-caption", "embed-body", "embed-note",
+  "embed-missing", "embed-circular", "embed-refused",
   ...TOKEN_CLASSES,
 ];
 
@@ -243,10 +254,16 @@ export function safeMathStyle(value: string): string | null {
 
 const LANGUAGE_CLASS = /^language-[\w-]{1,30}$/;
 
-const TAGS = ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "em", "strong", "del", "a", "span", "table", "thead", "tbody", "tr", "th", "td", "input", "img"];
+const TAGS = ["div", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "em", "strong", "del", "a", "span", "table", "thead", "tbody", "tr", "th", "td", "input", "img"];
 // `style` and the two aria attributes are here for one element only, the formula wrapper and KaTeX's own
-// spans inside it; the hook below removes them everywhere else.
-const ATTRS = ["href", "title", "class", "data-wiki", "type", "checked", "disabled", "align", "start", "role", "tabindex", "src", "alt", "download", "style", "aria-label", "aria-hidden"];
+// spans inside it; the hook below removes them everywhere else. `dir` is here for the embed elements, and
+// the hook is what keeps it there.
+const ATTRS = ["href", "title", "class", "data-wiki", "type", "checked", "disabled", "align", "start", "role", "tabindex", "src", "alt", "download", "style", "aria-label", "aria-hidden", "dir"];
+
+/** The only elements that may carry `dir`: the embed box, its caption, its body and the line the app writes
+ *  itself (a refusal, or "not written yet"). `dir` is what lets an Arabic note embedded in an English one
+ *  read in its own direction, and nothing else in a rendered note has a reason to set one. */
+const DIR_OK = /^(embed|embed-caption|embed-body|embed-note)$/;
 
 let hooked = false;
 function hook() {
@@ -289,6 +306,9 @@ function hook() {
       el.setAttribute("type", "checkbox");
       el.setAttribute("disabled", "");
     }
+    // `dir` is allowed through only for the embed elements that need it (see DIR_OK), so a direction
+    // cannot be set on anything else in a note.
+    if (el.hasAttribute("dir") && !Array.from(el.classList).some((c) => DIR_OK.test(c))) el.removeAttribute("dir");
     // data-* attributes are allowed through DOMPurify only so that the wiki link target and a formula's
     // pending LaTeX survive; every other one is removed.
     const isMathSpan = tag === "SPAN" && el.classList.contains("math");
@@ -420,10 +440,27 @@ export const lexBlocks = (src: string) => {
 export function renderMarkdown(content: string, notes: Note[]): string {
   hook();
   ctx = notes;
-  mathOff = tooManyDollars(content);
-  const html = md.parse(content) as string;
-  return DOMPurify.sanitize(html, {
-    ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: true, ALLOW_ARIA_ATTR: true,
-    ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|blob:)/i, FORBID_ATTR: ["id", "name"], FORBID_TAGS: ["style", "script", "form", "iframe", "svg", "math"],
-  });
+  // An embed renders its target through this same function, so the outermost call is where a render pass
+  // begins: the cycle stack and the character budget in lib/embed.ts belong to it, and the nested calls
+  // share them. The output is still a pure function of (text, notes) - the pass is reset on every call.
+  const end = beginRender(content);
+  // `mathOff` is module state the tokenizers read while parsing, and a nested render happens in the middle
+  // of the parent's parse: without this, an embed of a dollar-heavy note would switch math off for the rest
+  // of the note around it.
+  const outerMathOff = mathOff;
+  try {
+    mathOff = tooManyDollars(content);
+    const html = md.parse(content) as string;
+    return DOMPurify.sanitize(html, {
+      ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: true, ALLOW_ARIA_ATTR: true,
+      // `dir` is a value attribute, not a URL, but DOMPurify checks every allowed attribute's value against
+      // ALLOWED_URI_REGEXP and would drop "auto". Naming it here is what lets it through; the hook below is
+      // what keeps it on the three embed elements and nowhere else.
+      ADD_URI_SAFE_ATTR: ["dir"],
+      ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|blob:)/i, FORBID_ATTR: ["id", "name"], FORBID_TAGS: ["style", "script", "form", "iframe", "svg", "math"],
+    });
+  } finally {
+    mathOff = outerMathOff;
+    end();
+  }
 }
