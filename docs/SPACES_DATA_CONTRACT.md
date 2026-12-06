@@ -69,6 +69,15 @@ No note is damaged and nothing is lost, so this is a colour that can be shared, 
 leaking and it should be decided rather than inherited. The fix is a `folderHues` map inside
 `workspace:<id>`, which is a change to the design branch's own storage and not to this one.
 
+**A favourite is on the note.** `Note.favouritedAt` is the moment a note was favourited, so it is per
+space for the same reason the note is, it survives a rename (a rename rewrites titles and links, never
+the record), it survives being carried to another space, and it travels in a backup with the note it
+belongs to rather than in a list of ids that can drift from the notes it names. A trashed note keeps the
+mark on its record and is left out of the list until it comes back, at the moment it had. The surface
+reads it with `isFavourite` / `favouriteAt` / `favouriteGroups` from `lib/favourites.ts` and changes it
+with `toggleFavourite` / `favouriteNote` from `lib/commands/note-commands.ts`; the section a row lands in
+is display only, decided by `isBookmark`.
+
 ## 3. The API
 
 All of these live in `lib/spaces.ts` unless stated. Each returns a union: `status: "ok"` shapes carry
