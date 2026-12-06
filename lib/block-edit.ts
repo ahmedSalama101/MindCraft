@@ -208,8 +208,13 @@ export function restep(prev: Split, next: string): Restep {
   const prose = (t: string) => !t.includes("\t") && !/^[\s#>|*+`~=:_\-.0-9]*$/.test(t) && /[\p{L}\p{N}]/u.test(t);
   const lineProse = !line || (prose(lineText) && prose(newLine));
   const prefixFence = !line || /[`~]{3,}/.test(prev.text.slice(line.start, line.start + prefixOld.length));
+  // The mirror of the rule at the line's start, at the block's end: whitespace typed after the last character
+  // of a list is a space block of its own in the split, not part of the list, so an edit that adds only
+  // whitespace there has to be decided by the parser. A character typed at the end of the last item is not
+  // that, and keeps the fast path.
+  const listEndSafe = block.kind !== "list" || prefix < block.end || /[^ \t]/.test(inserted);
 
-  if (keepsText && tableSafe && linePlain && lineEndSafe && lineProse && !prefixFence) {
+  if (keepsText && tableSafe && linePlain && lineEndSafe && lineProse && !prefixFence && listEndSafe) {
     if (block.kind !== SPACE && block.kind !== CODE && block.kind !== UNSPLIT) {
       const blocks = prev.blocks.slice();
       blocks[first] = { start: block.start, end: block.end + delta, kind: block.kind };

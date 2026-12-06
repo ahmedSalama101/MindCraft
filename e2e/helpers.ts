@@ -300,7 +300,8 @@ export async function newNote(
   // This preserves fixtures whose first heading intentionally differs from their name.
   // The direct new-note naming regression does not use this helper.
   // A note's text is seeded in Source, where one textarea is the whole note: in Live the textarea is the
-  // caret's block, so a fill would replace that block and not the note. Tests that are about Live say so.
+  // caret's block, so a fill would replace that block and not the note. Then back to Live, because that is
+  // the mode the app ships in and the one the rest of the test should be looking at.
   await setMode(page, "edit");
   const body = page.getByPlaceholder(/Start writing/);
   await body.fill("");

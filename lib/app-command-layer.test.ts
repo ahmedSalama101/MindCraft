@@ -161,6 +161,9 @@ describe("creating a note at the root", () => {
     expect(link, "the note should render its wiki link in Read").not.toBeNull();
     await click(link as HTMLElement);
     expect(noteRows(container)).toContain("Ghost note");
+    // The mode is stored now, so it outlives this test: leaving the app in Preview would open the next test's
+    // note rendered, with no textarea to type into.
+    await pickMode(container, "live");
   });
 
   it("makes a real note from a template", async () => {

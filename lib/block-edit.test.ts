@@ -400,6 +400,23 @@ describe("a refusal is sticky only while the note is still past a cap", () => {
   });
 });
 
+describe("the end of a list block is the mirror of the start of a line", () => {
+  it("a space typed after the last character of a list is a space block, not part of the list", () => {
+    const text = "- one\n- two\n- three\n";
+    const next = text.slice(0, 19) + " " + text.slice(19);
+    const { blocks, lexed } = restep(split(text), next);
+    expect(lexed).toBeGreaterThan(0);
+    tiles(next, blocks);
+    agreesWithFullSplit(next, blocks);
+  });
+
+  it("a character typed at the end of the last item is still the fast path", () => {
+    const text = "- one\n- two\n- three\n";
+    const next = text.slice(0, 19) + "x" + text.slice(19);
+    expect(restep(split(text), next).lexed).toBe(0);
+  });
+});
+
 describe("a list takes the fast path, because its boundary lives in the line prefix", () => {
   // The over-correction this replaces made a long list the slow case: with every list edit on the window
   // path, one keystroke in a 4,000-item list re-lexed the whole list three times over, 100 ms against 7.6 ms
