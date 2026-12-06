@@ -662,6 +662,8 @@ export default function App() {
         return { hotkeys: next };
       });
       setPrefs((p) => ({ ...p, hotkeys: written.hotkeys, rev: written.rev }));
+      // A shortcut that was dropped on load is gone from the record now (every write is validated), so its note goes too.
+      setPrefsProblems((ps) => ps.filter((x) => x.field !== `hotkeys.${command}`));
     } catch (err) {
       setToast(err instanceof SettingsConflict ? err.message : `The shortcut could not be saved. ${describeStorageError(err)}`);
     }
@@ -1134,7 +1136,7 @@ export default function App() {
       <AccentPicker hue={prefs.accentHue} theme={theme} onHueChange={setAccentHue} onHueCommit={() => void commitAccentHue()} />
 
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Keyboard shortcuts</h3>
-      <HotkeySettings hotkeys={prefs.hotkeys} onChange={(command, binding) => void setHotkey(command, binding)} />
+      <HotkeySettings hotkeys={prefs.hotkeys} dropped={Object.fromEntries(prefsProblems.filter((x) => x.field.startsWith("hotkeys.")).map((x) => [x.field.slice("hotkeys.".length), x.message]))} onChange={(command, binding) => void setHotkey(command, binding)} />
 
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Preferences</h3>
       <div className="mb-3 space-y-2">
@@ -1210,15 +1212,15 @@ export default function App() {
       </nav>
 
       <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:border-r md:border-line ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
-        <div className="safe-t flex items-center justify-between px-4 pb-2 pt-4">
+        <div className="safe-t flex items-center justify-between gap-2 px-4 pb-2 pt-4">
           <div className="flex items-baseline gap-2">
             <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
             <SaveStatus state={save} />
           </div>
-          <div className="flex gap-1">
-            <button onClick={() => setPalette(true)} aria-label="Command palette" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{labelFor("palette.toggle", bindings) === labelFor("palette.toggle") ? "⌘K" : (labelFor("palette.toggle", bindings) ?? "Palette")}</button>
-            <button onClick={newFolder} aria-label="New folder" className="rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
-            <button onClick={() => create()} aria-label="New note" className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
+          <div className="flex min-w-0 gap-1">
+            <button onClick={() => setPalette(true)} aria-label="Command palette" title={`Command palette (${labelFor("palette.toggle", bindings) ?? "no shortcut"})`} className="min-w-0 max-w-[5.5rem] shrink truncate rounded-md bg-panel px-3 py-2 text-sm active:bg-line">{labelFor("palette.toggle", bindings) === labelFor("palette.toggle") ? "⌘K" : (labelFor("palette.toggle", bindings) ?? "Palette")}</button>
+            <button onClick={newFolder} aria-label="New folder" className="shrink-0 whitespace-nowrap rounded-md bg-panel px-3 py-2 text-sm active:bg-line">+ Folder</button>
+            <button onClick={() => create()} aria-label="New note" className="shrink-0 whitespace-nowrap rounded-md bg-accent px-3 py-2 text-sm font-medium text-black">+ Note</button>
           </div>
         </div>
         {tab === "search" ? searchPane : <div className="flex min-h-0 flex-1 flex-col">{filteredTree}{tagsPane}</div>}

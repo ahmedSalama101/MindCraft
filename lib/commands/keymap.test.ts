@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BINDINGS, REBINDABLE, bindingProblem, effectiveBindings, formatBinding, labelFor, normaliseKey, parseBinding, resolve, strokeFromEvent, type Binding, type KeyEventLike } from "./keymap";
+import { BINDINGS, REBINDABLE, bindingProblem, commandTitle, effectiveBindings, formatBinding, labelFor, normaliseKey, parseBinding, resolve, strokeFromEvent, type Binding, type KeyEventLike } from "./keymap";
 
 /** Turns a table row into the event a browser would send for it. */
 const eventFor = (stroke: Binding["stroke"]): KeyEventLike => ({
@@ -262,5 +262,17 @@ describe("rebinding: the table in force", () => {
 
   it("shows the person's own key in the palette label", () => {
     expect(labelFor("find.open", effectiveBindings({ "find.open": "Alt+F3" }))).toBe("Alt F3");
+  });
+});
+
+describe("naming the command that holds a key", () => {
+  it("uses the real title for every table binding, never the raw id", () => {
+    expect(bindingProblem("find.open", { key: "s", mod: true })).toBe('Cmd/Ctrl S already does "Save". Change that one first.');
+    expect(bindingProblem("find.open", { key: "b", mod: true })).toMatch(/"Bold"/);
+    expect(bindingProblem("find.open", { key: "i", mod: true })).toMatch(/"Italic"/);
+    for (const b of BINDINGS) {
+      expect(commandTitle(b.command), b.command).not.toMatch(/\./);
+    }
+    expect(commandTitle("edit.undo")).toBe("Undo");
   });
 });

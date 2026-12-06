@@ -116,6 +116,18 @@ export const REBINDABLE: { command: string; title: string }[] = [
   { command: "edit.redo", title: "Redo" },
 ];
 
+/** The name a person knows each command by, for every command in the table, rebindable or not. A message
+ *  about a clash names the command that holds the key, and that may be Save or Bold, which cannot be rebound. */
+const TITLES: Record<string, string> = {
+  "save.flush": "Save",
+  "format.bold": "Bold",
+  "format.italic": "Italic",
+  "panel.close": "Close panels",
+};
+export function commandTitle(command: string): string {
+  return REBINDABLE.find((r) => r.command === command)?.title ?? TITLES[command] ?? command;
+}
+
 /** Keys that stay with the browser or with text editing. Stealing them would break copy and paste or leave
  *  a person unable to close the tab, and the browser would not let the page have some of them anyway. */
 const RESERVED_WITH_MOD = new Set(["c", "v", "x", "a", "w", "t", "n", "q", "l", "r", "tab"]);
@@ -218,8 +230,7 @@ export function bindingProblem(command: string, stroke: KeyStroke, bindings: Bin
   const context = contextOf(command);
   const clash = bindings.find((b) => b.command !== command && sameKeys(b.stroke, stroke) && overlap(b.context, context));
   if (clash) {
-    const title = REBINDABLE.find((r) => r.command === clash.command)?.title ?? clash.command;
-    return `${strokeLabel(stroke)} already does "${title}". Change that one first.`;
+    return `${strokeLabel(stroke)} already does "${commandTitle(clash.command)}". Change that one first.`;
   }
   return null;
 }

@@ -15,9 +15,13 @@ import {
  *  what is allowed live in lib/commands/keymap.ts; this component only asks them and shows the answer. */
 export default function HotkeySettings({
   hotkeys,
+  dropped = {},
   onChange,
 }: {
   hotkeys: Record<string, string>;
+  /** Commands whose saved shortcut was read and then not used, with the reason. Each gets a Reset, because
+   *  the value is still in the record until a write replaces it. */
+  dropped?: Record<string, string>;
   /** `binding` is the stored form ("Mod+J"), or null to go back to the default. */
   onChange: (command: string, binding: string | null) => void;
 }) {
@@ -53,6 +57,7 @@ export default function HotkeySettings({
         {REBINDABLE.map(({ command, title }) => {
           const changed = hotkeys[command] !== undefined && labelFor(command, table) !== labelFor(command, BINDINGS);
           const active = listening === command;
+          const wasDropped = dropped[command] !== undefined;
           return (
             <li key={command} className="flex flex-wrap items-center gap-2 py-1">
               <span className="min-w-0 flex-1 text-sm">{title}</span>
@@ -67,7 +72,7 @@ export default function HotkeySettings({
               >
                 {active ? "Cancel" : "Change"}
               </button>
-              {changed && !active && (
+              {(changed || wasDropped) && !active && (
                 <button
                   type="button"
                   aria-label={`Reset shortcut for ${title} to ${labelFor(command, BINDINGS)}`}
@@ -76,6 +81,9 @@ export default function HotkeySettings({
                 >
                   Reset
                 </button>
+              )}
+              {wasDropped && !active && problem?.command !== command && (
+                <p role="alert" className="basis-full text-xs text-warning">The saved shortcut was not used: {dropped[command]}</p>
               )}
               {problem?.command === command && (
                 <p role="alert" className="basis-full text-xs text-warning">{problem.message}</p>
