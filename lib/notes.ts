@@ -1,4 +1,5 @@
-import { linkTargets, norm, renameLinks } from "./links";
+import { norm, renameLinks } from "./links";
+import { preparedNote } from "./link-cache";
 import { NOTE_CONTENT_LIMIT } from "./limits";
 
 export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
@@ -17,9 +18,11 @@ export function findByTitle(notes: Note[], title: string) {
   return notes.find((n) => norm(n.title) === t);
 }
 
+/** Who points here. The targets of each note come from `preparedNote`, which rescans a note only when that
+ *  note has changed: this used to run a link scan over the whole library on every editor render. */
 export function backlinks(notes: Note[], note: Note) {
   const t = norm(note.title);
-  return notes.filter((n) => n.id !== note.id && linkTargets(n.content).some((l) => norm(l) === t));
+  return notes.filter((n) => n.id !== note.id && preparedNote(n).links.some((l) => l.key === t));
 }
 
 export function uniqueTitle(notes: Note[], base: string) {

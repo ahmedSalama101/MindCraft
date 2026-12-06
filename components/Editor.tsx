@@ -97,6 +97,55 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     [mode, chunks, shownCount, notes],
   );
 
+  /** The height to assume for a Read block the browser has not drawn yet.
+   *
+   *  `content-visibility: auto` (app/globals.css) lets the browser skip a block that is far from the
+   *  viewport, and a skipped block has no height until it is drawn, so the scrollbar is drawn from an
+   *  estimate. A fixed estimate is wrong for most notes: 5em over-read a note of long paragraphs by 54%
+   *  and under-read a note of short sections by 24%, and either way the scrollbar thumb changes size while
+   *  the note is read. The blocks at the top of the note are already laid out, so their measured height is
+   *  an estimate taken from this note's own type and width, for one layout of content that was being laid
+   *  out anyway. */
+  const readRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = readRef.current;
+    if (!el || mode !== "read") return;
+    // Two frames: the first lets the browser lay the note out, the second runs after it has drawn the
+    // blocks near the top of it, which is when their heights are real.
+    let inner = 0;
+    const frame = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => {
+        const kids = Array.from(el.children) as HTMLElement[];
+        const byTag = new Map<string, { sum: number; n: number }>();
+        let total = 0;
+        let totalN = 0;
+        // The first screenful is read from the top, so it is never skipped: a block that is on screen when
+        // the note opens must be its real height, or the note moves under the reader as it is drawn.
+        const windowHeight = el.clientHeight;
+        const base = el.getBoundingClientRect().top;
+        for (const kid of kids) {
+          const h = kid.getBoundingClientRect().height;
+          if (h <= 0) continue;
+          const top = kid.getBoundingClientRect().top - base;
+          if (top < windowHeight) kid.style.contentVisibility = "visible";
+          total += h;
+          totalN += 1;
+          const tag = kid.tagName.toLowerCase();
+          const slot = byTag.get(tag) ?? { sum: 0, n: 0 };
+          slot.sum += h;
+          slot.n += 1;
+          byTag.set(tag, slot);
+        }
+        if (!totalN) return;
+        el.style.setProperty("--read-block-h", `${Math.min(600, Math.max(24, Math.round(total / totalN)))}px`);
+        for (const [tag, slot] of byTag) {
+          el.style.setProperty(`--read-h-${tag}`, `${Math.min(600, Math.max(16, Math.round(slot.sum / slot.n)))}px`);
+        }
+      });
+    });
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(inner); };
+  }, [mode, html, shownCount, note.id]);
+
   // [[ autocomplete
   const before = note.content.slice(0, sel);
   const m = /\[\[([^\]\n|]*)$/.exec(before);
@@ -452,7 +501,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           </div>
         )}
         <div
-          className="prose-md min-h-0 flex-1 overflow-auto p-4" dir="auto"
+          ref={readRef}
+          className="prose-md read-blocks min-h-0 flex-1 overflow-auto p-4" dir="auto"
           onClick={(e) => {
             const el = (e.target as HTMLElement).closest("[data-wiki]");
             const w = el?.getAttribute("data-wiki");
