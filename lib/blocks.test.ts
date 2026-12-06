@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blocksOf, MAX_BLOCKS, UNSPLIT } from "./blocks";
+import { blocksOf, MAX_BLOCKS, MAX_BRACKETS, MAX_LINES, UNSPLIT } from "./blocks";
 import { MAX_BRACKETS_PER_PARSE, lexBlocks } from "./markdown";
 
 /**
@@ -45,13 +45,26 @@ describe("blocksOf", () => {
       expect(at, `the last block ends at the end of the note (${name})`).toBe(text.length);
       expect(blocks.map((b) => text.slice(b.start, b.end)).join("")).toBe(text);
       // Tiling is guaranteed by construction, so on its own it proves only that no character was dropped.
-      // These two say the boundaries are the parser's: one block per token, and each block's text is that
-      // token's raw (compared on the normalised copy, because the lexer normalises line endings).
-      const raws = lexBlocks(text.replace(/\r\n?/g, "\n")).map((t) => t.raw ?? "").filter((r) => r.length > 0);
-      expect(blocks.length, `one block per token (${name})`).toBe(raws.length);
-      blocks.forEach((b, i) => {
-        expect(text.slice(b.start, b.end).replace(/\r\n?/g, "\n"), `block ${i} is its token's raw (${name})`).toBe(raws[i]);
-      });
+      // These say the boundaries are the parser's: every token's raw is covered by a run of whole blocks, in
+      // order, and no block's text ends with a line ending (that is the trailing-newline rule: the line
+      // endings of a heading's raw are a space block of their own, not part of the heading's text).
+      const norm = (v: string) => v.replace(/\r\n?/g, "\n");
+      const raws = lexBlocks(norm(text)).map((t) => t.raw ?? "").filter((r) => r.length > 0);
+      let cursor = 0;
+      for (const raw of raws) {
+        let covered = "";
+        while (covered.length < raw.length && cursor < blocks.length) {
+          covered += norm(text.slice(blocks[cursor].start, blocks[cursor].end));
+          cursor++;
+        }
+        expect(covered, `a token's raw is covered by whole blocks (${name})`).toBe(raw);
+      }
+      expect(cursor, `no blocks left over (${name})`).toBe(blocks.length);
+      for (const b of blocks) {
+        const slice = norm(text.slice(b.start, b.end));
+        if (/^\s*$/.test(slice)) continue;
+        expect(slice.endsWith("\n"), `a block's text does not end with a line ending (${name})`).toBe(false);
+      }
     });
   }
 
@@ -107,5 +120,78 @@ describe("blocksOf on a note it cannot split", () => {
     const text = "[".repeat(MAX_BRACKETS_PER_PARSE + 1);
     const blocks = blocksOf(text);
     expect(blocks.map((b) => text.slice(b.start, b.end)).join("")).toBe(text);
+  });
+});
+
+describe("the trailing-newline rule", () => {
+  it("a heading's text carries no blank line; the line endings are a space block", () => {
+    // `marked` gives a heading raw its separator ("# H\n\n") and a paragraph raw none ("text"). One rule
+    // for both: the line endings belong to a space block, so a heading's textarea never holds a blank line.
+    const text = "# H\n\ntext";
+    const blocks = blocksOf(text);
+    expect(text.slice(blocks[0].start, blocks[0].end)).toBe("# H");
+    expect(blocks[0].kind).toBe("heading");
+    expect(blocks[1].kind).toBe("space");
+    expect(text.slice(blocks[1].start, blocks[1].end)).toBe("\n\n");
+    expect(text.slice(blocks[2].start, blocks[2].end)).toBe("text");
+  });
+
+  it("no block's text ends with a line ending", () => {
+    for (const text of ["# H\n\ntext", "- a\n", "- a\n\n- b\n", "> q\n\nafter\n", "| a |\n| - |\n| 1 |\n"]) {
+      for (const b of blocksOf(text)) {
+        const slice = text.slice(b.start, b.end);
+        if (/^\s*$/.test(slice)) continue;
+        expect(slice.endsWith("\n"), `no trailing line ending in ${JSON.stringify(text)}: ${JSON.stringify(slice)}`).toBe(false);
+      }
+    }
+  });
+});
+
+describe("a raw the parser rewrote", () => {
+  // The reviewer's minimal triggers: marked's list raw is "- a\n", which is not in the source, so the scan
+  // gave up on the whole note and live preview silently died for these. Trimmed, it is found.
+  for (const text of ["- a ", "text\n\n- a ", "- a\t"]) {
+    it(`still splits: ${JSON.stringify(text)}`, () => {
+      const blocks = blocksOf(text);
+      expect(blocks.length, "more than one block, so the note was not refused").toBeGreaterThan(1);
+      expect(blocks.map((b) => text.slice(b.start, b.end)).join("")).toBe(text);
+      expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
+    });
+  }
+
+  it("and the ones that were already fine stay fine", () => {
+    for (const text of ["- a  ", "- a\n", "- a\n\n- b"]) {
+      const blocks = blocksOf(text);
+      expect(blocks.some((b) => b.kind === UNSPLIT), JSON.stringify(text)).toBe(false);
+    }
+  });
+});
+
+describe("the budgets are checked before the work they bound", () => {
+  it("23 KB of list lines is refused without lexing it", () => {
+    // Measured on the branch before this: 23 KB of "- a" lines is 116 ms of lexing, every one of them thrown
+    // away, because a blank-line count cannot see a note that has no blank lines.
+    const text = "- a\n".repeat(5_888).slice(0, 23 * 1024);
+    const started = performance.now();
+    const blocks = blocksOf(text);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].kind).toBe(UNSPLIT);
+    expect(performance.now() - started).toBeLessThan(20);
+  });
+
+  it("a fenced block full of blank lines is not refused", () => {
+    // 2,014 characters, 2,000 blank lines inside one fence, 0.16 ms to lex, three tokens. A blank-line count
+    // that does not skip fences refuses cheap input, which is the wrong refusal.
+    const text = "```\n" + "\n".repeat(2000) + "```";
+    const blocks = blocksOf(text);
+    expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
+    expect(blocks.map((b) => text.slice(b.start, b.end)).join("")).toBe(text);
+  });
+
+  it("the line and bracket budgets refuse at their measured limits", () => {
+    expect(blocksOf("line\n".repeat(MAX_LINES))[0].kind).not.toBe(UNSPLIT);
+    expect(blocksOf("line\n".repeat(MAX_LINES + 1))[0].kind).toBe(UNSPLIT);
+    expect(blocksOf("[".repeat(MAX_BRACKETS) + "x")[0].kind).not.toBe(UNSPLIT);
+    expect(blocksOf("[".repeat(MAX_BRACKETS + 1) + "x")[0].kind).toBe(UNSPLIT);
   });
 });
