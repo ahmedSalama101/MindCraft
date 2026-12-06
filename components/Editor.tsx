@@ -32,6 +32,7 @@ type Props = {
   onOpenTitle: (title: string) => void;
   onOpen: (id: string) => void;
   onDelete: () => void;
+  onDuplicate?: () => void;
   onBack: () => void;
   cfg: AIConfig;
   onSetup: () => void;
@@ -47,6 +48,8 @@ type Props = {
   /** Takes back the last command. Optional, and passed only while there is something to take back: a button
    *  that is always there and sometimes does nothing is worse than one that appears when it can act. */
   onUndo?: () => void;
+  /** Whether this note is a favourite, and the toggle for it. The toggle is not wired to storage yet: the
+   *  data layer owns that, and until it lands the star keeps its own state so the two marks can be seen. */
   /** Opens the version history panel on mount, for the note menu's "Version history" action. */
   openHistory?: boolean;
   /** The body element itself, for the window key handler: undo is the app's inside this one field and the
@@ -75,6 +78,138 @@ export function titleFromFirstHeading(
   return norm(next) === norm(currentTitle) ? null : next;
 }
 
+/** The writing bar's icon family: one 20x20 box, one stroke weight, round joins, and no filled shape
+ *  anywhere. A letter is drawn as a letter because that is the convention for bold, italic and headings,
+ *  but it sits in the same box and on the same line as the drawn ones, so the row reads as one set of
+ *  marks rather than three kinds. */
+const STROKE = {
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.5,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+} as const;
+
+function Glyph({ children, nudge = 0 }: { children: React.ReactNode; nudge?: number }) {
+  return (
+    <span className="flex h-5 w-5 items-center justify-center" style={nudge ? { transform: `translateY(${nudge}px)` } : undefined}>
+      {children}
+    </span>
+  );
+}
+
+/** Brackets for a link, a pair of chevrons for inline code: the same stroke, so neither reads heavier. */
+function LinkGlyph() {
+  return (
+    <Glyph>
+      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+        <path d="M5.6 5H3.6v10h2M8.6 5H6.6v10h2M11.4 5h2v10h-2M14.4 5h2v10h-2" {...STROKE} />
+      </svg>
+    </Glyph>
+  );
+}
+
+function CodeGlyph() {
+  return (
+    <Glyph>
+      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+        <path d="M7.8 6.2 4 10l3.8 3.8M12.2 6.2 16 10l-3.8 3.8" {...STROKE} />
+      </svg>
+    </Glyph>
+  );
+}
+
+/** A picture, not a square: a frame with a horizon and a sun. The checklist is the square in this row, and
+ *  two squares at 44px read as the same tool. */
+function ImageGlyph() {
+  return (
+    <Glyph>
+      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+        <rect x="3.2" y="4.6" width="13.6" height="10.8" rx="2" {...STROKE} />
+        <circle cx="7.6" cy="8.2" r="1.1" {...STROKE} />
+        <path d="M4 13.4 8 9.6l2.9 2.8 2.1-2 3 2.9" {...STROKE} />
+      </svg>
+    </Glyph>
+  );
+}
+
+function TaskGlyph() {
+  return (
+    <Glyph>
+      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+        <rect x="3.6" y="3.6" width="12.8" height="12.8" rx="3" {...STROKE} />
+        <path d="M7 10.2l2.2 2.2 3.9-4.4" {...STROKE} />
+      </svg>
+    </Glyph>
+  );
+}
+
+function MathGlyph() {
+  return (
+    <Glyph>
+      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+        <path d="M13.6 5.2H6.9l4 4.8-4 4.8h6.7" {...STROKE} />
+      </svg>
+    </Glyph>
+  );
+}
+
+function QuoteGlyph() {
+  return (
+    <Glyph>
+      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+        <path d="M8.2 6.4C6.2 7.2 5 8.8 5 10.9c0 1.7.9 2.7 2.3 2.7 1.2 0 2-.9 2-2s-.8-1.9-1.8-1.9c-.2 0-.4 0-.5.1.2-.9 1-1.6 1.9-2zM15.2 6.4c-2 .8-3.2 2.4-3.2 4.5 0 1.7.9 2.7 2.3 2.7 1.2 0 2-.9 2-2s-.8-1.9-1.8-1.9c-.2 0-.4 0-.5.1.2-.9 1-1.6 1.9-2z" {...STROKE} />
+      </svg>
+    </Glyph>
+  );
+}
+
+function BulletGlyph() {
+  return (
+    <Glyph>
+      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+        <circle cx="5.6" cy="7" r="1.1" {...STROKE} />
+        <circle cx="5.6" cy="13" r="1.1" {...STROKE} />
+        <path d="M9.4 7h5.4M9.4 13h5.4" {...STROKE} />
+      </svg>
+    </Glyph>
+  );
+}
+
+function NumberGlyph() {
+  return (
+    <Glyph>
+      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+        <path d="M4.2 6.2 5.6 5.4v4.4M3.9 13.4h3.2l-1.9-2.2c1.4-.2 2-.9 2-1.9 0-1.1-.8-1.7-1.9-1.7-.7 0-1.2.2-1.6.6" {...STROKE} />
+        <path d="M11.4 7.6h5M11.4 12.8h5" {...STROKE} />
+      </svg>
+    </Glyph>
+  );
+}
+
+/** Share: an arrow leaving a tray, in the same 20 box and the same single stroke as the rest of the
+ *  family - not a rounded square with a plus, which is what it replaced. */
+function ShareGlyph() {
+  return (
+    <Glyph>
+      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+        <path d="M10 2.9v9.3M6.7 6.2 10 2.9l3.3 3.3" {...STROKE} />
+        <path d="M5.3 9.7H3.7v7.4h12.6V9.7h-1.6" {...STROKE} />
+      </svg>
+    </Glyph>
+  );
+}
+
+/** A letter, drawn as a letter: bold, italic and headings are read as letters everywhere. It sits in the
+ *  same 20x20 box as the drawn marks so the row has one optical line. */
+function LetterGlyph({ children, nudge = 0 }: { children: React.ReactNode; nudge?: number }) {
+  return (
+    <Glyph nudge={nudge}>
+      <span className="text-[13.5px] font-semibold leading-none tracking-tight">{children}</span>
+    </Glyph>
+  );
+}
+
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
  *  type on every render instead of a new one. */
 function Btn({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) {
@@ -83,7 +218,14 @@ function Btn({ children, onClick, label }: { children: React.ReactNode; onClick:
   );
 }
 
-export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory, bodyRef }: Props) {
+// One shape for every control in the bar: a 44 touch target, one optical centre, no fixed width so the
+// row can be seven across on a 390 screen without clipping the primary button.
+const NAVBTN = "flex h-11 w-11 min-w-0 shrink-0 items-center justify-center rounded-full text-dim active:bg-line";
+const ONSTATE = "bg-[rgb(var(--sunken))] text-ink";
+const MENUITEM = "block w-full rounded px-2 py-2 text-start text-sm active:bg-line";
+const MENUDIV = "my-1 h-px bg-line";
+
+export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory, bodyRef }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
@@ -212,6 +354,29 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     syncTitleFromHeading(content);
     if (caret !== undefined) pendingSelection.current = { start: caret, end: caretEnd ?? caret };
   };
+  // Share is a sheet, not a second row of icons: the row stays seven. A link to a note would need a
+  // route that opens a note by id and this app has none, so the sheet carries the note's text and its
+  // .md file, and the phone's own share sheet only where the browser has one.
+  const [share, setShare] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [canShare, setCanShare] = useState(false);
+  useEffect(() => {
+    setCanShare(typeof navigator !== "undefined" && typeof navigator.share === "function");
+  }, []);
+  const copyMarkdown = async () => {
+    try {
+      await navigator.clipboard.writeText(note.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+  const nativeShare = () => {
+    if (typeof navigator === "undefined" || typeof navigator.share !== "function") return;
+    navigator.share({ title: note.title, text: note.content }).catch(() => {});
+  };
+
   const insert = (left: string, right = "", placeholder = "") => {
     const el = ta.current!; const s = el.selectionStart, e = el.selectionEnd;
     const mid = note.content.slice(s, e) || placeholder;
@@ -507,56 +672,92 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                   them. Seven fits at 390 wide with a 44px touch target and a 2px gap, so the island stays two
                   rows tall and no row is left half empty. */}
               <div className="grid grid-cols-7 items-center gap-0.5">
-                <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><b>B</b></Btn>
-                {/* A slanted capital I: at this size a plain italic serif I reads as a slash. */}
-                <Btn label="Italic" onClick={() => insert("*", "*", "italic")}><span className="inline-block -skew-x-12 font-serif">I</span></Btn>
-                <Btn label="Strikethrough" onClick={() => insert("~~", "~~", "text")}><s>S</s></Btn>
-                <Btn label="Inline code" onClick={() => insert("`", "`", "code")}>{"</>"}</Btn>
-                <Btn label="Link" onClick={() => insert("[[", "]]")}>[[ ]]</Btn>
-                <Btn label="Math" onClick={() => insert("$", "$", "x")}>∑</Btn>
-                <Btn label="Image" onClick={() => insert("![", "](url)", "alt")}>▣</Btn>
+                <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><LetterGlyph>B</LetterGlyph></Btn>
+                <Btn label="Italic" onClick={() => insert("*", "*", "italic")}>
+                  {/* A slanted stem between two serifs. A bare slanted I at this size is a slash. */}
+                  <Glyph>
+                    <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+                      <path d="M7.6 5h4.2M8.2 15h4.2M11.6 5l-3.2 10" {...STROKE} />
+                    </svg>
+                  </Glyph>
+                </Btn>
+                <Btn label="Strikethrough" onClick={() => insert("~~", "~~", "text")}>
+                  <Glyph><span className="relative text-[13.5px] font-semibold leading-none">S<span aria-hidden="true" className="absolute -left-[2px] -right-[2px] top-1/2 h-px bg-current" /></span></Glyph>
+                </Btn>
+                <Btn label="Inline code" onClick={() => insert("`", "`", "code")}><CodeGlyph /></Btn>
+                <Btn label="Link" onClick={() => insert("[[", "]]")}><LinkGlyph /></Btn>
+                <Btn label="Math" onClick={() => insert("$", "$", "x")}><MathGlyph /></Btn>
+                <Btn label="Image" onClick={() => insert("![", "](url)", "alt")}><ImageGlyph /></Btn>
               </div>
               <div aria-hidden="true" className="mx-auto h-px w-[92%] bg-line" />
               <div className="grid grid-cols-7 items-center gap-0.5">
-                <Btn label="Heading 1" onClick={() => linePrefix("# ")}>H1</Btn>
-                <Btn label="Heading 2" onClick={() => linePrefix("## ")}>H2</Btn>
-                <Btn label="Heading 3" onClick={() => linePrefix("### ")}>H3</Btn>
-                <Btn label="List" onClick={() => linePrefix("- ")}>•</Btn>
-                <Btn label="Numbered list" onClick={() => linePrefix("1. ")}>1.</Btn>
-                <Btn label="Task" onClick={() => linePrefix("- [ ] ")}>☐</Btn>
-                <Btn label="Quote" onClick={() => linePrefix("> ")}>❝</Btn>
+                <Btn label="Heading 1" onClick={() => linePrefix("# ")}><LetterGlyph>H1</LetterGlyph></Btn>
+                <Btn label="Heading 2" onClick={() => linePrefix("## ")}><LetterGlyph>H2</LetterGlyph></Btn>
+                <Btn label="Heading 3" onClick={() => linePrefix("### ")}><LetterGlyph>H3</LetterGlyph></Btn>
+                <Btn label="List" onClick={() => linePrefix("- ")}><BulletGlyph /></Btn>
+                <Btn label="Numbered list" onClick={() => linePrefix("1. ")}><NumberGlyph /></Btn>
+                <Btn label="Task" onClick={() => linePrefix("- [ ] ")}><TaskGlyph /></Btn>
+                <Btn label="Quote" onClick={() => linePrefix("> ")}><QuoteGlyph /></Btn>
               </div>
             </div>
           )}
-          <div className="flex items-center gap-[var(--gap-1)]">
-          <button onClick={onBack} aria-label="Back to notes" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full text-dim active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><BackIcon size={20} /></button>
-          {/* Only when there is something to undo, so it cannot sit there dead. Its name is not just
-              "Undo": the toast bar has one of those, and two buttons with one name is one too many. */}
-          {onUndo && <button onClick={onUndo} aria-label="Undo last change" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full text-dim active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]">↶</button>}
-          <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" aria-pressed={links} className={`flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)] ${links ? "bg-[rgb(var(--sunken))] text-ink" : "text-dim"}`}><LinkIcon size={18} /></button>
-          <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)] ${outline ? "bg-[rgb(var(--sunken))] text-ink" : "text-dim"}`}><OutlineIcon size={18} /></button>
-          <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full text-dim active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><AttachIcon size={18} /></button>
-          <input ref={filePick} type="file" hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); if (files.length) onAttach(files); e.target.value = ""; }} />
-          <div className="relative">
-            <button onClick={() => setMenu(!menu)} aria-label="More" aria-expanded={menu} className={`flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)] ${menu ? "bg-[rgb(var(--sunken))] text-ink" : "text-dim"}`}><MoreIcon size={18} /></button>
-            {menu && (
-              <div className="absolute bottom-[calc(100%+var(--gap-2))] end-0 z-30 w-56 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
-                <label className="block px-2 py-1 text-xs text-dim">Folder</label>
-                <select value={note.folder} onChange={(e) => { onChange({ folder: e.target.value }); setMenu(false); }} className="mb-1 w-full rounded bg-bg p-2 text-sm">
-                  <option value="">(root)</option>
-                  {folders.map((f) => <option key={f} value={f}>{f}</option>)}
-                </select>
-                <button onClick={() => { setHist(!hist); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Version history ({history.length})</button>
-                <button onClick={() => { insert("```\n", "\n```", "code"); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Code block</button>
-                <button onClick={() => { download(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Download .md</button>
-                <button onClick={() => { if (confirm(`Move "${note.title}" to Trash? You can restore it from the trash.`)) onDelete(); }} className="block w-full rounded px-2 py-2 text-start text-sm text-red-400 active:bg-line">Move to Trash</button>
-              </div>
+          {share && (
+            <div role="dialog" aria-label="Share note" className="mb-1.5 flex flex-col gap-0.5 border-b border-line pb-1.5">
+              <button onClick={copyMarkdown} className={MENUITEM}>{copied ? "Copied" : "Copy as Markdown"}</button>
+              <button onClick={() => { download(); setShare(false); }} className={MENUITEM}>Export .md</button>
+              {canShare && <button onClick={nativeShare} className={MENUITEM}>Share…</button>}
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-[var(--gap-1)]">
+            <button onClick={onBack} aria-label="Back to notes" className={NAVBTN}><BackIcon size={20} /></button>
+            {/* Undo is beside Back and only exists when there is something to undo, so it can never sit
+                there dead. It is a writing action, so it holds a slot on the writing row only: the seven
+                slots on the reading row are the reading set, and nine controls in one row is what
+                pushed Read off the edge of a 390 screen. */}
+            {mode === "edit" && onUndo && <button onClick={onUndo} aria-label="Undo last change" className={NAVBTN}>↶</button>}
+            <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`${NAVBTN} ${outline ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
+            {/* Share is a reading action; in write mode its slot goes to the writing set, so the row
+                stays one row at 390 in both modes. */}
+            {mode === "read" && (
+              <button onClick={() => { setShare(!share); setMenu(false); }} aria-label="Share note" aria-expanded={share} className={`${NAVBTN} ${share ? ONSTATE : "text-dim"}`}><ShareGlyph /></button>
             )}
+            <button onClick={() => setAi(true)} aria-label="AI assist" className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
+            <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="flex h-11 shrink-0 items-center rounded-full bg-accent px-[var(--gap-3)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90">{mode === "edit" ? "Read" : "Edit"}</button>
+            <div className="relative shrink-0">
+              <button onClick={() => { setMenu(!menu); setShare(false); }} aria-label="More actions" aria-expanded={menu} className={`${NAVBTN} ${menu ? ONSTATE : "text-dim"}`}><MoreIcon size={18} /></button>
+              {menu && (
+                <div className="absolute bottom-[calc(100%+var(--gap-2))] end-0 z-30 w-60 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
+                  {/* Read mode carries note management only. Nothing here inserts Markdown or edits the
+                      text: writing belongs to the writing row, and a writing tool hiding in the read
+                      menu is still a writing tool in read mode. */}
+                  {mode === "edit" && (
+                    <>
+                      <button onClick={() => { insert("```\n", "\n```", "code"); setMenu(false); }} className={MENUITEM}>Code block</button>
+                      <button onClick={() => { insert("\n---\n", ""); setMenu(false); }} className={MENUITEM}>Horizontal rule</button>
+                      <button onClick={() => { insert("\n| Column | Column |\n| --- | --- |\n| Cell | Cell |\n", ""); setMenu(false); }} className={MENUITEM}>Table</button>
+                      <button onClick={() => { filePick.current?.click(); setMenu(false); }} className={MENUITEM}>Attach file</button>
+                      <button onClick={() => { setLinks(!links); setMenu(false); }} className={MENUITEM}>Links and backlinks</button>
+                      <button onClick={() => { setHist(!hist); setMenu(false); }} className={MENUITEM}>Version history ({history.length})</button>
+                      <div className={MENUDIV} />
+                    </>
+                  )}
+                  <button onClick={() => { copyMarkdown(); setMenu(false); }} className={MENUITEM}>{copied ? "Copied" : "Copy as Markdown"}</button>
+                  <button onClick={() => { download(); setMenu(false); }} className={MENUITEM}>Export .md</button>
+                  {onDuplicate && <button onClick={() => { onDuplicate(); setMenu(false); }} className={MENUITEM}>Duplicate note</button>}
+                  <label className="mt-1 block px-2 py-1 text-xs text-dim">Space</label>
+                  <select value={note.folder} onChange={(e) => { onChange({ folder: e.target.value }); setMenu(false); }} className="mb-1 w-full rounded bg-bg p-2 text-sm">
+                    <option value="">(root)</option>
+                    {folders.map((f) => <option key={f} value={f}>{f}</option>)}
+                  </select>
+                  <div className={MENUDIV} />
+                  <button onClick={() => { if (confirm(`Move "${note.title}" to Trash? You can restore it from the trash.`)) onDelete(); }} className={`${MENUITEM} text-red-400`}>Move to Trash</button>
+                </div>
+              )}
+            </div>
           </div>
-          <span aria-hidden="true" className="mx-0.5 h-6 w-px shrink-0 bg-line" />
-          <button onClick={() => setAi(true)} className="flex h-[var(--ctl-3)] shrink-0 items-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90 md:h-[var(--ctl-2)]"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
-          <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="flex h-[var(--ctl-3)] shrink-0 items-center rounded-full bg-accent px-[var(--gap-4)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90 md:h-[var(--ctl-2)]">{mode === "edit" ? "Read" : "Edit"}</button>
-          </div>
+          {/* The picker the Attach item in the menu opens. It lives here, outside the row, so the row
+              stays seven controls. */}
+          <input ref={filePick} type="file" hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); if (files.length) onAttach(files); e.target.value = ""; }} />
         </div>
       </div>
     </div>
