@@ -37,7 +37,9 @@ test.describe("notes", () => {
   test("typing a new note title names it in the list and header", async ({ page }) => {
     const title = uniqueTitle("Typed title");
     await createNote(page);
-    await page.getByPlaceholder(/Start writing/).fill(`# ${title}\n\nMy new note\n`);
+    const editor = page.getByPlaceholder(/Start writing/);
+    await editor.fill("");
+    await editor.pressSequentially(`# ${title}\n\nMy new note\n`);
     await waitForWorkspace(page, (w) => w.notes.some((n) => n.content.includes(title)), "the typed heading on the device");
     await expect(noteRow(page, title), "typing the full heading must name the note in the list").toBeVisible();
     await expect(page.getByLabel("Note title"), "matching first heading replaces the title field").toHaveCount(0);

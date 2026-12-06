@@ -39,6 +39,13 @@ test.describe("writing island", () => {
     // The old inline scroller must be removed, not hidden by a media query.
     await expect(page.locator("main .safe-b.overflow-x-auto")).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath("island-390.png") });
+    const navigation = tools.locator("..").getByRole("button");
+    for (const button of await navigation.all()) {
+      const box = await button.boundingBox();
+      expect(box, "every island control must have a readable, clickable box").not.toBeNull();
+      expect(box!.x, "navigation stays inside the left edge").toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width, "navigation stays inside the right edge, including Read and Undo").toBeLessThanOrEqual(390);
+    }
   });
 
   test("read mode contracts; standard motion and reduced motion obey the tokens", async ({ page }) => {
