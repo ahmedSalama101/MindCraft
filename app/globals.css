@@ -74,6 +74,12 @@
      with less room than the island takes, so the island took the pointer on the rows it covered. */
   --island-h: 92px;
   --island-clearance: calc(var(--ctl-3) * 2 + var(--island-h));
+
+  /* The island's width in reading mode. While writing, the tool grid holds the island open: seven 44px
+     buttons and six 4px gaps, plus the island's own padding and border. Reading carries no tools, so the
+     width is stated here from the same terms; a switch between the modes then changes the island's height
+     only, and the transition reads as a vertical contraction rather than a change of width. */
+  --island-w: calc(7 * var(--ctl-3) + 6 * var(--gap-1) + var(--gap-1) * 2 + 2px);
   --ctl-glyph: 20px;
   /* The spacing rhythm: 4, 8, 12, 16, 20. Inside a control, inside a group, between groups, around a
      block, and the sheet's own padding. Every gap in the interface is one of these five. */

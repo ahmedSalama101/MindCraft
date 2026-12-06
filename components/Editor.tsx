@@ -753,7 +753,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           panel fill, the island shadow and a hairline - and the menu opens upward because the island is at
           the foot of the screen. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[max(var(--gap-4),env(safe-area-inset-bottom))] z-20 flex justify-center px-[var(--gap-3)]">
-        <div ref={islandRef} className={`pointer-events-auto flex w-fit max-w-full flex-col border border-line bg-panel p-1 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "edit" ? "rounded-[var(--radius-island)]" : "rounded-full"}`}>
+        <div ref={islandRef} className={`pointer-events-auto flex max-w-full flex-col border border-line bg-panel p-1 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "edit" ? "w-fit rounded-[var(--radius-island)]" : "w-[var(--island-w)] rounded-full"}`}>
           {/* The writing tools live on the island itself, in the modes where someone is writing. There is
               one bar, not two: anything useful while writing is here, and nothing is left behind in a second
               surface. They wrap rather than scroll, because a horizontal scroller hides tools with no sign
