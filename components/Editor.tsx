@@ -62,11 +62,17 @@ type Props = {
  *  otherwise a new note stayed named "Untitled" while its heading said something else, because only the
  *  list's Rename wrote the name. A `#` heading further down, or a first heading that names something else,
  *  is the user's text and changes nothing. */
-export function titleFromFirstHeading(mode: "edit" | "read", note: Note, content: string): string | null {
-  if (!titleInBody(mode, note.title, note.content)) return null;
+export function titleFromFirstHeading(
+  /** Whether the body's first heading is the note's title line, remembered from when the note opened. */
+  headingIsTitle: boolean,
+  content: string,
+  currentTitle = "",
+): string | null {
+  if (!headingIsTitle) return null;
   const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*\r?\n/.exec(content);
   const next = m?.[1]?.trim();
-  return next && next !== note.title ? next : null;
+  if (!next) return null;
+  return norm(next) === norm(currentTitle) ? null : next;
 }
 
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
@@ -184,8 +190,20 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  named "Untitled" while its heading said something else, because only the list's Rename wrote the name.
    *  It only fires while the heading is the title line, so a `#` heading further down, or a first heading
    *  that names something else, is text and nothing more. */
+  // Whether the body's first heading was the note's title line when this note was opened. It has to be
+  // remembered rather than recomputed: the first keystroke in that heading is what stops it matching the
+  // old name, and a rule that re-checked against the live text would stop after one character and never
+  // rename anything.
+  const titleInBodyRef = useRef(titleInBody(mode, note.title, note.content));
+  useEffect(() => {
+    titleInBodyRef.current = titleInBody(mode, note.title, note.content);
+    // Only when the note or the mode changes: while typing, the note prop moves under us and that is the
+    // very thing this remembers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note.id, mode]);
+
   const syncTitleFromHeading = (content: string) => {
-    const next = titleFromFirstHeading(mode, note, content);
+    const next = titleFromFirstHeading(titleInBodyRef.current, content, note.title);
     if (next) onRename(next);
   };
 
