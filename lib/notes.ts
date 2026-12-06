@@ -56,7 +56,7 @@ Your notes live **on this device**. They work offline and nothing is uploaded.
 - Link notes with double brackets: [[Ideas]] or [[Ideas|an alias]]
 - Open a note's **Links** panel to see backlinks
 - Check the **Graph** tab to see how your notes connect
-- Use the search tab to find anything
+- Use the search field to find anything
 
 ## Markdown
 - [x] Headings, lists, tasks

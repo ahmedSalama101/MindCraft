@@ -1289,12 +1289,12 @@ export default function App() {
         </div>
       )}
       <div
-        className="flex min-h-0 flex-1 flex-col md:flex-row md:gap-[var(--sheet-gap)] md:p-[var(--sheet-gap)]"
+        className="flex min-h-0 flex-1 flex-col md:flex-row md:gap-[var(--sheet-gap)] md:p-[var(--sheet-gap)] md:pb-[5.5rem]"
         style={{ "--measure": `${prefs.lineWidth}px` } as React.CSSProperties}
       >
-      <nav aria-label="Places" className="safe-b order-last mx-3 mb-2 flex items-center gap-0.5 rounded-[22px] bg-panel px-1.5 py-1.5 shadow-[var(--shadow-island)] md:order-first md:mx-0 md:mb-0 md:w-14 md:flex-col md:rounded-none md:bg-transparent md:px-0 md:py-0 md:shadow-none">
+      <nav aria-label="Places" className="safe-b fixed bottom-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-0.5 rounded-[22px] bg-panel px-1.5 py-1.5 shadow-[var(--shadow-island)]">
         {tabs.map(([t, label, icon]) => (
-          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "bookmarks") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 rounded-2xl py-2 text-[10px] leading-none md:flex-none md:rounded-xl md:py-3 md:text-[11px] ${tab === t ? "bg-[rgb(var(--accent)/0.10)] text-accent md:bg-transparent" : "text-dim"}`} aria-current={tab === t ? "page" : undefined}>
+          <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "bookmarks") setOpen(false); }} className={`flex w-14 flex-col items-center gap-0.5 rounded-2xl py-2 text-[10px] leading-none ${tab === t ? "bg-[rgb(var(--accent)/0.10)] text-accent" : "text-dim"}`} aria-current={tab === t ? "page" : undefined}>
             <span className="flex h-5 items-center justify-center">{icon}</span>{label}
           </button>
         ))}
