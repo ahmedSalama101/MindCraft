@@ -225,7 +225,9 @@
 
 html, body { height: 100%; background: rgb(var(--bg)); color: rgb(var(--ink)); overscroll-behavior: none; }
 body { -webkit-tap-highlight-color: transparent; font-family: var(--font-latin); }
-.safe-b { padding-bottom: env(safe-area-inset-bottom); }
+/* The bottom inset is a floor under the padding a bar declares, for the same reason as --safe-top: as a
+   bare `padding-bottom` this rule beat every pb-* utility. */
+.safe-b { --safe-bottom: env(safe-area-inset-bottom, 0px); }
 /* The notch inset is a floor under the top padding a header declares, not a replacement for it. As a bare
    `padding-top` this rule beat every `pt-*` utility - an unlayered rule outranks the utilities layer - so a
    header that also set its own top padding silently got 0 and sat flush against the sheet's top edge.

@@ -14,7 +14,7 @@ import { recordRevision } from "@/lib/revisions";
 import { formatDay } from "@/lib/dates";
 import { downloadNote } from "@/lib/export-note";
 import FindBar from "./FindBar";
-import { AIMark, AttachIcon, BackIcon, MoreIcon, OutlineIcon } from "./icons";
+import { AIMark, AttachIcon, BackIcon, LinkIcon, MoreIcon, OutlineIcon } from "./icons";
 import { BINDINGS, type Binding, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
 
@@ -238,10 +238,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   };
 
   return (
-    <div className="flex h-full flex-col bg-panel">
-      <header className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] border-b border-line px-[var(--gap-2)] pb-[var(--gap-2)] pt-[max(var(--gap-2),var(--safe-top))] md:mx-auto md:w-full md:max-w-[var(--measure)] md:flex-nowrap md:items-center md:border-b-0 md:px-0 md:pb-[var(--gap-2)] md:pt-[max(var(--gap-5),var(--safe-top))]">
-        <button onClick={onBack} aria-label="Back" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-lg active:bg-line md:hidden"><BackIcon size={20} /></button>
-        <div className="min-w-0 flex-1 basis-full md:basis-0">
+    <div className="relative flex h-full flex-col bg-panel">
+      {/* The header is the title and the meta line, and nothing else: every control lives on the island at
+          the foot of the sheet, which is what made the note screen stop looking like the old one. */}
+      <header className="safe-t flex items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-2)] pt-[max(var(--gap-5),var(--safe-top))] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0">
+        <div className="min-w-0 flex-1">
           <input
             value={title} dir="auto" aria-label="Note title" placeholder="Untitled"
             onChange={(e) => setTitle(e.target.value)}
@@ -251,34 +252,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           />
           {/* The line under the title: where the note lives and when it last changed. Wide screens only -
               on a phone the title keeps the size it has today, and the phone's own pass gives it the rest. */}
-          <div className="meta-line mt-1 hidden items-center gap-2 px-2 md:flex md:px-0">
+          <div className="meta-line mt-1 flex items-center gap-2 px-2 md:px-0">
             <span dir="auto">{note.folder || "Unfiled"}</span>
             <span aria-hidden="true">·</span>
             <span>edited <bdi>{formatDay(note.updated)}</bdi></span>
           </div>
-        </div>
-        <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="h-[var(--ctl-3)] shrink-0 rounded-lg bg-panel px-[var(--gap-3)] text-sm active:bg-line md:h-[var(--ctl-2)]">{mode === "edit" ? "Read" : "Edit"}</button>
-        <button onClick={() => setAi(true)} aria-label="AI" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--sunken))] text-accent active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><AIMark size={20} /></button>
-        <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`h-[var(--ctl-3)] shrink-0 rounded-lg px-[var(--gap-3)] text-sm active:bg-line md:h-[var(--ctl-2)] ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
-        <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden h-[var(--ctl-3)] shrink-0 rounded-lg px-[var(--gap-3)] text-sm active:bg-line md:inline-block md:h-[var(--ctl-2)] ${outline ? "bg-line" : "bg-[rgb(var(--sunken))]"}`}>≡</button>
-        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--sunken))] active:bg-line md:inline-flex md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><AttachIcon size={18} /></button>
-        <input ref={filePick} type="file" hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); if (files.length) onAttach(files); e.target.value = ""; }} />
-        <div className="relative">
-          <button onClick={() => setMenu(!menu)} aria-label="More" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--sunken))] active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><MoreIcon size={18} /></button>
-          {menu && (
-            <div className="absolute right-0 top-11 z-20 w-56 rounded-lg border border-line bg-panel p-2 shadow-xl">
-              <label className="block px-2 py-1 text-xs text-dim">Folder</label>
-              <select value={note.folder} onChange={(e) => { onChange({ folder: e.target.value }); setMenu(false); }} className="mb-1 w-full rounded bg-bg p-2 text-sm">
-                <option value="">(root)</option>
-                {folders.map((f) => <option key={f} value={f}>{f}</option>)}
-              </select>
-              <button onClick={() => { setHist(!hist); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Version history ({history.length})</button>
-              <button onClick={() => { download(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Download .md</button>
-              <button onClick={() => { setOutline(!outline); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line md:hidden">Outline</button>
-              <button onClick={() => { filePick.current?.click(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line md:hidden">Attach file</button>
-              <button onClick={() => { if (confirm(`Move "${note.title}" to Trash? You can restore it from the trash.`)) onDelete(); }} className="block w-full rounded px-2 py-2 text-start text-sm text-red-400 active:bg-line">Move to Trash</button>
-            </div>
-          )}
         </div>
       </header>
 
@@ -402,7 +380,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // arrows move a selection the reader never hears. `aria-controls` names the list being driven.
             aria-activedescendant={linkOpen ? linkOptionId(linkCursor) : undefined}
             aria-controls={linkOpen ? linkMenuId : undefined}
-            className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0"
+            className="min-h-0 flex-1 resize-none bg-transparent p-4 pb-28 font-mono text-[15px] leading-7 outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0"
           />
           {slash && slashList.length > 0 && (
             <div className="max-h-56 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
@@ -444,7 +422,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
               ))}
             </div>
           )}
-          <div className="safe-b flex overflow-x-auto border-t border-line bg-panel px-1 py-1">
+          {/* The format bar sits above the island rather than under it: the island is the note's controls and
+              this row is the text's, so the two must not share the same pixels. */}
+          <div className="safe-b flex overflow-x-auto border-t border-line bg-panel px-1 pt-1 pb-[max(calc(var(--ctl-3)+34px),var(--safe-bottom))] md:pb-[max(calc(var(--ctl-2)+34px),var(--safe-bottom))]">
             {/* First in the bar, so it is reachable without scrolling it on a phone. Its name is not just
                 "Undo": the toast bar has one of those, and two buttons with one name is one too many. */}
             {onUndo && <Btn label="Undo last change" onClick={onUndo}>↶</Btn>}
@@ -467,7 +447,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           </div>
         )}
         <div
-          className="prose-md min-h-0 flex-1 overflow-auto p-4 md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
+          className="prose-md min-h-0 flex-1 overflow-auto p-4 pb-28 md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
           onClick={(e) => {
             const el = (e.target as HTMLElement).closest("[data-wiki]");
             const w = el?.getAttribute("data-wiki");
@@ -478,6 +458,38 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         />
         </>
       )}
+
+      {/* The note's controls, on one island over the sheet: back, links, outline, attach, more, the AI chip
+          as a tint rather than a fill, and the one primary action. It reads as one more floating sheet - the
+          panel fill, the island shadow and a hairline - and the menu opens upward because the island is at
+          the foot of the screen. */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-[max(var(--gap-4),env(safe-area-inset-bottom))] z-20 flex justify-center px-[var(--gap-3)]">
+        <div className="pointer-events-auto flex items-center gap-[var(--gap-1)] rounded-full border border-line bg-panel p-1.5 shadow-[var(--shadow-island)]">
+          <button onClick={onBack} aria-label="Back to notes" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full text-dim active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><BackIcon size={20} /></button>
+          <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" aria-pressed={links} className={`flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)] ${links ? "bg-[rgb(var(--sunken))] text-ink" : "text-dim"}`}><LinkIcon size={18} /></button>
+          <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)] ${outline ? "bg-[rgb(var(--sunken))] text-ink" : "text-dim"}`}><OutlineIcon size={18} /></button>
+          <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full text-dim active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><AttachIcon size={18} /></button>
+          <input ref={filePick} type="file" hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); if (files.length) onAttach(files); e.target.value = ""; }} />
+          <div className="relative">
+            <button onClick={() => setMenu(!menu)} aria-label="More" aria-expanded={menu} className={`flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)] ${menu ? "bg-[rgb(var(--sunken))] text-ink" : "text-dim"}`}><MoreIcon size={18} /></button>
+            {menu && (
+              <div className="absolute bottom-[calc(100%+var(--gap-2))] end-0 z-30 w-56 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
+                <label className="block px-2 py-1 text-xs text-dim">Folder</label>
+                <select value={note.folder} onChange={(e) => { onChange({ folder: e.target.value }); setMenu(false); }} className="mb-1 w-full rounded bg-bg p-2 text-sm">
+                  <option value="">(root)</option>
+                  {folders.map((f) => <option key={f} value={f}>{f}</option>)}
+                </select>
+                <button onClick={() => { setHist(!hist); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Version history ({history.length})</button>
+                <button onClick={() => { download(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Download .md</button>
+                <button onClick={() => { if (confirm(`Move "${note.title}" to Trash? You can restore it from the trash.`)) onDelete(); }} className="block w-full rounded px-2 py-2 text-start text-sm text-red-400 active:bg-line">Move to Trash</button>
+              </div>
+            )}
+          </div>
+          <span aria-hidden="true" className="mx-0.5 h-6 w-px shrink-0 bg-line" />
+          <button onClick={() => setAi(true)} className="flex h-[var(--ctl-3)] shrink-0 items-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-3)] text-sm font-medium text-accent active:opacity-90 md:h-[var(--ctl-2)]"><AIMark size={18} animate={false} />AI</button>
+          <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="flex h-[var(--ctl-3)] shrink-0 items-center rounded-full bg-accent px-[var(--gap-4)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90 md:h-[var(--ctl-2)]">{mode === "edit" ? "Read" : "Edit"}</button>
+        </div>
+      </div>
     </div>
   );
 }
