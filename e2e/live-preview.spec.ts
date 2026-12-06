@@ -1,5 +1,16 @@
-import { expect, test } from "@playwright/test";
-import { newNote, openApp, readWorkspace, reloadApp, setMode, waitForWorkspace } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import { newNote, noteRow, openApp, openEditorMenu, readWorkspace, reloadApp, setMode, waitForWorkspace } from "./helpers";
+
+/** The surface the note is showing, read the way a person can see it: the bar's primary button is named for
+ *  the surface it switches to, and the more menu names the third one. */
+async function surface(page: Page): Promise<"live" | "edit" | "read"> {
+  const primary = page.getByRole("button", { name: /^(Read|Live)$/ }).first();
+  if (((await primary.textContent()) ?? "").trim() === "Live") return "read";
+  await openEditorMenu(page);
+  const toSource = await page.getByRole("button", { name: "Source", exact: true }).count();
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  return toSource ? "live" : "edit";
+}
 
 /** Live is the mode the app ships in, so it is the mode the suite has to drive. These are the defects that
  *  got through while every other spec seeded and read its note in Source: a mode that did not survive a
@@ -11,12 +22,12 @@ test("the mode survives a reload", async ({ page }) => {
   await setMode(page, "edit");
   await reloadApp(page);
   // A reload opens the list, not the last note, so the note is opened again before the mode is read.
-  await page.getByRole("button", { name: "Mode", exact: true }).click();
-  await expect(page.getByLabel("Editing mode")).toHaveValue("edit");
+  await noteRow(page, "Mode").click();
+  await expect.poll(() => surface(page)).toBe("edit");
   await setMode(page, "live");
   await reloadApp(page);
-  await page.getByRole("button", { name: "Mode", exact: true }).click();
-  await expect(page.getByLabel("Editing mode")).toHaveValue("live");
+  await noteRow(page, "Mode").click();
+  await expect.poll(() => surface(page)).toBe("live");
 });
 
 test("a keystroke in one block leaves the note's other bytes alone", async ({ page }) => {

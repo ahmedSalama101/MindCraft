@@ -58,11 +58,11 @@ const noteRows = (root: HTMLElement) =>
     // title, which is what a person reads first.
     (b.querySelector("span")?.textContent ?? b.textContent ?? "").trim(),
   );
-/** Switches the note to reading the way a person does: the bar's one mode control, which is named for the
+/** Switches the note's surface the way a person does: the bar's one mode control, which is named for the
  *  surface it switches to. */
-const readMode = async (root: HTMLElement) => {
-  const button = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find((b) => (b.textContent ?? "").trim() === "Read");
-  if (!button) throw new Error("no Read control in the note's bar");
+const clickMode = async (root: HTMLElement, name: "Read" | "Live") => {
+  const button = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find((b) => (b.textContent ?? "").trim() === name);
+  if (!button) throw new Error(`no ${name} control in the note's bar`);
   await act(async () => { button.click(); });
 };
 /** Types into a controlled input the way React hears it: the native setter, then an input event. */
@@ -156,14 +156,14 @@ describe("creating a note at the root", () => {
     await click(buttonWith(container, "Alpha"));
     // Reading is one of three surfaces now, picked from the note's own bar, so the test picks it the way a
     // person does.
-    await readMode(container);
+    await clickMode(container, "Read");
     const link = container.querySelector<HTMLElement>("[data-wiki]");
     expect(link, "the note should render its wiki link in Read").not.toBeNull();
     await click(link as HTMLElement);
     expect(noteRows(container)).toContain("Ghost note");
     // The mode is stored now, so it outlives this test: leaving the app in Preview would open the next test's
     // note rendered, with no textarea to type into.
-    await pickMode(container, "live");
+    await clickMode(container, "Live");
   });
 
   it("makes a real note from a template", async () => {
