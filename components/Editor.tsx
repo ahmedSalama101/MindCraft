@@ -234,8 +234,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
 
   return (
     <div className="flex h-full flex-col bg-panel">
-      <header className="safe-t flex flex-wrap items-center gap-1 border-b border-line px-2 py-2 md:mx-auto md:w-full md:max-w-[var(--measure)] md:flex-nowrap md:items-center md:border-b-0 md:px-0 md:pb-2 md:pt-5">
-        <button onClick={onBack} aria-label="Back" className="shrink-0 rounded-md px-2 py-2 active:bg-line md:hidden"><BackIcon size={20} /></button>
+      <header className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] border-b border-line px-[var(--gap-2)] py-[var(--gap-2)] md:mx-auto md:w-full md:max-w-[var(--measure)] md:flex-nowrap md:items-center md:border-b-0 md:px-0 md:pb-[var(--gap-2)] md:pt-[var(--gap-5)]">
+        <button onClick={onBack} aria-label="Back" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-lg active:bg-line md:hidden"><BackIcon size={20} /></button>
         <div className="min-w-0 flex-1 basis-full md:basis-0">
           <input
             value={title} dir="auto" aria-label="Note title" placeholder="Untitled"
@@ -252,14 +252,14 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             <span>edited {new Date(note.updated).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
           </div>
         </div>
-        <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm active:bg-line md:px-3">{mode === "edit" ? "Read" : "Edit"}</button>
-        <button onClick={() => setAi(true)} aria-label="AI" className="shrink-0 rounded-md bg-panel px-2 py-2 text-sm text-accent active:bg-line md:h-8 md:px-2.5"><AIMark size={18} /></button>
-        <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:h-8 md:px-2.5 ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
-        <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden shrink-0 rounded-md px-2 py-2 text-sm active:bg-line md:inline-block md:px-3 ${outline ? "bg-line" : "bg-panel"}`}>≡</button>
-        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden shrink-0 rounded-md bg-panel px-2 py-2 active:bg-line md:inline-block md:h-8 md:px-2.5"><AttachIcon size={18} /></button>
+        <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="h-[var(--ctl-3)] shrink-0 rounded-lg bg-panel px-[var(--gap-3)] text-sm active:bg-line md:h-[var(--ctl-2)]">{mode === "edit" ? "Read" : "Edit"}</button>
+        <button onClick={() => setAi(true)} aria-label="AI" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--sunken))] text-accent active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><AIMark size={20} /></button>
+        <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" className={`h-[var(--ctl-3)] shrink-0 rounded-lg px-[var(--gap-3)] text-sm active:bg-line md:h-[var(--ctl-2)] ${links ? "bg-line" : "bg-panel"}`}>Links{back.length ? ` (${back.length})` : ""}</button>
+        <button onClick={() => setOutline(!outline)} aria-label="Outline" className={`hidden h-[var(--ctl-3)] shrink-0 rounded-lg px-[var(--gap-3)] text-sm active:bg-line md:inline-block md:h-[var(--ctl-2)] ${outline ? "bg-line" : "bg-[rgb(var(--sunken))]"}`}>≡</button>
+        <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="hidden h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--sunken))] active:bg-line md:inline-flex md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><AttachIcon size={18} /></button>
         <input ref={filePick} type="file" hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); if (files.length) onAttach(files); e.target.value = ""; }} />
         <div className="relative">
-          <button onClick={() => setMenu(!menu)} aria-label="More" className="shrink-0 rounded-md px-2 py-2 active:bg-line md:h-8 md:px-2.5"><MoreIcon size={18} /></button>
+          <button onClick={() => setMenu(!menu)} aria-label="More" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--sunken))] active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><MoreIcon size={18} /></button>
           {menu && (
             <div className="absolute right-0 top-11 z-20 w-56 rounded-lg border border-line bg-panel p-2 shadow-xl">
               <label className="block px-2 py-1 text-xs text-dim">Folder</label>

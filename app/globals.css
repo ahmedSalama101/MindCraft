@@ -50,6 +50,22 @@
      because in the dark theme a shadow alone disappears against a near-black canvas. */
   --shadow-sheet: 0 0 0 1px rgb(255 255 255 / .05), 0 2px 8px rgb(0 0 0 / .5), 0 24px 60px rgb(0 0 0 / .45);
   --shadow-island: 0 0 0 1px rgb(255 255 255 / .07), 0 4px 12px rgb(0 0 0 / .5), 0 16px 40px rgb(0 0 0 / .45);
+
+  /* Control geometry. One scale, so a control's size and the space around it are chosen rather than
+     eyeballed. --ctl-1 is the dense step: an affordance that lives inside a row. --ctl-2 is a control.
+     --ctl-3 is the same control on a touch screen, where the thumb sets the size and the glyph does not.
+     The glyph inside a control is one size at every step; only the target grows. */
+  --ctl-1: 28px;
+  --ctl-2: 36px;
+  --ctl-3: 44px;
+  --ctl-glyph: 20px;
+  /* The spacing rhythm: 4, 8, 12, 16, 20. Inside a control, inside a group, between groups, around a
+     block, and the sheet's own padding. Every gap in the interface is one of these five. */
+  --gap-1: 4px;
+  --gap-2: 8px;
+  --gap-3: 12px;
+  --gap-4: 16px;
+  --gap-5: 20px;
 }
 
 /* The explicit toggle wins. lib/theme.ts puts `light` on <html> before first paint; a

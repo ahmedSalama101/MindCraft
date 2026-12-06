@@ -1120,13 +1120,13 @@ export default function App() {
         const isC = collapsed.has(f);
         return (
           <div key={f} style={{ paddingInlineStart: depth * 12 }}>
-            <div className="flex items-center justify-between gap-1 px-3 pb-1 pt-4">
+            <div className="flex items-center justify-between gap-[var(--gap-2)] px-[var(--gap-3)] pb-[var(--gap-1)] pt-[var(--gap-4)]">
               <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex min-w-0 items-center gap-2 text-start text-[10px] font-semibold uppercase tracking-[0.09em] text-dim active:bg-line">
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: `hsl(${folderHue(f)} 62% 52%)` }} />
                 <span className="truncate">{f.split("/").pop()}{items.length > 1 ? ` (${items.length})` : ""}</span>
               </button>
               <span className="flex shrink-0 items-center gap-1">
-                <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="rounded px-1.5 text-xs text-dim active:bg-line">+</button>
+                <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="flex h-[var(--ctl-1)] w-[var(--ctl-1)] items-center justify-center rounded-md text-sm text-dim active:bg-line max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]">+</button>
                 <span className="text-[10px] text-dim">{items.length}</span>
               </span>
             </div>
@@ -1325,21 +1325,25 @@ export default function App() {
       >
       
 
-      <aside className={`${showSidebar ? "flex" : "hidden"} mx-3 my-3 min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-sheet)] bg-panel shadow-[var(--shadow-sheet)] md:mx-0 md:my-0 md:flex md:w-72 md:flex-none ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
-        <div className="safe-t flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 pb-2 pt-4">
+      <aside className={`${showSidebar ? "flex" : "hidden"} mx-3 my-3 min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-sheet)] bg-panel shadow-[var(--shadow-sheet)] md:mx-0 md:my-0 md:flex md:w-80 md:flex-none ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
+        <div className="safe-t flex flex-wrap items-center justify-between gap-x-[var(--gap-3)] gap-y-[var(--gap-3)] px-[var(--gap-4)] pb-[var(--gap-3)] pt-[var(--gap-4)]">
           <div className="flex shrink-0 items-baseline gap-2">
             <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
             <SaveStatus state={save} />
           </div>
-          <button onClick={() => setTab("ai")} aria-label="AI" aria-current={tab === "ai" ? "page" : undefined} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full active:bg-line ${tab === "ai" ? "bg-[rgb(var(--accent)/0.10)]" : ""}`}>
+          {/* The three controls are one group: same target, same gap, same shape. The two that are not the
+              primary action carry the sunken fill so they read as buttons rather than as bare glyphs, and
+              the + keeps the accent so there is still exactly one filled control in the row. */}
+          <div className="flex shrink-0 items-center gap-[var(--gap-2)]">
+          <button onClick={() => setTab("ai")} aria-label="AI" aria-current={tab === "ai" ? "page" : undefined} className={`flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "ai" ? "bg-[rgb(var(--accent)/0.12)]" : "bg-[rgb(var(--sunken))]"}`}>
             <AIMark size={22} />
           </button>
-          <button onClick={() => setTab("graph")} aria-label="Graph" aria-current={tab === "graph" ? "page" : undefined} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full active:bg-line ${tab === "graph" ? "bg-[rgb(var(--accent)/0.10)] text-accent" : "text-dim"}`}>
-            <GraphIcon size={18} />
+          <button onClick={() => setTab("graph")} aria-label="Graph" aria-current={tab === "graph" ? "page" : undefined} className={`flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "graph" ? "bg-[rgb(var(--accent)/0.12)] text-accent" : "bg-[rgb(var(--sunken))] text-dim"}`}>
+            <GraphIcon size={20} />
           </button>
           <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
-                <button aria-label="New" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-[rgb(var(--on-accent))] active:opacity-90">
+                <button aria-label="New" className="flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center rounded-full bg-accent text-[rgb(var(--on-accent))] active:opacity-90 max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]">
                   <PlusIcon size={18} />
                 </button>
               </DropdownMenu.Trigger>
@@ -1357,11 +1361,12 @@ export default function App() {
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            <div className="mt-3 flex w-full">
+            </div>
+            <div className="flex w-full">
             {/* The field takes the text and filters as you type. It is not a button wearing a field's
                 clothes: what you type is what you get. The shortcut is a quiet label inside it, and it
                 disappears while there is text, because a hint that stays while you type is clutter. */}
-            <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line px-2.5">
+            <div className="flex h-[var(--ctl-2)] min-w-0 flex-1 items-center gap-[var(--gap-2)] rounded-lg border border-line px-[var(--gap-3)] max-md:h-[var(--ctl-3)]">
               <SearchIcon size={16} className="shrink-0 text-dim" />
               <input
                 id="note-search"
@@ -1377,13 +1382,13 @@ export default function App() {
             </div>
             
           </div>
-          <div className="mt-2.5 flex w-full rounded-lg bg-[rgb(var(--sunken))] p-0.5">
+          <div className="flex h-[var(--ctl-2)] w-full rounded-lg bg-[rgb(var(--sunken))] p-[var(--gap-1)] max-md:h-[var(--ctl-3)]">
               {([["notes", "Notes"], ["bookmarks", "Bookmarks"]] as const).map(([id, label]) => (
                 <button
                   key={id}
                   onClick={() => { setTab(id); setOpen(false); }}
                   aria-current={tab === id ? "page" : undefined}
-                  className={`flex-1 rounded-md py-1.5 text-xs ${tab === id ? "bg-panel font-medium text-ink" : "text-dim"}`}
+                  className={`flex-1 rounded-md text-xs ${tab === id ? "bg-panel font-medium text-ink" : "text-dim"}`}
                 >
                   {label}
                 </button>
@@ -1391,9 +1396,9 @@ export default function App() {
             </div>
         </div>
         {tab === "bookmarks" ? bookmarksPane : <div className="flex min-h-0 flex-1 flex-col">{q ? resultsPane : <>{filteredTree}{tagsPane}</>}</div>}
-        <div className="mt-auto flex items-center justify-between border-t border-line px-4 py-2.5 text-xs text-dim">
-          <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="active:opacity-70">Trash ({trashed.length})</button>
-          <button onClick={() => setTab("settings")} className="active:opacity-70">Settings</button>
+        <div className="mt-auto flex items-center justify-between border-t border-line px-[var(--gap-4)] py-[var(--gap-1)] text-xs text-dim">
+          <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Trash ({trashed.length})</button>
+          <button onClick={() => setTab("settings")} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Settings</button>
         </div>
       </aside>
 
