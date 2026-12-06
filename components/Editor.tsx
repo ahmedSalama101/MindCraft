@@ -52,7 +52,7 @@ type Props = {
   onSetup: () => void;
   /** Files to attach to this note: the paperclip's picker, a paste from the clipboard, or a drop onto the
    *  editor. A list because a paste or a drop can carry more than one file at once. */
-  onAttach: (files: File[]) => void;
+  onAttach: (files: File[], index?: number) => void;
   /** Writes new bodies for notes other than this one, for a replace across notes. Optional: without it the
    *  find bar does not offer that button, rather than offering it and doing nothing. */
   onReplaceAcross?: (changes: { noteId: string; content: string }[]) => void;
@@ -303,6 +303,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const [title, setTitle] = useState(editableTitle(note.title, note.content));
   const ta = useRef<HTMLTextAreaElement>(null);
   const filePick = useRef<HTMLInputElement>(null);
+  /** Where the picked file's reference goes. Set when the Image tool opens the picker, cleared for the
+   *  menu's Attach item, which has always appended. */
+  const attachIndex = useRef<number | null>(null);
   const headingTriggerRef = useRef<HTMLDivElement>(null);
   const headingMenuRef = useRef<HTMLDivElement>(null);
   const back = useMemo(() => backlinks(notes, note), [notes, note]);
@@ -1149,7 +1152,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 <Btn label="Inline code" onClick={() => insert("`", "`", "code")}><CodeGlyph /></Btn>
                 <Btn label="Link" onClick={() => insert("[[", "]]")}><LinkGlyph /></Btn>
                 <Btn label="Math" onClick={() => insert("$", "$", "x")}><MathGlyph /></Btn>
-                <Btn label="Image" onClick={() => openPicker("image/*")}><ImageGlyph /></Btn>
+                <Btn label="Image" onClick={() => { attachIndex.current = caretOf(ta.current).start; openPicker("image/*"); }}><ImageGlyph /></Btn>
               </div>
               <div aria-hidden="true" className="h-px w-full bg-line" />
               <div className="grid grid-cols-7 items-center gap-1">
@@ -1233,7 +1236,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                       <button onClick={() => { insert("```\n", "\n```", "code"); setMenu(false); }} className={MENUITEM}>Code block</button>
                       <button onClick={() => { insert("\n---\n", ""); setMenu(false); }} className={MENUITEM}>Horizontal rule</button>
                       <button onClick={() => { insert("\n| Column | Column |\n| --- | --- |\n| Cell | Cell |\n", ""); setMenu(false); }} className={MENUITEM}>Table</button>
-                      <button onClick={() => { openPicker(); setMenu(false); }} className={MENUITEM}>Attach file</button>
+                      <button onClick={() => { attachIndex.current = null; openPicker(); setMenu(false); }} className={MENUITEM}>Attach file</button>
                       <button onClick={() => { setLinks(!links); setMenu(false); }} className={MENUITEM}>Links and backlinks</button>
                       <button onClick={() => { setHist(!hist); setMenu(false); }} className={MENUITEM}>Version history ({history.length})</button>
                       <div className={MENUDIV} />
@@ -1259,7 +1262,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           </div>
           {/* The picker the Attach item in the menu opens. It lives here, outside the row, so the row
               stays seven controls. */}
-          <input ref={filePick} type="file" hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); if (files.length) onAttach(files); e.target.value = ""; }} />
+          <input ref={filePick} type="file" hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); const at = attachIndex.current; attachIndex.current = null; if (files.length) onAttach(files, at ?? undefined); e.target.value = ""; }} />
         </div>
       </div>
     </div>
