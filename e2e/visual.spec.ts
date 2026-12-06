@@ -72,7 +72,10 @@ async function seed(page: Page, theme: "dark" | "light", hotkeys?: Record<string
     db.close();
   }, { workspace: { notes, folders }, theme, hotkeys });
   await page.reload();
-  await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+  // The fixture, on the device and read back, is the fact the rest of the screen depends on. Waiting for a
+  // button name instead tied every one of the 32 screens to a control's label: the header's + is labelled
+  // "New", so the wait failed before any picture was taken, on this branch and on main.
+  await waitForWorkspace(page, (w) => w.notes.some((n) => n.id === "seedwelcome"), "the fixture's first note after the reload");
   // A fixture the app had to repair is not the fixture, and the repair banner would be in every picture.
   await expect(page.getByText(/Kept every stored note/), "the app loaded the fixture without repairing it").toHaveCount(0);
   expect((await readWorkspace(page)).notes.map((n) => n.id).sort(), "the device holds the fixture, not the starter notes").toEqual(notes.map((n) => n.id).sort());
@@ -106,7 +109,7 @@ const screens: Screen[] = [
     name: "notes-list",
     show: async (page, size) => {
       if (size === "phone") await goToSection(page, "Notes");
-      await expect(page.getByRole("button", { name: "Welcome to MindCraft", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Welcome to MindCraft/ })).toBeVisible();
     },
   },
   {
@@ -117,13 +120,13 @@ const screens: Screen[] = [
       // The chip is in the list header on both viewports, which is where it has to fit.
       if (size === "phone") await goToSection(page, "Notes");
       await expect(page.getByRole("button", { name: "Command palette", exact: true })).toHaveText("Shift Alt Cmd/Ctrl K");
-      await expect(page.getByRole("button", { name: "Welcome to MindCraft", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Welcome to MindCraft/ })).toBeVisible();
     },
   },
   {
     name: "editor-read",
     show: async (page) => {
-      await page.getByRole("button", { name: "Welcome to MindCraft", exact: true }).first().click();
+      await page.getByRole("button", { name: /^Welcome to MindCraft/ }).first().click();
       await setMode(page, "read");
       await expect(page.getByRole("heading", { name: "What to try" })).toBeVisible();
     },
@@ -131,7 +134,7 @@ const screens: Screen[] = [
   {
     name: "editor-edit-menu",
     show: async (page) => {
-      await page.getByRole("button", { name: "Welcome to MindCraft", exact: true }).first().click();
+      await page.getByRole("button", { name: /^Welcome to MindCraft/ }).first().click();
       await expect(page.getByPlaceholder(/Start writing/)).toBeVisible();
       await openEditorMenu(page);
       await expect(page.getByRole("button", { name: "Move to Trash" })).toBeVisible();
