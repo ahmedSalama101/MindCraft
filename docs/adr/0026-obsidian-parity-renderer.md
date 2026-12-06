@@ -83,6 +83,16 @@ copy of a note's data, or a parser that can disagree with another parser.
 - `id` moves from `FORBID_ATTR` to a hook rule: an element may keep an id only if it is a heading, a block
   anchor, a footnote reference or a footnote item, and only in the shape `ANCHOR_ID` produces. Raw HTML in a
   note is escaped as text, so this is defence in depth rather than the only barrier.
+- The same hook keeps a diagram's own vocabulary, inside an `<svg>` and nowhere else: a class by shape
+  (`DIAGRAM_CLASS`), an inline style on `DIAGRAM_STYLE_PROPS` checked by the same value rule a formula's
+  style passes, an id by shape (`DIAGRAM_ID`), and `role`, `aria-*` and `data-*`. A diagram library sanitises
+  its finished SVG through this same instance (mermaid imports dompurify as an external and Next resolves it
+  to this copy), and without the bargain the hook left shapes and nothing else: the classes that say what a
+  shape is, the styles that colour it, the ids an arrowhead is referenced by and the labels' own markup all
+  live in the attributes it removes. It cannot widen what a note carries, for the same reason the `id` rule
+  cannot: raw HTML in a note is escaped as text and `svg` is forbidden, so the only SVG sanitised here is one
+  a diagram library built and asked to have cleaned. `tabindex` is still removed, including inside a
+  diagram: a focusable node in a rendered note is an interaction surface this change does not open.
 
 ### Footnotes, highlights and block references
 

@@ -70,4 +70,9 @@ export const XSS_CORPUS: Payload[] = [
   { name: "block anchor name carrying a quote", note: 'text ^a" onmouseover="alert(1)' },
   { name: "highlight carrying an image payload", note: "==<img src=x onerror=alert(1)>==" },
   { name: "comment carrying an image payload", note: "before %%<img src=x onerror=alert(1)>%% after" },
+  // A diagram library sanitises its finished SVG through this app's sanitiser, and the hook keeps a
+  // diagram's classes, styles, ids, role and aria attributes inside an <svg> only (DIAGRAM_CLASS). This is
+  // that same vocabulary arriving as a note's own raw HTML, where it must still be refused: the renderer
+  // escapes raw HTML as text and forbids <svg>, so there is nothing for the bargain to apply to.
+  { name: "svg carrying a diagram's vocabulary in a note's own HTML", note: '<svg class="nodeLabel" style="fill:red" role="img" aria-label="Start" data-x="1"><rect class="node" style="fill:#f00"></rect></svg>' },
 ];

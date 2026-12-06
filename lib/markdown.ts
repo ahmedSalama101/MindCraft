@@ -390,10 +390,13 @@ export const MATH_STYLE_PROPS = new Set([
 ]);
 
 const STYLE_VALUE = /^[#%.,+\-\w\s()]+$/;
+const STYLE_VALUE_REFUSED = /url|expression|javascript|import|var\(|attr\(|\\/i;
 
-/** A KaTeX style value, or null. A single declaration that is not on the list drops the whole attribute,
- *  which is the safe direction: a formula loses some spacing, never a property nobody reviewed. */
-export function safeMathStyle(value: string): string | null {
+/** A style value as a declaration list, or null. One declaration that is not on the caller's list drops the
+ *  whole attribute, which is the safe direction: a formula loses some spacing and a diagram loses some
+ *  colour, never a property nobody reviewed. Both callers below share this, so a value one of them refuses
+ *  cannot get in through the other. */
+function safeStyle(value: string, props: ReadonlySet<string>): string | null {
   const kept: string[] = [];
   for (const declaration of value.split(";")) {
     const text = declaration.trim();
@@ -402,12 +405,55 @@ export function safeMathStyle(value: string): string | null {
     if (colon < 0) return null;
     const prop = text.slice(0, colon).trim().toLowerCase();
     const val = text.slice(colon + 1).trim();
-    if (!MATH_STYLE_PROPS.has(prop)) return null;
+    if (!props.has(prop)) return null;
     if (!STYLE_VALUE.test(val)) return null;
-    if (/url|expression|javascript|import|var\(|attr\(|\\/i.test(val)) return null;
+    if (STYLE_VALUE_REFUSED.test(val)) return null;
     kept.push(`${prop}:${val}`);
   }
   return kept.length ? kept.join(";") : null;
+}
+
+/** A KaTeX style value, or null. */
+export function safeMathStyle(value: string): string | null {
+  return safeStyle(value, MATH_STYLE_PROPS);
+}
+
+/** A diagram is drawn by a library, and everything that makes it a diagram rather than a pile of shapes is
+ *  in the attributes the hook below would otherwise strip: the classes that say what a shape is, the inline
+ *  styles that colour and size it, the ids an arrowhead is referenced by, and the aria-* that tells a
+ *  reader what it means. Mermaid sanitises its finished SVG with `DOMPurify.sanitize`, and in this app that
+ *  call lands on this same instance (mermaid's core build imports dompurify as an external and Next
+ *  resolves it to this copy), so the hook runs over every element of the diagram.
+ *
+ *  Inside an `<svg>`, and only there, the bargain is the one the hook already makes with KaTeX inside
+ *  `.math`: the library's own vocabulary is kept by shape instead of by name. This cannot widen what a note
+ *  may carry. A note's raw HTML is escaped as text by the renderer, and `svg` is on the forbidden list, so
+ *  the only SVG this instance ever sanitises is one a diagram library built and then asked to have cleaned.
+ */
+export const DIAGRAM_CLASS = /^[A-Za-z][A-Za-z0-9_-]{0,40}$/;
+
+/** A diagram names its own parts so it can point at them: `marker-end="url(#id)"` is how an arrow gets its
+ *  head. Mermaid builds those ids from its own diagram id and its counters, so they are long, dotted and
+ *  dashed, and they are the only ids an SVG needs. */
+export const DIAGRAM_ID = /^[A-Za-z][A-Za-z0-9_.:-]{0,80}$/;
+
+/** The CSS properties a diagram sets inline: a shape's fill and stroke, a label's font and alignment, and
+ *  the sizing mermaid puts on the root. Reviewed, like `ALLOWED_CLASSES`, and separate from KaTeX's list
+ *  because the two vocabularies do not overlap: a formula never sets `fill`, a diagram never sets
+ *  `vertical-align`. */
+export const DIAGRAM_STYLE_PROPS = new Set([
+  "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
+  "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+  "color", "opacity", "paint-order", "shape-rendering",
+  "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align",
+  "text-anchor", "dominant-baseline", "white-space", "word-break", "overflow-wrap",
+  "display", "visibility", "overflow", "width", "height", "min-width", "max-width", "padding", "margin",
+]);
+
+/** A diagram's inline style, or null. Same value check as a formula's, so `url(`, `expression` and a
+ *  backslash are refused in both, over the diagram's own property list. */
+export function safeDiagramStyle(value: string): string | null {
+  return safeStyle(value, DIAGRAM_STYLE_PROPS);
 }
 
 const LANGUAGE_CLASS = /^language-[\w-]{1,30}$/;
@@ -424,6 +470,8 @@ const ATTRS = ["href", "title", "class", "data-wiki", "id", "open", "type", "che
  *  read in its own direction, and nothing else in a rendered note has a reason to set one. */
 const DIR_OK = /^(embed|embed-caption|embed-body|embed-note)$/;
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
 let hooked = false;
 function hook() {
   if (hooked || typeof window === "undefined") return;
@@ -435,12 +483,18 @@ function hook() {
     // walking up the tree for every one of them is what a 760,000-character note pays for.
     let inMathCache: boolean | null = null;
     const inMath = () => (inMathCache ??= el.closest(".math") !== null);
+    // A diagram's elements are in the SVG namespace, and a label inside one is XHTML inside a
+    // <foreignObject>, so the namespace alone does not cover the labels: walk up when it is not an SVG
+    // element. Cached per element for the same reason as inMath().
+    let inSvgCache: boolean | null = null;
+    const inSvg = () => (inSvgCache ??= el.namespaceURI === SVG_NS || el.closest("svg") !== null);
     if (el.hasAttribute("class")) {
-      const keep = (el.getAttribute("class") || "").split(/\s+/).filter((c) => ALLOWED_CLASSES.includes(c) || LANGUAGE_CLASS.test(c) || CALLOUT_CLASS.test(c) || (inMath() && MATH_CLASS.test(c)));
+      const keep = (el.getAttribute("class") || "").split(/\s+/).filter((c) => ALLOWED_CLASSES.includes(c) || LANGUAGE_CLASS.test(c) || CALLOUT_CLASS.test(c) || (inMath() && MATH_CLASS.test(c)) || (inSvg() && DIAGRAM_CLASS.test(c)));
       keep.length ? el.setAttribute("class", keep.join(" ")) : el.removeAttribute("class");
     }
     if (el.hasAttribute("style")) {
-      const safe = inMath() ? safeMathStyle(el.getAttribute("style") || "") : null;
+      const raw = el.getAttribute("style") || "";
+      const safe = inMath() ? safeMathStyle(raw) : inSvg() ? safeDiagramStyle(raw) : null;
       if (safe) el.setAttribute("style", safe); else el.removeAttribute("style");
     }
     if (tag === "IMG") {
@@ -477,7 +531,9 @@ function hook() {
         (tag === "SPAN" && el.classList.contains("block-anchor")) ||
         (tag === "SUP" && el.classList.contains("footnote-ref")) ||
         (tag === "LI" && el.classList.contains("footnote-item"));
-      if (!(anchorable && ANCHOR_ID.test(id))) el.removeAttribute("id");
+      // A diagram's ids are how it points at itself (see DIAGRAM_ID); they are kept by shape, inside an
+      // <svg> only, which is a path a note's own markup cannot reach.
+      if (!((anchorable && ANCHOR_ID.test(id)) || (inSvg() && DIAGRAM_ID.test(id)))) el.removeAttribute("id");
     }
     // `dir` is allowed through only for the embed elements that need it (see DIR_OK), so a direction
     // cannot be set on anything else in a note.
@@ -486,6 +542,7 @@ function hook() {
     // pending LaTeX survive; every other one is removed.
     const isMathSpan = tag === "SPAN" && el.classList.contains("math");
     const keepData = (name: string) =>
+      inSvg() ||
       (tag === "SPAN" && (name === "data-wiki" || name === "data-wiki-heading") && el.classList.contains("wikilink")) ||
       (isMathSpan && (name === "data-tex" || name === "data-display")) ||
       (tag === "PRE" && name === "data-hl") ||
@@ -499,7 +556,9 @@ function hook() {
     const isMath = tag === "SPAN" && el.classList.contains("math");
     if (!isWiki && !isMath) {
       el.removeAttribute("data-wiki");
-      el.removeAttribute("role");
+      // A diagram's shapes are announced through role and aria-*. `tabindex` stays out even there: a
+      // focusable node inside a rendered note is an interaction surface this change does not open.
+      if (!inSvg()) el.removeAttribute("role");
       el.removeAttribute("tabindex");
     }
     // The formula's own label is what a screen reader reads; the glyphs KaTeX draws beside it are hidden
@@ -508,7 +567,8 @@ function hook() {
       if (!name.toLowerCase().startsWith("aria-")) continue;
       const keepLabel = name === "aria-label" && isMath;
       const keepHidden = name === "aria-hidden" && inMath();
-      if (!keepLabel && !keepHidden) el.removeAttribute(name);
+      // Inside a diagram every aria-* is the library describing one of its own shapes.
+      if (!keepLabel && !keepHidden && !inSvg()) el.removeAttribute(name);
     }
   });
 }
