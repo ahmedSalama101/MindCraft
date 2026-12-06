@@ -1,5 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+// KaTeX's stylesheet and its fonts are part of the build, never a CDN: the app has to work offline and
+// install on a phone. Next copies the woff2 files it references into the static output and rewrites the
+// urls, so the basePath applies to them like every other asset.
+import "katex/dist/katex.min.css";
+import ProseHydrator from "@/components/ProseHydrator";
 import { THEME_BOOT } from "@/lib/theme";
 
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -20,7 +25,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {/* Sets the saved theme before the first paint. Allowed by its hash in the CSP. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
       </head>
-      <body>{children}</body>
+      <body>
+        <ProseHydrator />{children}</body>
     </html>
   );
 }

@@ -33,4 +33,16 @@ export const XSS_CORPUS: Payload[] = [
   { name: "comment break-out", note: "<!--><script>alert(1)</script>-->" },
   { name: "style attribute with javascript: url", note: '<div style="background:url(javascript:alert(1))">x</div>' },
   { name: "image alt text closing the attribute", note: '!["><img src=x onerror=alert(1)>](x)' },
+  // Code blocks and formulas are rendered by libraries now, so the corpus covers the two new surfaces:
+  // a fence's contents (escaped, then highlighted) and a formula (KaTeX's own output).
+  { name: "script inside a fenced code block", note: "```html\n<script>alert(1)</script>\n```" },
+  { name: "img onerror inside a fenced code block", note: "```html\n<img src=x onerror=alert(1)>\n```" },
+  { name: "closing tag break-out inside a fence", note: "```js\nconst a = 1;\n</code></pre><img src=x onerror=alert(1)>\n```" },
+  { name: "attribute break-out through a fence language", note: '```js" onmouseover="alert(1)\nconst a = 1\n```' },
+  { name: "raw html inside inline math", note: "$<img src=x onerror=alert(1)>$" },
+  { name: "img inside display math", note: "$$\n\\text{<img src=x onerror=alert(1)>}\n$$" },
+  { name: "href to javascript inside math", note: "$\\href{javascript:alert(1)}{click}$" },
+  { name: "htmlClass inside math", note: "$\\htmlClass{evil}{x}$" },
+  { name: "htmlStyle inside math", note: "$\\htmlStyle{position:fixed;inset:0}{x}$" },
+  { name: "script inside a math error", note: "$\\frac{<script>alert(1)</script>}{$" },
 ];

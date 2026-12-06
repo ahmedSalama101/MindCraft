@@ -195,7 +195,17 @@ body :focus-visible {
    it is one line to delete when they do. */
 .text-accent { color: rgb(var(--accent-ink)); }
 
-.prose-md { line-height: 1.7; font-size: 16px; overflow-wrap: anywhere; }
+.prose-md {
+  line-height: 1.7;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  /* Kerning off, measured rather than stylistic. Chromium kerns a long run of one glyph through the
+     app's variable webfont at about 50 us a character, so a note holding a 200,000-character run of "$"
+     took 13.5 s to lay out (a run of "a" in the same font took 170 ms). With kerning off the same run
+     lays out in 7 ms. The pairs this gives up are a few Latin ones in the read view only; the editor
+     keeps kerning. */
+  font-kerning: none;
+}
 .prose-md h1 { font-size: 1.75rem; font-weight: 700; margin: 1.2rem 0 .6rem; }
 .prose-md h2 { font-size: 1.4rem; font-weight: 700; margin: 1.1rem 0 .5rem; }
 .prose-md h3 { font-size: 1.2rem; font-weight: 600; margin: 1rem 0 .4rem; }
@@ -233,3 +243,33 @@ body :focus-visible {
 /* The long press acknowledgement: the row fills --line at 150ms, before the menu opens at 500ms, so a
    press that is going to become a menu looks different from one that is not. */
 .note-row-pressing { background: rgb(var(--line)); }
+
+/* ---- Fenced code: token colours ---------------------------------------------------------------
+   One class per token kind (lib/highlight.ts), and every colour is a theme token, so a code block
+   follows the accent and the light/dark switch instead of shipping a second palette. Comments and
+   punctuation are --dim, which is the same "quieter than the text" job they do in prose. */
+.prose-md pre code .tok-comment { color: rgb(var(--dim)); font-style: italic; }
+.prose-md pre code .tok-keyword { color: rgb(var(--accent-ink)); }
+.prose-md pre code .tok-string { color: rgb(var(--success)); }
+.prose-md pre code .tok-number { color: rgb(var(--warning)); }
+.prose-md pre code .tok-function { color: rgb(var(--accent-2-ink)); }
+.prose-md pre code .tok-type { color: rgb(var(--info)); }
+.prose-md pre code .tok-tag { color: rgb(var(--info)); }
+.prose-md pre code .tok-attr { color: rgb(var(--warning)); }
+.prose-md pre code .tok-operator { color: rgb(var(--dim)); }
+.prose-md pre code .tok-punct { color: rgb(var(--dim)); }
+.prose-md pre code .tok-meta { color: rgb(var(--dim)); }
+.prose-md pre code .tok-regex { color: rgb(var(--warning)); }
+.prose-md pre code .tok-deleted { color: rgb(var(--danger)); }
+.prose-md pre code .tok-inserted { color: rgb(var(--success)); }
+.prose-md pre code .tok-strong { font-weight: 600; }
+.prose-md pre code .tok-em { font-style: italic; }
+.prose-md pre code .tok-url { color: rgb(var(--info)); text-decoration: underline; }
+
+/* ---- Formulas ---------------------------------------------------------------------------------
+   `unicode-bidi: isolate` is the whole RTL fix: a formula is its own directional island, so an
+   Arabic paragraph around it stays right-to-left and the formula inside stays left-to-right, in the
+   order KaTeX drew it, without either one reordering the other. */
+.prose-md .math { direction: ltr; unicode-bidi: isolate; }
+.prose-md .math-block { display: block; margin: .8rem 0; text-align: center; }
+.prose-md .math-error { color: rgb(var(--danger)); font-family: ui-monospace, Menlo, monospace; font-size: .9em; white-space: pre-wrap; }
