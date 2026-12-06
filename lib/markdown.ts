@@ -397,12 +397,18 @@ export function renderChunks(content: string, maxBrackets = MAX_BRACKETS_PER_PAR
  *  marked parses inline tokens onto every block token, which is not what a live preview keys on, so they
  *  are stripped here: the result is blocks only, all the way down. Block structure (`items`, `header`,
  *  `rows`) is kept. */
+const stripCell = (cell: Tokens.TableCell): Tokens.TableCell => {
+  const rest = { ...cell } as unknown as Tokens.Generic;
+  delete rest.tokens;
+  return rest as unknown as Tokens.TableCell;
+};
+
 const stripInline = (token: Tokens.Generic): Tokens.Generic => {
   const rest: Tokens.Generic = { ...token };
   delete rest.tokens;
-  if (rest.items) rest.items = (rest.items as Tokens.Generic[]).map(stripInline);
-  if (rest.header) rest.header = (rest.header as Tokens.Generic[]).map(stripInline);
-  if (rest.rows) rest.rows = (rest.rows as Tokens.Generic[][]).map((row) => row.map(stripInline));
+  if (Array.isArray(rest.items)) rest.items = (rest.items as Tokens.Generic[]).map(stripInline);
+  if (Array.isArray(rest.header)) rest.header = (rest.header as Tokens.TableCell[]).map(stripCell);
+  if (Array.isArray(rest.rows)) rest.rows = (rest.rows as Tokens.TableCell[][]).map((row) => row.map(stripCell));
   return rest;
 };
 
