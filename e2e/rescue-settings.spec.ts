@@ -251,8 +251,11 @@ test("a start that could not read the device points at Settings, where the way o
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
   // The section is on screen even here: the device cannot be read, and that is said rather than hidden.
   await expect(page.getByRole("heading", { name: "Rescue" })).toBeVisible();
-  // The section says what the device said, not a sentence of its own.
-  await expect(page.getByText(/The database is being read while it is unavailable/)).toBeVisible();
+  // The section says what the app says about this device everywhere else, rather than the browser's own
+  // words: describeStorageError maps the refusal once, and the banner above carries the same sentence. The
+  // browser's string is not something a person acts on, which is the same reason the damaged list's raw
+  // validator lines live behind Details.
+  await expect(page.getByText(/This browser is blocking storage for MindCraft/).first()).toBeVisible();
   await shotAt(page, "05-rescue-unreadable", "Rescue");
   await page.evaluate(() => sessionStorage.removeItem("e2e:fail-reads"));
 });
