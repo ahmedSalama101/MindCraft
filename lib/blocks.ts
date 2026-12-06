@@ -15,32 +15,45 @@ export type Block = {
 /** The kind of the single block `blocksOf` returns when it refuses to split a note. */
 export const UNSPLIT = "unsplit";
 
-/** The budget every cap below is derived from: when the split does run, it has to finish inside one frame,
- *  16 ms. It does not run on every keystroke - the editor keeps the split and shifts the later blocks by the
- *  edit's delta, re-splitting only when the block structure changes - so 16 ms is the cost of a caret move
- *  onto a new block or of opening a note, not of typing.
+/** These caps are an upper bound on what the editor will try to split, not a promise about how long the
+ *  split takes. They exist so a note that would be pathological falls back to source instead of hanging the
+ *  tab; they do not bound the cost inside a frame, because the lexer's cost is shape-dependent and, for
+ *  inline links, quadratic.
  *
- *  The numbers below were measured, best of six warm runs, on this machine (Node 22.23.5 in the repo's own
- *  vitest, which is slower than the reviewer's box - her 4,000 brackets is 8.74 ms where mine is 18.04 ms):
+ *  Measured worst cases at the caps, on the reviewer's machine and on this one (Node 22.23.5 in the repo's
+ *  vitest; neither is a phone):
  *
- *    lines of "- a":     2,000 -> 4.46 ms   4,000 -> 10.20 ms   6,000 -> 14.47 ms
- *    lines of prose:     2,000 ->  2.68 ms   4,000 ->  5.47 ms   6,000 ->  9.79 ms
- *    "[" characters:     2,000 ->  5.19 ms   3,000 -> 10.55 ms   3,500 -> 14.00 ms   4,000 -> 18.04 ms
+ *    shape                         at the cap                    reviewer      here
+ *    4,000 "[" in a solid run      MAX_BRACKETS = 4,000          ~60 ms        16.00 ms
+ *    4,000 inline links "]("       MAX_BRACKETS = 4,000         ~122.69 ms     12.64 ms at 2,000
+ *    4,000 lines of "- a"          MAX_LINES = 4,000             21.03 ms      10.20 ms
+ *    4,000 lines of prose          MAX_LINES = 4,000             --             5.47 ms
+ *    2,000 wiki links              MAX_BRACKETS = 4,000          --             1.07 ms
+ *    2,000 paragraphs              MAX_BLOCKS = 4,000            --             1.58 ms
  *
- *  So 4,000 is the largest line count whose worst case stays inside the frame here, and 4,000 brackets is the
- *  floor the review set - inside the budget on her machine, just outside it on this one (18.04 ms). If the
- *  slower machine is the one that decides, 3,500 brackets is the largest that fits here; that is a one-line
- *  change and it is her call, not a judgement made by feel. */
+ *  Which cap bites first depends on the shape. A paragraph-heavy note hits MAX_BLOCKS before MAX_LINES,
+ *  because a blank line is a block of its own: 2,000 paragraphs is 3,999 blocks and splits, 2,001 refuses.
+ *  A note of long lines hits MAX_LINES; a note of links or brackets hits the bracket cap.
+ *
+ *  A cap high enough for the notes this app is for - an index note with 2,000 wiki links costs 1.07 ms and
+ *  must never be refused - is therefore too high to bound the worst shape. That is why the inline-link
+ *  counter below exists: it targets the shape that actually blows up and leaves wiki links alone. */
 
 /** The most lines a note may hold outside a fenced block before it is not split. Measured above: 4,000 list
- *  lines is 10.20 ms. Lines inside a fence are not counted - a 2 KB note that is one fenced block with 2,000
- *  blank lines inside it lexes in 0.16 ms - because a fence is one token however many lines it holds. */
+ *  lines is 21.03 ms on the reviewer's machine and 10.20 ms here. Lines inside a fence are not counted - a
+ *  2 KB note that is one fenced block with 2,000 blank lines inside it lexes in 0.16 ms - because a fence is
+ *  one token however many lines it holds. */
 export const MAX_LINES = 4_000;
 
-/** The most "[" a note may hold before it is not split. 4,000 is about 2,000 wiki links, which is an index
- *  note rather than an ordinary one; the review's floor, and 18.04 ms here against her 8.74 ms. This is a
- *  number for lexing, not the renderer's MAX_BRACKETS_PER_PARSE, which is about a full parse. */
+/** The most "[" a note may hold before it is not split: about 2,000 wiki links, the index note this feature
+ *  exists for. A lexing number, not the renderer's MAX_BRACKETS_PER_PARSE, which is about a full parse. */
 export const MAX_BRACKETS = 4_000;
+
+/** The most inline-link openers "](" a note may hold before it is not split. This is the shape whose cost is
+ *  quadratic in the lexer: 500 is 1.39 ms here and 4.93 ms on the reviewer's machine, 1,000 is 13.66 ms
+ *  there, 4,000 is 122.69 ms there. Capped where the cost is still small, and it leaves a wiki-link index
+ *  note untouched, because "[[Note]]" has no "](" in it. */
+export const MAX_INLINE_LINKS = 500;
 
 /** The most characters a note may hold before it is not split. A backstop, not the load-bearing bound: it has
  *  to stay above the 200,000-character single paragraph the plan requires live preview to open (one line,
@@ -55,19 +68,21 @@ const whole = (content: string): Block[] => [{ start: 0, end: content.length, ki
 
 /** One linear pass, no allocation, before any lexing: is this note too expensive to split at all?
  *
- *  Every bound here was measured rather than chosen by feel, and the pass counts only what costs: lines
- *  outside fences (the lexer's cost tracks them), "[" characters (the lexer's cliff), and bytes as a
- *  backstop. Blank lines inside a fence are ignored, because a fence is one token and cheap however many
- *  blank lines it holds. */
+ *  Every bound here was measured, and the pass counts the shapes that cost: lines outside fences, "["
+ *  characters, inline-link openers (the one shape whose cost is quadratic), and bytes as a backstop. Blank
+ *  lines inside a fence are ignored, because a fence is one token and cheap however many blank lines it
+ *  holds. */
 function tooExpensive(content: string): boolean {
   if (content.length > MAX_CHARS) return true;
   let brackets = 0;
+  let inlineLinks = 0;
   let lines = 0;
   let inFence = false;
   let lineStart = true;
   for (let i = 0; i < content.length; i++) {
     const code = content.charCodeAt(i);
     if (code === 91) brackets++;
+    else if (code === 93 && content.charCodeAt(i + 1) === 40) inlineLinks++;
     if (lineStart) {
       lineStart = false;
       const fence = fenceAt(content, i);
@@ -76,7 +91,7 @@ function tooExpensive(content: string): boolean {
     }
     if (code === 10) lineStart = true;
   }
-  return brackets > MAX_BRACKETS || lines > MAX_LINES;
+  return brackets > MAX_BRACKETS || inlineLinks > MAX_INLINE_LINKS || lines > MAX_LINES;
 }
 
 /** True when a line starting at `i` opens or closes a fence: three or more backticks or tildes. */
