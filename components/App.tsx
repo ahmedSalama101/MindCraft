@@ -1488,7 +1488,7 @@ export default function App() {
                 <option value="">All tags</option>
                 {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
               </select>
-              <button onClick={() => setOrphans(!orphans)} className={`h-[var(--ctl-2)] rounded-lg px-[var(--gap-3)] ${orphans ? "bg-line text-accent" : "bg-[rgb(var(--sunken))] text-dim"}`}>No links</button>
+              <button onClick={() => setOrphans(!orphans)} className={`h-[var(--ctl-2)] rounded-lg border border-line px-[var(--gap-3)] ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
               {/* The local graph: how many links out from the open note to draw. At the size this app
                   allows, the whole picture is a hairball, and the useful question is "what is around
                   this note". 0 keeps the whole notebook. */}
