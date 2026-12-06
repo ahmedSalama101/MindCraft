@@ -111,6 +111,11 @@
   --tracking-display: -.026em;
 
   /* Geometry. One radius per kind of thing, so a sheet, an island and a control cannot drift apart. */
+  /* The reading measure, in the same units the settings record stores it in. App.tsx sets it from
+     settings.lineWidth on the element, so the number here is only what the first frame has before the
+     record is read; it matches the setting's default of 720. */
+  --measure: 720px;
+
   --radius-sheet: 20px;
   --radius-island: 13px;
   --radius-control: 9px;

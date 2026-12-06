@@ -233,7 +233,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
 
   return (
     <div className="flex h-full flex-col bg-panel">
-      <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2 md:items-end md:border-b-0 md:px-6 md:pb-2 md:pt-5">
+      <header className="safe-t flex items-center gap-1 border-b border-line px-2 py-2 md:mx-auto md:w-full md:max-w-[var(--measure)] md:items-end md:border-b-0 md:px-0 md:pb-2 md:pt-5">
         <button onClick={onBack} aria-label="Back" className="shrink-0 rounded-md px-2 py-2 text-lg active:bg-line md:hidden">←</button>
         <div className="min-w-0 flex-1">
           <input
@@ -396,7 +396,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // arrows move a selection the reader never hears. `aria-controls` names the list being driven.
             aria-activedescendant={linkOpen ? linkOptionId(linkCursor) : undefined}
             aria-controls={linkOpen ? linkMenuId : undefined}
-            className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none md:px-6"
+            className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0"
           />
           {slash && slashList.length > 0 && (
             <div className="max-h-56 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
@@ -461,7 +461,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           </div>
         )}
         <div
-          className="prose-md min-h-0 flex-1 overflow-auto p-4 md:px-6" dir="auto"
+          className="prose-md min-h-0 flex-1 overflow-auto p-4 md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
           onClick={(e) => {
             const el = (e.target as HTMLElement).closest("[data-wiki]");
             const w = el?.getAttribute("data-wiki");
