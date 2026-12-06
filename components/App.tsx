@@ -920,10 +920,13 @@ export default function App() {
    *  `index` is where the references go. A drop, a paste and the menu's Attach item pass nothing and the
    *  reference lands at the end of the note, which is what they have always done; the toolbar's Image tool
    *  passes the caret, because someone writing in the middle of a note who presses Image expects the
-   *  picture there and not at the bottom of the page. */
-  const attachTo = async (id: string, files: File[], index?: number) => {
+   *  picture there and not at the bottom of the page.
+   *
+   *  Returns how many characters it inserted at `index`, so the caller can put the caret after them, or
+   *  null when nothing was written (a refusal, a file that could not be stored, an append). */
+  const attachTo = async (id: string, files: File[], index?: number): Promise<number | null> => {
     const refused = refuseWrite();
-    if (refused) { setToast(refused); return; }
+    if (refused) { setToast(refused); return null; }
     // Storing the bytes can fail (a full phone, a browser that refuses storage). Nothing may be written
     // into the note until it has not: a reference to bytes that are not here is a broken note, and the
     // rejection used to escape unhandled, so the person was told nothing at all.
@@ -950,7 +953,7 @@ export default function App() {
     }
     const said = [...tooLarge, ...(failed.length ? [failed.length === 1 ? `"${failed[0]}" could not be attached.` : `${failed.length} files could not be attached: ${failed.join(", ")}.`] : [])];
     if (said.length) setToast(said.join(" "));
-    if (!parts.length) return;
+    if (!parts.length) return null;
     // Through the command layer, so the reference is one more thing Undo can take back with everything
     // else. The bytes stay in the file store when an undo removes the reference: they are unreferenced,
     // not lost, and dropping them here is how an undo would become data loss.
@@ -958,11 +961,12 @@ export default function App() {
     const out = index === undefined
       ? session.run(appendToNote({ noteId: id, text, at: Date.now() }))
       : session.run(insertText({ noteId: id, index, text, at: Date.now() }));
-    if (!out.ok) { setToast(out.reason); return; }
+    if (!out.ok) { setToast(out.reason); return null; }
     // The attach used to succeed in silence, so the only Undo on screen was the one in the command palette.
     // Naming it here puts the toast bar's Undo one tap away, with the reference it would take back. When a
     // file in the same paste was refused, that message stays: it is the one that needs reading.
     if (!said.length) setToast(parts.length === 1 ? "Attachment added" : `${parts.length} attachments added`);
+    return index === undefined ? null : text.length;
   };
 
   async function exportAll() {

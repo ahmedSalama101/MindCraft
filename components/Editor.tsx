@@ -52,7 +52,7 @@ type Props = {
   onSetup: () => void;
   /** Files to attach to this note: the paperclip's picker, a paste from the clipboard, or a drop onto the
    *  editor. A list because a paste or a drop can carry more than one file at once. */
-  onAttach: (files: File[], index?: number) => void;
+  onAttach: (files: File[], index?: number) => Promise<number | null>;
   /** Writes new bodies for notes other than this one, for a replace across notes. Optional: without it the
    *  find bar does not offer that button, rather than offering it and doing nothing. */
   onReplaceAcross?: (changes: { noteId: string; content: string }[]) => void;
@@ -493,6 +493,40 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     setSel(pending.start);
   }, [note.content, mode, activeUnit]);
 
+  /** Where the caret belongs once an attach inserted at the caret has landed.
+   *
+   *  The content has to arrive before the caret moves: setting the selection first clamps it to the old,
+   *  shorter text, which is how the caret ended up in front of the picture. `length` is the note's length
+   *  once the insert is in, so the caret is never placed against text that has not taken it yet. */
+  const [caretAfterAttach, setCaretAfterAttach] = useState<{ target: number; length: number } | null>(null);
+  useEffect(() => {
+    if (!caretAfterAttach || note.content.length !== caretAfterAttach.length) return;
+    const { target } = caretAfterAttach;
+    if (mode === "live") {
+      // The textarea holds one block, so the caret is placed in the block that holds the offset. When that
+      // is not the block on screen, the pending selection puts it there once the block is.
+      const index = units.findIndex((u) => target >= u.start && target <= u.end);
+      if (index < 0) return;
+      const unit = units[index];
+      if (index === shownActive && ta.current) {
+        const local = target - unit.start;
+        ta.current.focus();
+        ta.current.setSelectionRange(local, local);
+        setSel(target);
+      } else {
+        setActive(index);
+        pendingSelection.current = { start: target, end: target };
+      }
+      setCaretAfterAttach(null);
+      return;
+    }
+    if (!ta.current) return;
+    ta.current.focus();
+    ta.current.setSelectionRange(target, target);
+    setSel(target);
+    setCaretAfterAttach(null);
+  }, [caretAfterAttach, note.content, mode, units, shownActive]);
+
   /** A note's name and its first heading are two things, and in edit mode the header steps aside when the
    *  body's first line is the note's own title line (titleInBody): then that heading is the only place the
    *  title can be read or typed, so typing there has to rename the note. Without this a new note stayed
@@ -656,14 +690,14 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       const text = e.clipboardData?.getData("text/plain") ?? "";
       e.preventDefault();
       if (text) insert(text);
-      onAttach(files);
+      void onAttach(files);
   };
   const onBodyDrop = (e: React.DragEvent<HTMLTextAreaElement>) => {
       const files = Array.from(e.dataTransfer?.files ?? []);
       if (!files.length) return;
       // Without this the browser opens the dropped file and the note is left behind.
       e.preventDefault();
-      onAttach(files);
+      void onAttach(files);
   };
   const onBodyDragOver = (e: React.DragEvent<HTMLTextAreaElement>) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
   const [copied, setCopied] = useState(false);
@@ -1262,7 +1296,18 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           </div>
           {/* The picker the Attach item in the menu opens. It lives here, outside the row, so the row
               stays seven controls. */}
-          <input ref={filePick} type="file" hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); const at = attachIndex.current; attachIndex.current = null; if (files.length) onAttach(files, at ?? undefined); e.target.value = ""; }} />
+          <input ref={filePick} type="file" hidden onChange={async (e) => {
+            const files = Array.from(e.target.files ?? []);
+            const at = attachIndex.current;
+            attachIndex.current = null;
+            e.target.value = "";
+            if (!files.length) return;
+            const inserted = await onAttach(files, at ?? undefined);
+            // The picture went in where the caret was, so the caret goes after it and the next thing typed
+            // is written after the picture rather than in front of it. An append (drop, paste, the menu's
+            // Attach item) leaves the caret where the person left it.
+            if (at !== null && typeof inserted === "number") setCaretAfterAttach({ target: at + inserted, length: note.content.length + inserted });
+          }} />
         </div>
       </div>
     </div>
