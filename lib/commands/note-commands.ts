@@ -1,6 +1,7 @@
 import type { Note } from "@/lib/notes";
 import { norm, uniqueTitle } from "@/lib/notes";
 import { isTrashed, restoreNote as restoreTrashed, softDelete } from "@/lib/trash";
+import { isFavourite } from "@/lib/favourites";
 import { findAll } from "@/lib/editor/find";
 import { replaceAll as replaceAllText, replaceMatch as replaceMatchText } from "@/lib/editor/replace";
 import { regexMatches, replaceRegexMatchAt, replaceWithRegex } from "@/lib/editor/regex";
@@ -55,6 +56,23 @@ const regexMode = (a: Args) => optBool(a, "regex") === true;
  *  not have to know about them. The cast is the price of a state type that carries more than notes and
  *  folders; the command layer never looks at anything else. */
 const withNotes = <S extends NotesState>(state: S, notes: Note[]): S => ({ ...state, notes });
+
+/** Favouriting a note and un-favouriting it. Turning one on stamps the moment it was favourited, which is
+ *  what the list orders by; turning one on that is already favourite keeps the moment it already had, so
+ *  a double tap cannot reorder the list. Turning one off removes the field rather than writing zero, so a
+ *  note that was never favourited and a note that stopped being one are stored the same way.
+ *
+ *  `updated` is deliberately untouched: a star is not an edit of the note. Stamping it would move the note
+ *  to the top of an updated-ordered list and write a revision for a change to none of its text. */
+function withFavourite(note: Note, on: boolean, at: number): Note {
+  if (!on) {
+    if (!isFavourite(note)) return note;
+    const { favouritedAt: _gone, ...rest } = note;
+    return rest;
+  }
+  if (isFavourite(note)) return note;
+  return { ...note, favouritedAt: at };
+}
 
 
 export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): CommandDef<S>[] {
@@ -530,6 +548,34 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
       // restore gave it, which is a different note with a different name.
       affected: (_state, args) => [str(args, "noteId")],
     },
+
+    {
+      id: "note.favourite",
+      label: "Favourite",
+      // The history says which way it went, because "Undid Favourite" alone does not say whether the star
+      // came off or went on.
+      labelFor: (state, args) => {
+        const note = state.notes.find((n) => n.id === str(args, "noteId"));
+        const on = optBool(args, "on") ?? (note ? !isFavourite(note) : true);
+        return on ? "Add to favourites" : "Remove from favourites";
+      },
+      args: { noteId: "string", at: "number", on: "boolean?" },
+      precheck(state, args) {
+        if (!state.notes.some((n) => n.id === str(args, "noteId"))) return "That note is not here any more.";
+        return null;
+      },
+      apply(state, args) {
+        const noteId = str(args, "noteId");
+        const at = num(args, "at");
+        const note = state.notes.find((n) => n.id === noteId);
+        const on = optBool(args, "on") ?? (note ? !isFavourite(note) : false);
+        return withNotes(state, state.notes.map((n) => (n.id === noteId ? withFavourite(n, on, at) : n)));
+      },
+      // A snapshot, not a second toggle. Undoing a removal has to restore the moment the note was
+      // favourited, and a toggle would mint the undo's own clock as the new one: the note would come back
+      // at the top of the list, which is not where it was.
+      affected: (_state, args) => [str(args, "noteId")],
+    },
   ];
 }
 
@@ -553,6 +599,12 @@ export const deleteNote = (a: { noteId: string; at?: number }): CommandCall =>
   ({ id: "note.delete", args: { ...a } });
 export const restoreFromTrash = (a: { noteId: string; at?: number }): CommandCall =>
   ({ id: "note.restore", args: { ...a } });
+/** The star's call: it flips whatever the note is now. `favouriteNote` is the explicit form, for a menu
+ *  entry or a batch, where the caller knows which way it wants it. */
+export const toggleFavourite = (a: { noteId: string; at?: number }): CommandCall =>
+  ({ id: "note.favourite", args: { ...a } });
+export const favouriteNote = (a: { noteId: string; on: boolean; at?: number }): CommandCall =>
+  ({ id: "note.favourite", args: { ...a } });
 export const appendCapture = (a: { noteId: string; text: string; at?: number }): CommandCall =>
   ({ id: "capture.append", args: { ...a } });
 export const insertText = (a: { noteId: string; index: number; text: string; at?: number }): CommandCall =>

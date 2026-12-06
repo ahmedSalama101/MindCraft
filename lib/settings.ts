@@ -15,8 +15,14 @@ import { BINDINGS, REBINDABLE, bindingProblem, effectiveBindings, parseBinding }
 import { deleteRecord, readRecord, updateRecord, SETTINGS_STORE } from "./store";
 
 export const SETTINGS_KEY = "prefs";
-/** The record's own version, so a future field can be added without guessing what an older record meant. */
-export const SETTINGS_SCHEMA_VERSION = 4;
+/** The record's own version, so a future field can be added without guessing what an older record meant.
+ *
+ *  Version 4 added `folderHues`: a folder's colour, keyed by its name, because settings already travel in
+ *  the backup. Version 5 adds `currentSpaceId` (ADR-0024): the space the device had open. It is a
+ *  preference about this device's use, not about a notebook, so it lives here with the theme rather than in
+ *  a space. A version 4 record reads as one with no space chosen, which resolves to the first live space.
+ */
+export const SETTINGS_SCHEMA_VERSION = 5;
 /** The synchronous mirror the boot script reads. Only the paint-critical values go in it. */
 export const MIRROR_KEY = "mindcraft:prefs";
 
@@ -28,6 +34,9 @@ export type Settings = {
   /** Bumped on every write. Two tabs changing different preferences must not overwrite each other's whole
    *  document, and the transaction plus this number is how that is noticed. */
   rev: number;
+  /** The space the device had open, as its id. Empty on a device that has never chosen one, which resolves
+   *  to the first live space: a preference is never a reason to refuse a notebook (ADR-0024). */
+  currentSpaceId: string;
   theme: ThemeMode;
   /** 0-360. The accent tokens are derived from it, so one number changes the whole palette. */
   accentHue: number;
@@ -65,6 +74,7 @@ export type Settings = {
 export const DEFAULT_SETTINGS: Settings = {
   schemaVersion: SETTINGS_SCHEMA_VERSION,
   rev: 0,
+  currentSpaceId: "",
   theme: "dark",
   accentHue: 227.3,
   uiFontSize: 15,
@@ -140,6 +150,23 @@ const oneOf = <T extends string>(
   return raw as T;
 };
 
+/** The space the record points at. Any string is kept: whether it names a space this device still has is
+ *  the index's question, and an id that no longer exists opens the first live space (lib/spaces.ts). A
+ *  value that is not a string is not an id, so the record opens the first space and says why. */
+const spaceId = (raw: unknown, problems: SettingsProblem[]): string => {
+  if (raw === undefined) return "";
+  if (typeof raw !== "string") {
+    problems.push({ field: "currentSpaceId", message: "was not a space id, so the first space is opened" });
+    return "";
+  }
+  const id = raw.trim();
+  if (id.length > 100 || /[\u0000-\u001f]/.test(id)) {
+    problems.push({ field: "currentSpaceId", message: "was not a space id, so the first space is opened" });
+    return "";
+  }
+  return id;
+};
+
 /** The accent hue an older record is holding, as the value the upgrade writes for it. Both rules are about
  *  the *shipped default* of their time, not about a value somebody chose, because the record does not say
  *  which it is:
@@ -186,7 +213,7 @@ export function validateSettings(raw: unknown): ValidatedSettings {
     return { settings: { ...defaults, hotkeys: {}, folderHues: {}, editor: { ...defaults.editor }, features: { ...defaults.features } }, problems };
   }
 
-  const known = new Set(["schemaVersion", "rev", "theme", "accentHue", "uiFontSize", "editorFontSize", "lineWidth", "mono", "hotkeys", "folderHues", "editor", "features"]);
+  const known = new Set(["schemaVersion", "rev", "currentSpaceId", "theme", "accentHue", "uiFontSize", "editorFontSize", "lineWidth", "mono", "hotkeys", "folderHues", "editor", "features"]);
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) problems.push({ field: key, message: "is not a preference this version knows, so it was dropped" });
   }
@@ -266,6 +293,7 @@ export function validateSettings(raw: unknown): ValidatedSettings {
     settings: {
       schemaVersion: SETTINGS_SCHEMA_VERSION,
       rev: number(raw.rev, "rev", 0, 0, Number.MAX_SAFE_INTEGER, problems),
+      currentSpaceId: spaceId(raw.currentSpaceId, problems),
       theme: oneOf(raw.theme, "theme", defaults.theme, ["dark", "light", "system"] as const, problems),
       accentHue: migratedHue ?? number(raw.accentHue, "accentHue", defaults.accentHue, 0, 360, problems, (v) => Math.round(v * 10) / 10),
       uiFontSize: number(raw.uiFontSize, "uiFontSize", defaults.uiFontSize, 12, 20, problems),

@@ -62,6 +62,11 @@ async function seed(page: Page, theme: "dark" | "light", hotkeys?: Record<string
     });
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(["docs", "settings"], "readwrite");
+      // A device that holds only the fixture: the documents are cleared first, so the notebook below is the
+      // one the app starts on. Writing it beside a spaces index and a space record the app had already made
+      // would be two notebooks that disagree, which the migration refuses (correctly) and the screen would
+      // then photograph the starter notes instead of the fixture.
+      tx.objectStore("docs").clear();
       tx.objectStore("docs").put({ key: "workspace", value: workspace });
       // The theme is a saved choice, the way a person leaves it: the record the app reads on load.
       // A saved shortcut is a preference like the theme: the record a person's own rebinding writes, read on load.
@@ -72,7 +77,10 @@ async function seed(page: Page, theme: "dark" | "light", hotkeys?: Record<string
     db.close();
   }, { workspace: { notes, folders }, theme, hotkeys });
   await page.reload();
-  await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+  // The fixture, on the device and read back, is the fact the rest of the screen depends on. Waiting for a
+  // button name instead tied every one of the 32 screens to a control's label: the header's + is labelled
+  // "New", so the wait failed before any picture was taken, on this branch and on main.
+  await waitForWorkspace(page, (w) => w.notes.some((n) => n.id === "seedwelcome"), "the fixture's first note after the reload");
   // A fixture the app had to repair is not the fixture, and the repair banner would be in every picture.
   await expect(page.getByText(/Kept every stored note/), "the app loaded the fixture without repairing it").toHaveCount(0);
   expect((await readWorkspace(page)).notes.map((n) => n.id).sort(), "the device holds the fixture, not the starter notes").toEqual(notes.map((n) => n.id).sort());
@@ -106,24 +114,29 @@ const screens: Screen[] = [
     name: "notes-list",
     show: async (page, size) => {
       if (size === "phone") await goToSection(page, "Notes");
-      await expect(page.getByRole("button", { name: "Welcome to MindCraft", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Welcome to MindCraft/ })).toBeVisible();
     },
   },
   {
     name: "notes-list-chord",
     hotkeys: { "palette.toggle": LONG_CHORD },
     show: async (page, size) => {
-      // The header chip for the command palette, carrying the longest label a person's own binding can give it.
-      // The chip is in the list header on both viewports, which is where it has to fit.
+      // The chip for the command palette, carrying the longest label a person's own binding can give it. It
+      // is drawn inside the search field, which is where it moved when the field replaced the header button.
+      // The chip is hidden below the md breakpoint, so the phone picture is the list with the field and no
+      // chip: the shortcut is a keyboard affordance and a phone has no keyboard to show it on.
       if (size === "phone") await goToSection(page, "Notes");
-      await expect(page.getByRole("button", { name: "Command palette", exact: true })).toHaveText("Shift Alt Cmd/Ctrl K");
-      await expect(page.getByRole("button", { name: "Welcome to MindCraft", exact: true })).toBeVisible();
+      await expect(page.getByRole("textbox", { name: "Search notes" })).toBeVisible();
+      if (size === "desktop") {
+        await expect(page.locator("kbd", { hasText: "Shift Alt Cmd/Ctrl K" }), "the field carries the chord").toBeVisible();
+      }
+      await expect(page.getByRole("button", { name: /^Welcome to MindCraft/ })).toBeVisible();
     },
   },
   {
     name: "editor-read",
     show: async (page) => {
-      await page.getByRole("button", { name: "Welcome to MindCraft", exact: true }).first().click();
+      await page.getByRole("button", { name: /^Welcome to MindCraft/ }).first().click();
       await setMode(page, "read");
       await expect(page.getByRole("heading", { name: "What to try" })).toBeVisible();
     },
@@ -131,7 +144,7 @@ const screens: Screen[] = [
   {
     name: "editor-edit-menu",
     show: async (page) => {
-      await page.getByRole("button", { name: "Welcome to MindCraft", exact: true }).first().click();
+      await page.getByRole("button", { name: /^Welcome to MindCraft/ }).first().click();
       await expect(page.getByPlaceholder(/Start writing/)).toBeVisible();
       await openEditorMenu(page);
       await expect(page.getByRole("button", { name: "Move to Trash" })).toBeVisible();

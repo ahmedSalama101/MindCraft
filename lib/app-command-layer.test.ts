@@ -9,7 +9,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
-import { WORKSPACE_KEY, writeDoc } from "@/lib/store";
+import { WORKSPACE_KEY, clearDocs, setStoreUnreadable, writeDoc } from "@/lib/store";
 import { uid, type Note } from "@/lib/notes";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -123,10 +123,15 @@ const mount = async () => {
   });
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear();
   sessionStorage.clear();
   document.body.innerHTML = "";
+  // The device outlives a test, and since spaces landed a start reads an index and a space record from it: a
+  // leftover pair is two notebooks that disagree, which the migration refuses (correctly), and a start that
+  // failed once refuses every write after it.
+  await clearDocs();
+  setStoreUnreadable(false);
 });
 
 afterEach(async () => {

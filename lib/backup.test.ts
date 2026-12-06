@@ -2,9 +2,20 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { revisionsForImport } from "./backup";
 import { describe, expect, it } from "vitest";
-import { BACKUP_VERSION, BackupError, buildBackup, parseBackup } from "./backup";
+import {
+  BACKUP_VERSION,
+  BackupError,
+  IMPORTED_SPACE_NAME,
+  MAX_BACKUP_SPACES,
+  SINGLE_NOTEBOOK_VERSION,
+  type BackupSpace,
+  buildBackup,
+  buildSpacesBackup,
+  parseBackup,
+  parseSpacesBackup,
+} from "./backup";
 import { base64ToBlob, blobToBase64, clearFiles, listFiles, putFile, restoreFile, urlFor } from "./attachments";
-import type { Note } from "./notes";
+import { NOTE_CONTENT_LIMIT, type Note } from "./notes";
 import { DEFAULT_SETTINGS } from "./settings";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
@@ -27,12 +38,13 @@ describe("base64 round trip", () => {
 describe("buildBackup", () => {
   it("writes a current-version file with the notes and folders", async () => {
     const { blob, fileCount, bytes } = await buildBackup(NOTES, ["عمل"]);
-    expect(BACKUP_VERSION).toBe(4);
+    expect(BACKUP_VERSION, "the newest format this build reads").toBe(5);
+    expect(SINGLE_NOTEBOOK_VERSION, "the one-notebook format this writer still writes").toBe(4);
     expect(bytes).toBe(0);
 
     const parsed = JSON.parse(await blob.text());
     expect(parsed.app).toBe("mindcraft");
-    expect(parsed.version).toBe(4);
+    expect(parsed.version).toBe(SINGLE_NOTEBOOK_VERSION);
     expect(parsed.notes).toHaveLength(2);
     expect(parsed.folders).toEqual(["عمل"]);
     expect(Array.isArray(parsed.files)).toBe(true);
@@ -165,7 +177,7 @@ describe("version history in a backup", () => {
     const revisions = { abc12345: [{ at: 5, title: "Ideas", content: "# older\n", folder: "" }] };
     const { blob } = await buildBackup(notes, ["Work"], revisions);
     const parsed = parseBackup(await blob.text());
-    expect(parsed.version).toBe(BACKUP_VERSION);
+    expect(parsed.version).toBe(SINGLE_NOTEBOOK_VERSION);
     expect(parsed.revisions).toEqual(revisions);
   });
 
@@ -369,7 +381,7 @@ describe("preferences in a backup", () => {
   });
 
   it("refuses a file written by a newer build instead of reading it as version 1", () => {
-    const text = JSON.stringify({ app: "mindcraft", version: 5, exported: "2026-01-01", notes: NOTES, folders: [], files: [], revisions: {} });
+    const text = JSON.stringify({ app: "mindcraft", version: 6, exported: "2026-01-01", notes: NOTES, folders: [], files: [], revisions: {} });
     expect(() => parseBackup(text)).toThrow(BackupError);
     expect(() => parseBackup(text)).toThrow(/newer version of MindCraft/);
   });
@@ -397,5 +409,164 @@ describe("the backup fixture the API tests read", () => {
     expect(parsed.settingsInFile).toBe(false);
     expect(parsed.settings).toEqual(DEFAULT_SETTINGS);
     expect(parsed.notes).toHaveLength(2);
+  });
+});
+
+/* ------------------------------------------------------------------------------------------------
+ * Format 5: every space, and which one was open.
+ * ---------------------------------------------------------------------------------------------- */
+
+const spaceA: BackupSpace = {
+  id: "space-one",
+  name: "Home",
+  created: 10,
+  notes: [mk({ id: "home0001", title: "Ideas", content: "# Ideas\n\nhome" })],
+  folders: ["Work"],
+};
+const spaceB: BackupSpace = {
+  id: "space-two",
+  name: "Client",
+  created: 20,
+  notes: [mk({ id: "work0001", title: "Brief", content: "# Brief\n\nwork" })],
+  folders: [],
+};
+const spaceOld: BackupSpace = {
+  id: "space-old",
+  name: "Old",
+  created: 5,
+  deletedAt: 99,
+  notes: [mk({ id: "old00001", title: "Left behind", content: "old" })],
+  folders: [],
+};
+
+describe("a file that carries every space", () => {
+  it("writes version 5 with each space, its name and the space that was open", async () => {
+    await clearFiles();
+    const { blob } = await buildSpacesBackup([spaceA, spaceB, spaceOld], {}, DEFAULT_SETTINGS, spaceB.id);
+    const raw = JSON.parse(await blob.text());
+
+    expect(raw.version).toBe(5);
+    expect(raw.app).toBe("mindcraft");
+    expect(raw.spaces.map((space: { id: string }) => space.id)).toEqual(["space-one", "space-two", "space-old"]);
+    expect(raw.currentSpaceId).toBe("space-two");
+    expect(raw.settings).toEqual(DEFAULT_SETTINGS);
+    // The one-notebook fields are not written beside the spaces: two places to look is two places to drift.
+    expect(raw.notes).toBeUndefined();
+    expect(raw.folders).toBeUndefined();
+  });
+
+  it("carries a favourite on the note, because it is part of the note and not a second list", async () => {
+    // A favourite kept in a list of ids would need that list to travel in the file too, and a file without
+    // it would restore the notes and silently lose every star. On the note, it is already in the file.
+    await clearFiles();
+    const favourited: BackupSpace = {
+      id: "space-fav",
+      name: "Home",
+      created: 10,
+      notes: [mk({ id: "fav00001", title: "Kept", content: "kept", favouritedAt: 700 })],
+      folders: [],
+    };
+    const { blob } = await buildSpacesBackup([favourited], {}, DEFAULT_SETTINGS, "space-fav");
+    const parsed = parseSpacesBackup(await blob.text());
+    expect(parsed.spaces[0].notes[0].favouritedAt).toBe(700);
+    expect(parsed.spaceProblems).toEqual([]);
+  });
+
+  it("round-trips every space, its notes, folders, name and deleted stamp", async () => {
+    await clearFiles();
+    const { blob } = await buildSpacesBackup([spaceA, spaceB, spaceOld], {}, DEFAULT_SETTINGS, spaceA.id);
+    const parsed = parseSpacesBackup(await blob.text());
+
+    expect(parsed.version).toBe(5);
+    expect(parsed.currentSpaceId).toBe("space-one");
+    expect(parsed.spaceProblems).toEqual([]);
+    expect(parsed.spaces.map((space) => ({ id: space.id, name: space.name, created: space.created, deletedAt: space.deletedAt, notes: space.notes, folders: space.folders }))).toEqual([
+      { id: spaceA.id, name: spaceA.name, created: spaceA.created, deletedAt: undefined, notes: spaceA.notes, folders: spaceA.folders },
+      { id: spaceB.id, name: spaceB.name, created: spaceB.created, deletedAt: undefined, notes: spaceB.notes, folders: spaceB.folders },
+      { id: spaceOld.id, name: spaceOld.name, created: spaceOld.created, deletedAt: 99, notes: spaceOld.notes, folders: spaceOld.folders },
+    ]);
+  });
+
+  it("is refused by the single-notebook reader instead of importing one space of it", () => {
+    const text = JSON.stringify({
+      app: "mindcraft",
+      version: 5,
+      exported: "2026-12-06T00:00:00.000Z",
+      spaces: [spaceA, spaceB],
+      currentSpaceId: spaceA.id,
+      files: [],
+      revisions: {},
+      settings: DEFAULT_SETTINGS,
+    });
+    expect(() => parseBackup(text)).toThrow(BackupError);
+    expect(() => parseBackup(text)).toThrow(/separate spaces/);
+  });
+
+  it("reads a version 4 file as one notebook that belongs to the space that is open", () => {
+    const v4 = JSON.stringify({
+      app: "mindcraft",
+      version: 4,
+      exported: "2026-12-01T00:00:00.000Z",
+      notes: NOTES,
+      folders: ["عمل"],
+      files: [],
+      revisions: {},
+      settings: DEFAULT_SETTINGS,
+    });
+    const parsed = parseSpacesBackup(v4);
+    expect(parsed.version).toBe(4);
+    expect(parsed.spaces).toHaveLength(1);
+    expect(parsed.spaces[0].id, "an empty id means the space that is open").toBe("");
+    expect(parsed.spaces[0].notes.map((note) => note.title)).toEqual(["Ideas", "ملاحظة بالعربي"]);
+    expect(parsed.spaces[0].folders).toEqual(["عمل"]);
+    expect(parsed.currentSpaceId).toBe("");
+  });
+
+  it("refuses a version this build does not know, whole", () => {
+    const text = JSON.stringify({ app: "mindcraft", version: 6, spaces: [spaceA], files: [], revisions: {} });
+    expect(() => parseSpacesBackup(text)).toThrow(/newer version of MindCraft/);
+  });
+
+  it("refuses a spaces file with no list of spaces rather than reading it as empty", () => {
+    const text = JSON.stringify({ app: "mindcraft", version: 5, exported: "2026-12-06", files: [], revisions: {} });
+    expect(() => parseSpacesBackup(text)).toThrow(/no list of them/);
+  });
+});
+
+describe("a spaces file that is damaged", () => {
+  const file = (spaces: unknown[], extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ app: "mindcraft", version: 5, exported: "2026-12-06", spaces, files: [], revisions: {}, ...extra });
+
+  it("reads a space once when the file lists its id twice, and says so", () => {
+    const parsed = parseSpacesBackup(file([spaceA, { ...spaceB, id: spaceA.id }]));
+    expect(parsed.spaces.map((space) => space.id)).toEqual([spaceA.id]);
+    expect(parsed.spaceProblems.join(" ")).toMatch(/repeats the id/);
+  });
+
+  it("names a space the file left unnamed, and reports the repair", () => {
+    const parsed = parseSpacesBackup(file([{ ...spaceA, name: "   " }]));
+    expect(parsed.spaces[0].name).toBe(IMPORTED_SPACE_NAME);
+    expect(parsed.spaceProblems.join(" ")).toMatch(/no name/);
+  });
+
+  it("skips a space with no list of notes, and reads the others", () => {
+    const parsed = parseSpacesBackup(file([{ ...spaceA, notes: "not a list" }, spaceB]));
+    expect(parsed.spaces.map((space) => space.id)).toEqual([spaceB.id]);
+    expect(parsed.spaceProblems.join(" ")).toMatch(/no list of notes/);
+  });
+
+  it("reads at most the cap, and counts the rest instead of dropping them silently", () => {
+    const many = Array.from({ length: MAX_BACKUP_SPACES + 3 }, (_, i) => ({ id: `space-${i}`, name: `Space ${i}`, created: i, notes: [], folders: [] }));
+    const parsed = parseSpacesBackup(file(many));
+    expect(parsed.spaces).toHaveLength(MAX_BACKUP_SPACES);
+    expect(parsed.spaceProblems.join(" ")).toMatch(/3 more spaces were in the file and not read/);
+  });
+
+  it("refuses a note it cannot hold, and keeps the rest of its space", () => {
+    const huge = mk({ id: "huge0001", title: "Huge", content: "x".repeat(NOTE_CONTENT_LIMIT + 1) });
+    const parsed = parseSpacesBackup(file([{ ...spaceA, notes: [spaceA.notes[0], huge] }]));
+    expect(parsed.spaces[0].notes.map((note) => note.id)).toEqual([spaceA.notes[0].id]);
+    expect(parsed.spaces[0].noteSkips.map((skip) => skip.reason)).toEqual(["content too large"]);
+    expect(parsed.spaces[0].noteCount).toBe(2);
   });
 });

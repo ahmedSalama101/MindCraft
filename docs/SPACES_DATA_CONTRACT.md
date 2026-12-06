@@ -1,0 +1,303 @@
+# The spaces data contract
+
+What the surface builds against. Companion to ADR-0024 (`docs/adr/0024-spaces.md`), which decides
+*why* a space is a record; this file says exactly what the data layer gives a caller, what it refuses,
+and what the caller owes it in return. Read-only for anyone not changing `lib/spaces.ts`,
+`lib/backup.ts` or `lib/restore.ts`.
+
+Everything here is implemented and tested: `lib/spaces.test.ts`, `lib/backup.test.ts`,
+`lib/restore.test.ts`.
+
+## 1. What a space is
+
+```ts
+type Space = { id: string; name: string; created: number; deletedAt?: number };
+type SpacesIndex = { spaces: Space[]; schemaVersion: 1 };
+```
+
+- The index is one record in the `docs` store under the key `spaces`.
+- A space's notebook is a second record under `workspace:<id>`, in exactly the shape the single
+  notebook always had: `{ notes: Note[], folders: string[] }`.
+- No new object store, no database upgrade. The database stays at version 2.
+- `id` is a UUID v4, the same shape as the backend's `workspaces.id`, so a space made offline can be
+  adopted by the server later without a remap.
+- `deletedAt` is a soft delete. The record is not read, written or touched by a delete.
+- A name is cleaned on the way in (`cleanSpaceName`): control characters out, whitespace collapsed,
+  trimmed, at most 60 characters. An empty name is refused, never invented. Two spaces may share a
+  name: nothing resolves a space by name.
+
+## 2. What belongs to a space, and what belongs to the account
+
+Per space, because it is content:
+
+| Thing | Where it lives | Why nothing can leak |
+| --- | --- | --- |
+| notes, folders | `workspace:<id>` | one record per space |
+| tags | derived from notes (`tagsIn`, `tagCounts`) | derived from the loaded array |
+| links, backlinks, mentions | derived from notes (`scanLinks`, `linkTargets`, `backlinks`) | derived from the loaded array |
+| graph | derived from notes (`buildGraph`) | derived from the loaded array |
+| search | `runSearch(notes, q)` over the loaded array | derived from the loaded array |
+| trash | notes with `deletedAt` inside the loaded array | inside the loaded array |
+| daily note | a note in the loaded array | inside the loaded array |
+| version history | `revisions:<noteId>` in `docs` | keyed by note id, so a note id that exists in two spaces shares one log — see §9 |
+
+Per account (the device, not the collection): theme, accent hue, interface and editor font sizes, line
+width, monospace choice, hotkeys, the editor's defaults and feature toggles, and the current-space
+pointer itself. They live in the settings record (`lib/settings.ts`), which the space never touches.
+
+The rule for anything added later: if it would sync with a server it belongs to the space; if it
+describes how this device looks and behaves it belongs to the account. A setting that is about the
+content of a collection (a default folder for the daily note, say) goes in the space's own record.
+
+**Bookmarks are notes in a folder, so they are already per space.** The Bookmarks pane that lands with
+the design branch is `live.filter((note) => note.folder === "Bookmarks")` over the loaded notebook, and
+"Save a link" makes a note in that folder whose content starts with the URL. It keeps no list of its
+own. So the list is the space's note array, the folder is named by the space's own notes (the app's
+folder list is the space's stored folders plus the folders its notes name, `allFolders` in
+`components/App.tsx`), and the URL is that note's content: nothing has to move into the space record,
+and there is no bookmark data to migrate. The cost of the convention is that the pane is only as good
+as the folder name. Renaming or deleting the folder empties it, and a bookmark note moved out of the
+folder leaves the list. That is a surface question, not a data one, and `lib/spaces.test.ts` holds the
+isolation test.
+
+**Folder colours are the one exception, and it is a real one.** The design branch keeps
+`folderHues: Record<string, number>` in settings, keyed by folder name, because settings already travel
+in the backup. Folders are content, so by the rule above a folder's colour belongs to the space. Keyed
+by name in settings, a colour set on a folder in one space paints the folder of the same name in every
+other space, and changing it in one changes it everywhere, including that folder's nodes in the graph.
+No note is damaged and nothing is lost, so this is a colour that can be shared, but it is the boundary
+leaking and it should be decided rather than inherited. The fix is a `folderHues` map inside
+`workspace:<id>`, which is a change to the design branch's own storage and not to this one.
+
+**A favourite is on the note.** `Note.favouritedAt` is the moment a note was favourited, so it is per
+space for the same reason the note is, it survives a rename (a rename rewrites titles and links, never
+the record), it survives being carried to another space, and it travels in a backup with the note it
+belongs to rather than in a list of ids that can drift from the notes it names. A trashed note keeps the
+mark on its record and is left out of the list until it comes back, at the moment it had. The surface
+reads it with `isFavourite` / `favouriteAt` / `favouriteGroups` from `lib/favourites.ts` and changes it
+with `toggleFavourite` / `favouriteNote` from `lib/commands/note-commands.ts`; the section a row lands in
+is display only, decided by `isBookmark`.
+
+## 3. The API
+
+All of these live in `lib/spaces.ts` unless stated. Each returns a union: `status: "ok"` shapes carry
+data, `refused` carries a sentence for the person, `failed` carries the storage sentence the save
+banner already knows how to show. Nothing throws at the caller.
+
+```ts
+listSpaces(): Promise<{ status: "ok"; live: Space[]; deleted: Space[] }
+                        | { status: "absent" } | { status: "invalid"; problems: string[] }>
+
+createSpace(name: string, now?: number): Promise<{ status: "created"; space: Space; spaces: Space[] }
+                                                   | SpaceRefusal | SpaceFailure>
+
+renameSpace(id: string, name: string): Promise<{ status: "renamed"; space: Space; spaces: Space[] }
+                                                | SpaceRefusal | SpaceFailure>
+
+deleteSpace(id: string, now?: number): Promise<{
+  status: "deleted"; space: Space; spaces: Space[];
+  currentSpaceId: string;   // the space to open next; unchanged unless the deleted one was current
+  switched: boolean;        // true when the deleted space was the current one
+  pointerSaved: boolean;    // false when the pointer could not be written; harmless, see §5
+} | SpaceRefusal | SpaceFailure>
+
+restoreSpace(id: string): Promise<{ status: "restored"; space: Space; spaces: Space[] }
+                                 | SpaceRefusal | SpaceFailure>
+
+loadSpace(id: string): Promise<{ status: "loaded"; space: Space; notes: Note[]; folders: string[];
+                                 repairs: NoteRepairs } | SpaceRefusal | SpaceFailure>
+
+switchSpace(id: string): Promise<{ status: "switched"; space: Space; notes: Note[]; folders: string[];
+                                   repairs: NoteRepairs; remembered: boolean }
+                                | SpaceRefusal | SpaceFailure>
+
+openCurrentSpace(): Promise<{ status: "ready"; index: SpacesIndex; space: Space; notes: Note[];
+                              folders: string[]; repairs: NoteRepairs } | SpaceRefusal | SpaceFailure>
+
+currentSpaceOf(index: SpacesIndex): Promise<string>   // the remembered id, resolved against the index
+rememberSpace(id: string): Promise<boolean>           // never throws; false means it was not saved
+writeMirror(notes: Note[], folders: string[]): Promise<boolean>              // the record an older build reads
+mirrorCurrentSpace(): Promise<boolean>                                       // rewrite it from the open space
+saveSpaceNotes(spaceId, doc, delayMs?): Promise<void>                        // the record now, the mirror after the delay
+flushMirror(): Promise<boolean>                                              // write a pending mirror now
+cancelMirror(): void                                                         // drop a pending one
+mirrorOnHide(hosts?): () => void                                             // pagehide + visibilitychange listeners
+cleanSpaceName(raw: unknown): string
+MAX_SPACE_NAME = 60
+```
+
+Rules the caller can rely on:
+
+- **`createSpace` does not switch.** Which notebook is on screen is the surface's decision; a create
+  that also switched would move a person out of what they were writing.
+- **`deleteSpace` refuses the last live space.** The app always has one, so the editor always has
+  somewhere to land.
+- **`deleteSpace` twice is one delete**, with the stamp it already had.
+- **`restoreSpace` clears the stamp and changes nothing else.** The notebook is byte for byte what it
+  was, because the delete never rewrote it.
+- **`switchSpace` loads first, then remembers.** A switch that opens the right notebook is a success
+  even when the pointer could not be written (`remembered: false`).
+- **A space with no record is an empty notebook, not an error.** A space exists before anything is in
+  it.
+- **A damaged index is refused, never rebuilt.** `invalid` and `absent` are different answers, and a
+  damaged list is never replaced with a fresh one.
+
+## 4. What a switch means for the surface
+
+`switchSpace` does the data half. The surface owns the rest, and this order is not optional:
+
+1. **Flush the write queue and drop the autosave timer.** A pending edit must land in the space that
+   produced it. `lib/write-queue.ts` is the queue; the timer is the 250 ms debounce.
+2. **Clear the undo history.** Entries hold note ids and whole bodies from the space being left;
+   applying one against another space is a silent no-op at best. The session needs a `clearHistory()`
+   method for this (ADR-0024).
+3. **Close the note that is open.** It is not in the array that is arriving. The editor returns to the
+   note list rather than showing a note no loaded space holds.
+4. **Load and replace the state.** `switchSpace` gives `notes` and `folders`; replace both, not one.
+5. **Report what the load repaired.** `repairs` is non-zero when the record had to be fixed (a note
+   with no title, a duplicate id, a note past the warning limit). Say so; do not drop it.
+
+Deleting the current space is the same sequence with the space that `deleteSpace` returns as
+`currentSpaceId`. The confirmation says a note open from that space will close, and that unsaved
+keystrokes in it are lost — the record still holds the last committed text, so the note is intact
+when the space is restored.
+
+## 5. The current-space pointer
+
+`settings.currentSpaceId` (settings schema 4) is the id the device had open. It is resolved against the
+index on every read:
+
+- a live space with that id opens;
+- a missing, unknown or deleted id opens the first live space.
+
+A preference is never a reason to refuse a notebook, so `openCurrentSpace` never fails because of the
+pointer. The pointer is written by `rememberSpace`, which never throws: if the settings record cannot
+be written, the switch still opened the right notebook and the next start falls back to the first
+space. A stale pointer is therefore harmless, and a `pointerSaved: false` on a delete is not an error
+to report to the person.
+
+## 6. Links, embeds and other spaces
+
+A wikilink or an embed resolves **inside its own space only**. The resolver is `findByTitle` against
+the loaded array, and the renderer draws an unresolved link as `class="wikilink missing"` and an
+unresolved embed as `embed-missing` — the same as a link to a note nobody has written.
+
+A link to a note that exists in another space is therefore **missing**, deliberately. The trade-off
+is stated in ADR-0024: a cross-space resolver would have to pick a note when two spaces hold the same
+title, and it would drag backlinks, rename and the graph across the boundary the feature exists to
+draw. The links panel says "not written yet" for a cross-space link, which is ambiguous between
+"never written" and "written elsewhere"; a hint that says so is a separate decision and is not built.
+
+## 7. The migration
+
+`ensureSpaces()` runs before the first read on every start (idempotent; a start with nothing to do
+writes nothing).
+
+1. The index is written first, so a retry reuses the same space id instead of making a second space.
+2. The legacy `workspace` record is copied **verbatim** into `workspace:<id>`, read back, and compared
+   by deep equality (object key order does not matter).
+3. Only then is the legacy record rewritten as the mirror an older build reads (§7a), marked
+   `mirror: true`. It is never deleted.
+4. A record under a `workspace:*` key the index does not list becomes a space named "Recovered" with
+   its notes intact. It is never hidden.
+5. A copy that cannot be proven leaves the legacy key exactly where it is, reports a failed migration,
+   and the next start tries again. Nothing is ever deleted that could not be proved copied.
+6. Two copies that disagree (an existing space record and a different legacy notebook) stop the
+   migration and leave both: neither is provably the newer one.
+
+### 7a. The mirror an older build reads
+
+A build without spaces reads the legacy `workspace` record and nothing else. Deleting it once the notebook
+was safely in a space left that build opening on an empty page while every note sat under a key it never
+looks at, which is indistinguishable from losing them. So the record is kept as a **mirror of the space
+that is open**, and rewritten when that space or its notes change:
+
+- `writeMirror(notes, folders)` writes it, marked `mirror: true`, and `mirrorCurrentSpace()` rewrites it
+  from the space the pointer names.
+- `saveSpaceNotes(spaceId, { notes, folders })` is what a surface calls instead of writing the space
+  record itself. It writes the record now and schedules the mirror for `MIRROR_DELAY_MS` (10s) after the
+  last save, so a burst of typing writes the mirror once. `flushMirror()` writes a pending mirror
+  immediately, and `mirrorOnHide()` installs the two listeners that call it: `pagehide` on the window and
+  `visibilitychange` on the document when it turns hidden. `cancelMirror()` drops a pending mirror without
+  writing it, which is what a switch does: the pending document belongs to the space being left.
+- One space only, the current one. A copy of every space would be a second notebook that can diverge.
+- It is written at four moments: a switch, a delete that moves the pointer, `pagehide` or a turn to
+  hidden, and ten seconds after the last save. Plus a start that finds no mirror at all writes one. All of
+  them are best effort: a failure here never fails the save, the switch or the start.
+- **A start that finds a mirror leaves it alone, even if it is a little behind.** Comparing would mean
+  reading the whole notebook on every boot. So a device that crashed inside the ten seconds opens on a
+  mirror up to one debounce old until the next save, switch or pagehide brings it forward. That window is
+  the price of not paying for the mirror on every save.
+- The marker is what keeps it safe. A record **without** it is a notebook an older build wrote, and the
+  migration treats it exactly as before. If an older build writes the mirror, the marker is gone, and a
+  start that finds that record different from the space it came from refuses rather than picking one. Both
+  copies stay on the device.
+- Cost: one extra write of the notebook per idle period rather than per save. At 500 notes of about
+  1.5 KB the mirror is ~745 KB, written once after a burst instead of on every save; at 2,000 notes ~3 MB.
+  A tab closed inside the ten seconds costs at most those ten seconds in the downgrade view, never a note.
+
+The migration does not rewrite note content. It does not touch attachment bytes. It does not apply
+the 5,000-note warning limit; a notebook with 5,001 notes migrates with 5,001 notes.
+
+## 8. Backup format 5 and the restore
+
+```ts
+type BackupSpace = { id: string; name: string; created: number; deletedAt?: number;
+                     notes: Note[]; folders: string[] };
+type Backup = { app: "mindcraft"; version: 5; exported: string; spaces: BackupSpace[];
+                currentSpaceId: string; files: BackupFile[]; revisions: Record<string, Revision[]>;
+                settings: Settings };
+```
+
+- `buildSpacesBackup(spaces, revisions, settings, currentSpaceId)` writes version 5.
+- `buildBackup(notes, folders, revisions, settings)` still writes version 4. It is the one-notebook
+  writer the current export screen calls; a device with one space has one notebook. It is not
+  deprecated, and it is not the export a spaces-aware surface should call.
+- `parseBackup` reads versions 1–4 and **refuses version 5**, because importing one space out of a file
+  that holds several and reporting success would be a partial restore presented as a whole one. The
+  spaces-aware surface calls `parseSpacesBackup`, which reads 1–5 and returns `spaces`.
+- A version 1–4 file becomes one incoming space with an empty id; the restore lands it in the space
+  that is open (or `targetSpaceId`).
+- A version 6 file is refused whole, with a sentence.
+
+Restore rules (`restoreSpacesBackup(parsed, { now, targetSpaceId })` in `lib/restore.ts`):
+
+1. **Attachment bytes first.** A file id that is already taken keeps both copies; the notes that came
+   with the file are pointed at the copy that arrived with them.
+2. **A note that needs a file which could not be read is not written.** If any file referenced by any
+   note in the file failed, the whole restore is refused and nothing is written. Files already written
+   stay; they are unreferenced and harmless.
+3. **Then every space record and the preferences in one transaction.** A restore cannot land half of
+   itself.
+4. **Then the version logs, per note.** One damaged log costs one log, not the restore. A file can only
+   write history for a note it brought in.
+5. **`currentSpaceId` in the file is not applied.** A restore does not move a person to a different
+   space than the one they are in. The report says which space the device ended in.
+6. **A deleted space comes back deleted**, and the report says so per space (`deleted: true`), so its
+   notes are not silently invisible.
+7. **An unknown space id in the file creates that space** with its name, created time and deleted
+   stamp. A known id merges into the existing space under the ordinary import rules
+   (`adoptIncoming`): a note already here under that id with other text is kept as a copy marked
+   "imported copy", and a note the file already put here is not added twice.
+8. The report counts what committed, not what the file listed: notes added, brought back from the
+   trash, kept as copies, already here, and skipped with the reason.
+
+## 9. Known limits, stated rather than discovered
+
+- **Two spaces, one note id, one history.** Version logs are keyed `revisions:<noteId>`. Restoring the
+  same note id into two spaces gives two notes that share one history. Stated in ADR-0024; the fix is a
+  `revisions:<spaceId>:<noteId>` key, which orphans every existing log and needs its own migration.
+- **Folder colours are keyed by folder name in the settings record**, so one colour serves that folder
+  name in every space. Cosmetic, and the fix is a `folderHues` map inside `workspace:<id>`; see §2.
+- **A space delete frees no attachment bytes.** Bytes are shared and there is no reference counting. A
+  purge is a separate, deliberate action and is not built.
+- **A permanent purge of a deleted space is not built.** Delete is soft; the record and its notes stay.
+- **Moving a note between spaces is not built.** It is a copy-and-delete across two records with its
+  own questions about links and revisions.
+- **The downgrade mirror is one space, and an older build's writes are not merged.** See §7a. An older
+  build sees the current space and not the others, and if it writes the record the marker is gone, so a
+  later start that finds it different refuses instead of choosing. Neither copy is ever discarded.
+- **Nothing here is wired into a surface yet.** `components/App.tsx` still reads and writes the legacy
+  key, so a device running this build alone never runs the migration. The surface change (read and
+  write through `workspaceKey`, call `ensureSpaces` before the first read, call the operations above)
+  is the next step and is not in this branch.

@@ -10,7 +10,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
-import { WORKSPACE_KEY, readDoc, writeDoc } from "@/lib/store";
+import { WORKSPACE_KEY, clearDocs, readDoc, setStoreUnreadable, writeDoc } from "@/lib/store";
+import { readSpaces, workspaceKey } from "@/lib/spaces";
 import { uid, type Note } from "@/lib/notes";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -77,7 +78,11 @@ const open = async (title: string): Promise<HTMLTextAreaElement> => {
 /** The note as the device holds it, once the app's write queue has caught up. */
 const stored = async (): Promise<string> => {
   for (let i = 0; i < 50; i++) {
-    const doc = await readDoc<{ notes: { content: string }[] }>(WORKSPACE_KEY);
+    // The app saves into the open space's own record; the legacy key is only the mirror an older build reads,
+    // and it is written ten seconds behind the save.
+    const index = await readSpaces();
+    if (index.status !== "ok") { await new Promise((r) => setTimeout(r, 10)); continue; }
+    const doc = await readDoc<{ notes: { content: string }[] }>(workspaceKey(index.index.spaces[0].id));
     const content = doc?.notes?.[0]?.content;
     if (typeof content === "string") return content;
     await new Promise((r) => setTimeout(r, 10));
@@ -96,7 +101,15 @@ const until = async (pred: (content: string) => boolean): Promise<string> => {
   return last;
 };
 
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); document.body.innerHTML = ""; });
+beforeEach(async () => {
+  localStorage.clear();
+  sessionStorage.clear();
+  document.body.innerHTML = "";
+  // The spaces index and the space records outlive a test like any other document; a leftover pair is two
+  // notebooks that disagree, and a start that failed once refuses every write after it.
+  await clearDocs();
+  setStoreUnreadable(false);
+});
 afterEach(async () => { await act(async () => { root?.unmount(); }); container?.remove(); root = undefined; });
 
 describe("the caret in the live editor", () => {
