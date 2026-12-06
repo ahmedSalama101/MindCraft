@@ -20,6 +20,35 @@ function startsAListItem(content: string, offset: number): boolean {
   return /(?:^|\n)[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])$/.test(head);
 }
 
+/** The words a task says, as one line, for the box's accessible name.
+ *
+ *  A checkbox has no text of its own: a screen reader would say "checkbox" and nothing else. The words are
+ *  the item's own text with the marker and the inline markup taken off, because a name is read aloud and
+ *  `**buy milk**` read aloud is noise. Capped, since a name is a label and not the content. */
+export function taskLabel(text: string): string {
+  return text
+    // A nested block - a list, a quote, a fence, a table, a heading - carries another line's words, and the
+    // item's own text includes it.
+    .split("\n")
+    .filter((line) => !/^[ \t]*(?:[-*+]|\d+[.)]|>|`{3}|~{3}|\||#{1,6}\s)/.test(line))
+    .join(" ")
+    .replace(/^\s*\[[ xX]\]\s*/, "")
+    .replace(/!\[\[([^\]]*)\]\]/g, "$1")
+    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
+    .replace(/\[\[([^\]]*)\]\]/g, "$1")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/`+([^`]*)`+/g, "$1")
+    .replace(/(\*\*|__|~~|==)(.+?)\1/g, "$2")
+    // A single `*` or `_` around a word is emphasis, not part of the word; `snake_case` keeps its underscore
+    // because the marker there does not open at a word boundary.
+    .replace(/(?<![\w*_])([*_])(?![\s*_])(.+?)(?<![\s*_])\1(?![\w*_])/g, "$2")
+    .replace(/<[^>]*>/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+}
+
 /** The note with the task marker at `offset` flipped, or null when that offset is not a task marker.
  *
  *  `offset` is the index of the `[`, which is what `data-task` carries. A ticked task becomes `[ ]` and an

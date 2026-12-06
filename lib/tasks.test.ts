@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TASK_MARKER, toggleTaskAt } from "./tasks";
+import { TASK_MARKER, taskLabel, toggleTaskAt } from "./tasks";
 
 describe("toggleTaskAt", () => {
   it("ticks an empty task and empties a ticked one", () => {
@@ -54,5 +54,32 @@ describe("toggleTaskAt", () => {
     expect(TASK_MARKER.test("[X]")).toBe(true);
     expect(TASK_MARKER.test("[y]")).toBe(false);
     expect(TASK_MARKER.test(" [ ]")).toBe(false);
+  });
+});
+
+describe("taskLabel", () => {
+  it("takes the marker off and keeps the words", () => {
+    expect(taskLabel("[ ] buy milk")).toBe("buy milk");
+    expect(taskLabel("[x] done")).toBe("done");
+    expect(taskLabel("  [X]   spaced   out  ")).toBe("spaced out");
+  });
+
+  it("reads inline markup as the words it draws", () => {
+    expect(taskLabel("[ ] buy **milk** and _bread_")).toBe("buy milk and bread");
+    expect(taskLabel("[ ] see [[Note]] and [[Note|the note]]")).toBe("see Note and the note");
+    expect(taskLabel("[ ] an ==important== and ~~struck~~ word")).toBe("an important and struck word");
+    expect(taskLabel("[ ] run `npm test`")).toBe("run npm test");
+    expect(taskLabel("[ ] [a link](https://example.com)")).toBe("a link");
+    expect(taskLabel("[ ] ![alt](attach:1)")).toBe("alt");
+  });
+
+  it("drops raw html and caps the length", () => {
+    expect(taskLabel("[ ] <b>bold</b> word")).toBe("bold word");
+    expect(taskLabel(`[ ] ${"word ".repeat(60)}`).length).toBe(120);
+  });
+
+  it("returns nothing for a task with no words", () => {
+    expect(taskLabel("[ ]")).toBe("");
+    expect(taskLabel("[ ]   ")).toBe("");
   });
 });

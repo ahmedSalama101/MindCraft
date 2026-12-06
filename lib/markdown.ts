@@ -1,4 +1,4 @@
-import { Marked, type Tokens, type TokenizerAndRendererExtension } from "marked";
+import { Marked, Renderer, type Tokens, type TokenizerAndRendererExtension } from "marked";
 import DOMPurify from "dompurify";
 import { Note, findByTitle } from "./notes";
 import { urlFor } from "./attachments";
@@ -11,6 +11,7 @@ import { maskComments } from "./comments";
 import { parseCalloutHeader, renderCallout, type CalloutHeader } from "./callouts";
 import { createFootnoteState, footnoteEntry, renderFootnoteList, renderFootnoteRef, type FootnoteState } from "./footnotes";
 import { ANCHOR_ID, BLOCK_NAME, blockId, headingIdFactory } from "./anchors";
+import { taskLabel } from "./tasks";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
@@ -350,6 +351,17 @@ md.use({
     },
   }],
   renderer: {
+    /** A task item, with the words of the task as its checkbox's accessible name.
+     *
+     *  The box is drawn by `checkbox` before the item's text is parsed, so the name is added here, where the
+     *  item is in hand: the label comes from the item's own text rather than from the rendered html, so a
+     *  nested list's words cannot end up in the parent's name. */
+    listitem(t: Tokens.ListItem) {
+      const html = Renderer.prototype.listitem.call(this, t);
+      if (!t.task) return html;
+      const label = taskLabel(t.text ?? "");
+      return label ? html.replace("<input", `<input aria-label="${esc(label)}"`) : html;
+    },
     /** A task checkbox, with the offset of its own marker when this render asked for tickable ones.
      *
      *  The offset is taken from the queue `taskOffsets` filled, in the order the boxes are drawn, so a
@@ -620,7 +632,9 @@ function hook() {
     // from it. Both attributes only survive inside the wrapper this renderer produced.
     for (const name of el.getAttributeNames()) {
       if (!name.toLowerCase().startsWith("aria-")) continue;
-      const keepLabel = name === "aria-label" && isMath;
+      // An input has no text of its own, so its label is the only name a reader can announce: a task
+      // checkbox carries the words of its task. Nothing else outside a formula may set one.
+      const keepLabel = name === "aria-label" && (isMath || tag === "INPUT");
       const keepHidden = name === "aria-hidden" && inMath();
       // Inside a diagram every aria-* is the library describing one of its own shapes.
       if (!keepLabel && !keepHidden && !inSvg()) el.removeAttribute(name);

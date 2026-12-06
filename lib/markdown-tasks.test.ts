@@ -78,3 +78,28 @@ describe("a task checkbox carries the offset of its own marker", () => {
     expect(again.checked).toBe(true);
   });
 });
+
+describe("a task checkbox has the words of its task as its name", () => {
+  const NOTE = "# Tasks\n\n- [ ] buy **milk** and [[Bread|bread]]\n- [x] `code` and ==mark==\n  - [ ] inner\n";
+
+  it("labels every box with its own task's words, without the markup", () => {
+    const live = boxes(renderMarkdown(NOTE, EMPTY, { tasks: "live" }));
+    expect(live.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "buy milk and bread",
+      "code and mark",
+      "inner",
+    ]);
+  });
+
+  it("labels a box that cannot be ticked too, so the name is never missing", () => {
+    const inert = boxes(renderMarkdown(NOTE, EMPTY));
+    expect(inert.map((b) => b.getAttribute("aria-label"))).toEqual(["buy milk and bread", "code and mark", "inner"]);
+    expect(inert.every((b) => b.hasAttribute("disabled"))).toBe(true);
+  });
+
+  it("labels an embedded note's box with the embedded note's words", () => {
+    const notes = [mk({ id: "a1", title: "Host" }), mk({ id: "b2", title: "Inner", content: "- [ ] from the other note\n" })];
+    const [box] = boxes(renderMarkdown("![[Inner]]\n", notes, { tasks: "live" }));
+    expect(box.getAttribute("aria-label")).toBe("from the other note");
+  });
+});
