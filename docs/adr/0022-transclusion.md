@@ -1,0 +1,75 @@
+# ADR-0022: Transclusion is a link the renderer expands, not a new document type
+
+- Status: proposed.
+- Date: 2026-12-06
+- Relates to: ADR-0010 (one grammar per rule), ADR-0019 (the source-offset contract), ADR-0021 (live preview and the block renderer), the editor and graph plan (E13).
+- Does not change: the note model, the backup format, the search index, the graph's edge rule, or the markdown grammar for anything other than the `!` prefix on a wiki link.
+
+## Context
+
+`lib/links.ts` is the only definition of a wiki link (`lib/links.ts:39`, `:59-72`), and `lib/markdown.ts:18-33` renders links through `linkAtStart` so the reader and the backlink scanner cannot disagree. `![[Target]]` today is not a link at all: the tokenizer's `start()` returns the index of `[[`, so the `!` stays as ordinary text and the reader sees an exclamation mark followed by a link. Nothing in the app treats `![[...]]` as anything.
+
+The earlier plan put transclusion behind ADR-0008 (a canonical document model). That gate is worth revisiting, because an embed needs no new data: the note is still a string, the embed is still characters in it, and the expansion happens at render time. Nothing is stored that a backup, a search index or a sync would have to understand. This ADR decides that, and confines the feature to what that argument covers.
+
+## Options considered
+
+1. **Expand embeds into the note text on save (a materialised copy).** Rejected: it destroys the distinction between an embedded note and a pasted one, doubles every edit, and makes a rename rewrite content that the person never typed.
+2. **A new note type or a document tree with embed nodes.** Rejected for this batch: it is ADR-0008's question, and it would make an embed a stored object with an identity that backup v4, search and the graph would all have to learn.
+3. **A render-time expansion: the link grammar gains a `!` prefix, and the renderer replaces the embed with the target's rendered body, under depth, cycle and size limits.** Chosen.
+4. **A separate `![[...]]` grammar outside `links.ts`.** Rejected on ADR-0010's rule: a second scanner is how backlinks and the reader drifted apart before, and `![[x]]` must be exactly as visible to backlinks, the graph and rename as `[[x]]` is.
+
+## Decision
+
+### The grammar
+
+- `LINK` (`lib/links.ts:39`) gains an optional leading `!`, and `LINK_AT` (`:43`) follows automatically because it is built from `LINK.source`. One expression, one scan.
+- `WikiLink` and `LinkParts` gain `embed: boolean`. `raw` includes the `!` when there is one, and `start` points at the `!`, so a rewrite splices the whole thing including its prefix.
+- `scanLinks` (`:169-185`) therefore returns embeds in the same list as links, in document order, with correct offsets. Backlinks (`lib/notes.ts:20-23`), the graph (`lib/graph.ts:118-139`), the outbound panel (`lib/link-panels.ts:13-23`) and the `[[` suggestions all keep working without a change: an embed is a link that happens to render differently.
+- `renameLinks` (`:195-208`) must re-emit the prefix: the splice becomes `` `${l.embed ? "!" : ""}[[${to}${heading}${alias}]]` ``. Without that, renaming a note silently turns every embed of it into a plain link. This is one line and it is the most likely bug in the whole feature.
+- `maskNonProse` (`:84-166`) needs no change: `![[x]]` inside a fence, a comment or an indented code block is blanked before the scan sees it.
+
+### The rendering
+
+- In the wikilink renderer (`lib/markdown.ts:28-32`), an embed emits a container instead of a span: `<div class="embed" data-embed="<target>">` followed by the target's rendered body and a closing `</div>`. The container carries the target's title as a caption line so a reader can tell an embed from the note they are in.
+- The target's body is produced by the same `renderMarkdown(target.content, notes)`, so it is sanitized by the same hook and looks exactly like the note looks on its own. The parent's own sanitize pass runs over the assembled output afterwards; double sanitizing is accepted because it is idempotent and it means the embed cannot introduce an attribute the parent would have stripped.
+- **Cycle detection** is a stack of normalized titles carried down the recursion. A target already on the stack renders a visible line, `Circular embed: A → B → A`, and nothing else. Self-embed is the one-entry case.
+- **Depth is capped at two** (a note, its embeds, and their embeds). At the cap, a further embed renders as a link with a note that it was not expanded.
+- **Size is capped.** The rendered characters of all embeds in one note are counted, and past 400,000 (twice `LARGE_NOTE_CHARS`, `lib/limits.ts:11`) the remaining embeds render as links with a line naming the note that was too large. The renderer never silently truncates, which is the rule the reader already follows for long notes (`lib/markdown.ts:110-115`).
+- **`data-task` is stripped from embedded output.** After ADR-0019 lands, a checkbox carries the offset of its own note; inside an embed that offset belongs to the target, and a click would dispatch a toggle against the wrong note. Until the offset contract exists this is moot (checkboxes are rendered `disabled` at `lib/markdown.ts:89-94`), but the strip belongs in the same change that makes them clickable, not later.
+- A missing target renders a block that says the note is not written yet and offers the same create action the links panel offers (`components/Editor.tsx:276-279` has the pattern), because an embed of a note that does not exist is a to-do, not an error.
+
+### Section embeds
+
+`![[Note#Heading]]` is in scope. `headingsIn` (`lib/headings.ts:14-33`) already returns every heading with its offset, read through the non-prose mask, so the slice is: find the heading whose text matches case-insensitively, take from its line start to the start of the next heading of the same or a higher level (or the end of the note). If no heading matches, render the refusal line naming the heading and the note.
+
+The slice is rendered as its own markdown text, which means its block structure is recomputed from a fragment. That is correct for display and **wrong for any offset that escapes into an action**: the same `data-task` rule applies, and it is why embeds are read-only in this batch.
+
+### Where it appears
+
+- Read mode, and live preview once ADR-0021 lands (an embed is one block, so the block renderer gets it for free).
+- Source mode shows `![[Target]]` as text, which is correct: that is what is stored.
+
+### What it deliberately does not do in this batch
+
+- No editing inside an embed. Tapping an embed's caption opens the target note.
+- No block-level embeds (`![[Note#^block-id]]`); that needs block ids, which is ADR-0008.
+- No embed of an attachment, no image transclusion beyond what `attach:` already does.
+- No search over embedded text, and no change to the search index (see below).
+- No live updating of an embed while the target is being edited in another tab; the parent re-renders when its own note changes, which is when the block is re-rendered.
+
+## Consequences
+
+- **Backup does not change.** An embed is characters in a note body; `BACKUP_VERSION` stays 4 (`lib/backup.ts:24`), and a backup written by this build restores into an older build as a plain `!` plus a link. That is the strongest argument for the render-time design and the reason this does not need ADR-0008.
+- **Search does not change, deliberately.** A search hit is a note whose own text contains the words. If embedded text were indexed, a hit would point at a note that does not contain the word, and "replace in all notes" would rewrite nothing visible. The consequence to accept is that a word visible on screen inside an embed is not findable from the parent note.
+- **The graph gains edges.** An embed is a link, so an embed hub raises a node's degree and its radius. That is honest (the note really does depend on those notes) but it changes the picture, and it is worth saying before it appears.
+- **The outline does not include an embed's headings.** The parent's outline lists the parent's headings (`lib/headings.ts:14`, called from `components/Editor.tsx:204`); an embed's headings are inside a rendered block and are not part of the parent's source.
+- **A note that embeds a note that embeds a note is now three renders on open**, which is why the size cap exists and why the block renderer's memoisation matters.
+- **RTL and Arabic:** the embed container carries `dir="auto"` like every other rendered container, and the embedded blocks carry their own, so an Arabic note embedded in an English one reads correctly and the caption follows the parent's direction.
+
+## What this does not decide
+
+- Whether an embed is ever editable in place.
+- Whether transclusion becomes a document-model feature (ADR-0008) with block ids and a stored embed node.
+- Whether the search index should include rendered content in some later form.
+- Whether the graph should draw embed edges differently from link edges. Today it does not.
+- How an embed interacts with version history: an embed is not a copy, so a restored version of the parent renders whatever the target says at that moment.
