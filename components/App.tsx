@@ -1423,13 +1423,35 @@ export default function App() {
       // The list on screen still shows what was erased: the app was holding the notes in memory and the
       // purge removed them from the device only. Put the device's answer on screen before saying anything
       // about it, so the count in the header and the report cannot disagree.
-      if (remaining) { setNotes(remaining.notes); setFolders(remaining.folders); }
-      else { setNotes([]); setFolders([]); setActiveId(null); setOpen(false); }
       // The app keeps running and the person can try again, so writing is allowed again here. A purge that
       // did not finish used to leave every later save refused for the rest of the session, with nothing
       // saying why: the flag is cleared on exactly the path that reports the failure.
       purging.current = false;
       setPurgeInProgress(false);
+      // The purge clears the whole document store, and that takes the list of spaces and the open space's
+      // record with it, while this page keeps running with a pointer to a space that is no longer listed.
+      // Every note written from here would land in a record no list names: the page would say "Saved", and
+      // the next start would not find it. So the page goes back through the same start it opens on, which
+      // writes the list again and names a space, and writes are allowed first because that start writes.
+      let reopened = false;
+      try {
+        const again = await ensureSpaces();
+        const opened = again.status === "failed" ? null : await openCurrentSpace();
+        if (opened && opened.status === "ready") {
+          spaceId.current = opened.space.id;
+          setSpaceName(opened.space.name);
+          void refreshSpaces();
+          setNotes(opened.notes);
+          setFolders(opened.folders);
+          setActiveId(null);
+          setOpen(false);
+          reopened = true;
+        }
+      } catch { /* the report below says what is still on the device; the page falls back to that answer */ }
+      if (!reopened) {
+        if (remaining) { setNotes(remaining.notes); setFolders(remaining.folders); }
+        else { setNotes([]); setFolders([]); setActiveId(null); setOpen(false); }
+      }
       // No reload: the person has to see this and be able to try again, and a reload would wipe the only
       // report of what is still on the device.
       const failedText = failures.length ? ` The step that failed: ${failures.join(", ")}.` : "";
