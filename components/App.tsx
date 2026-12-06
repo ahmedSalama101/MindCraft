@@ -418,8 +418,10 @@ export default function App() {
   /** The find bar's replaces run as commands, so they show in the undo history as "Replace"/"Replace all"
    *  and never merge with the keystroke after them. */
   /** True while the note body was last written by a command rather than by typing. Undo inside the body
-   *  reads it: a replace leaves the browser with nothing to undo, so the app's history has to step in. */
+   *  reads it: a replace leaves the browser with nothing to undo, so the app's history has to step in. It is
+   *  about the body and nothing else - `bodyEl` is what tells the key handler which field the body is. */
   const programmaticWrite = useRef(false);
+  const bodyEl = useRef<HTMLTextAreaElement | null>(null);
   const runCommand = (call: CommandCall) => {
     const out = session.run(call);
     if (!out.ok) { alert(out.reason); return; }
@@ -736,8 +738,9 @@ export default function App() {
       const el = (e.target as HTMLElement | null) ?? (document.activeElement as HTMLElement | null);
       const editable = Boolean(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable));
       const stroke = { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.isComposing };
+      const isNoteBody = Boolean(el && el === bodyEl.current);
       let binding = resolve(stroke, editable ? "textField" : "other", bindings);
-      if (!binding && editable && programmaticWrite.current) {
+      if (!binding && isNoteBody && programmaticWrite.current) {
         // The one exception to `notTextField`: a command wrote this body, so the browser has no entry to
         // undo and the app's history is the only place the previous text exists. Only undo and redo are
         // taken this way - a bare "/" must still reach the field.
@@ -749,7 +752,7 @@ export default function App() {
       // The default is prevented only when the command layer actually reversed something, so the
       // browser's own undo still works inside the textarea when the session has nothing to reverse.
       if (binding.command === "edit.undo" || binding.command === "edit.redo") {
-        if (undoRoute({ inTextField: editable, programmatic: programmaticWrite.current }) !== "app") return;
+        if (undoRoute({ inTextField: editable, isNoteBody, programmatic: programmaticWrite.current }) !== "app") return;
         // The caret goes back where the person left it, clamped to the text the undo produced: the field is
         // re-rendered from state, and without this the caret would land at the end of the note.
         const field = el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT") ? (el as HTMLTextAreaElement) : null;
@@ -757,7 +760,8 @@ export default function App() {
         const out = binding.command === "edit.undo" ? session.undo() : session.redo();
         if (!out.ok) return;
         e.preventDefault();
-        programmaticWrite.current = false;
+        // The bit stays set through an app undo and redo: the body is still command-written, so redo has to
+        // reach the app from inside the field too. Only a real keystroke in the body hands it back.
         if (field && caret !== null) {
           requestAnimationFrame(() => {
             field.focus();
@@ -1300,7 +1304,7 @@ export default function App() {
         ) : open && active ? (
           <Editor key={active.id} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
-            onRun={runCommand} onReplaceAcross={replaceAcross}
+            onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onBack={() => setOpen(false)} onAttach={(files) => attachTo(active.id, files)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>

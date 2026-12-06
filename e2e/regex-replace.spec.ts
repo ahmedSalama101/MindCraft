@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp, waitForWorkspace } from "./helpers";
+import { goToSection, openApp, waitForWorkspace } from "./helpers";
 
 /**
  * Regex mode in find and replace, end to end.
@@ -137,5 +137,73 @@ test("the first keystroke after a replace gives the field its own undo back", as
     page,
     (workspace) => workspace.notes.some((note) => note.title === "Typing again" && note.content.includes("12/2026")),
     "the replaced text still on the device",
+  );
+});
+
+test("after a body replace, Ctrl+Z in the note title takes back the title, not the body", async ({ page }) => {
+  const editor = await replaceAllInNote(page, "Title undo", "2026-12 2027-01");
+  const titleField = page.getByRole("textbox", { name: "Note title" });
+  await titleField.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("Y");
+  await expect(titleField).toHaveValue("Title undoY");
+
+  // The bit is about the body. A rename field's undo is the browser's, and a replace in the body is not
+  // this field's history to reverse.
+  await page.keyboard.press("Control+z");
+  await expect(titleField).toHaveValue("Title undo");
+  await expect(editor).toHaveValue("12/2026 01/2027");
+  await waitForWorkspace(
+    page,
+    (workspace) => workspace.notes.some((note) => note.title === "Title undo" && note.content === "12/2026 01/2027"),
+    "the replaced text still on the device after a keystroke elsewhere",
+  );
+});
+
+test("after a body replace, Ctrl+Z in the search box takes back the search, not the body", async ({ page }) => {
+  await replaceAllInNote(page, "Search undo", "2026-12 2027-01");
+  // The search tab replaces the editor pane on the desktop layout, so the body is read from the device here.
+  await goToSection(page, "Search");
+  const box = page.getByPlaceholder(/Search notes/);
+  await box.click();
+  await box.pressSequentially("2026");
+  await expect(box).toHaveValue("2026");
+
+  await page.keyboard.press("Control+z");
+  await expect(box).not.toHaveValue("2026");
+  await waitForWorkspace(
+    page,
+    (workspace) => workspace.notes.some((note) => note.title === "Search undo" && note.content === "12/2026 01/2027"),
+    "the replaced text still on the device after a keystroke in the search box",
+  );
+});
+
+test("after a body replace, Ctrl+Z in the find field takes back the field, not the body", async ({ page }) => {
+  const editor = await replaceAllInNote(page, "Find field undo", "2026-12 2027-01");
+  const field = page.getByRole("textbox", { name: "Find", exact: true });
+  await field.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("x");
+  await expect(field).toHaveValue("(\\d{4})-(\\d{2})x");
+
+  await page.keyboard.press("Control+z");
+  await expect(field).toHaveValue("(\\d{4})-(\\d{2})");
+  await expect(editor).toHaveValue("12/2026 01/2027");
+});
+
+test("Ctrl+Shift+Z in the body brings the replace back after an in-body undo", async ({ page }) => {
+  const editor = await replaceAllInNote(page, "Redo in field", "2026-12 2027-01");
+  await editor.click();
+  await page.keyboard.press("Control+z");
+  await expect(editor).toHaveValue("2026-12 2027-01");
+
+  // Undo left the body in the same state the replace did - written by a command, not typed - so redo has
+  // to reach the app from inside the field too.
+  await page.keyboard.press("Control+Shift+z");
+  await expect(editor).toHaveValue("12/2026 01/2027");
+  await waitForWorkspace(
+    page,
+    (workspace) => workspace.notes.some((note) => note.title === "Redo in field" && note.content === "12/2026 01/2027"),
+    "the redone text on the device",
   );
 });

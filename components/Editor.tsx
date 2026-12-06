@@ -47,6 +47,9 @@ type Props = {
   onUndo?: () => void;
   /** Opens the version history panel on mount, for the note menu's "Version history" action. */
   openHistory?: boolean;
+  /** The body element itself, for the window key handler: undo is the app's inside this one field and the
+   *  browser's in every other, and that is decided by comparing the event target with this. */
+  bodyRef?: React.RefObject<HTMLTextAreaElement | null>;
 };
 
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
@@ -57,7 +60,7 @@ function Btn({ children, onClick, label }: { children: React.ReactNode; onClick:
   );
 }
 
-export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory }: Props) {
+export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpen, onDelete, onBack, cfg, onSetup, onAttach, onReplaceAcross, onRun, onUndo, openHistory, bodyRef }: Props) {
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const [menu, setMenu] = useState(false);
   const [links, setLinks] = useState(false);
@@ -333,7 +336,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       {mode === "edit" ? (
         <>
           <textarea
-            ref={ta} value={note.content} dir="auto" spellCheck={false}
+            ref={(el) => { ta.current = el; if (bodyRef) bodyRef.current = el; }} value={note.content} dir="auto" spellCheck={false}
             onChange={(e) => { onChange({ content: e.target.value }); setSel(e.target.selectionStart); }}
             onSelect={(e) => setSel((e.target as HTMLTextAreaElement).selectionStart)}
             onKeyDown={(e) => {

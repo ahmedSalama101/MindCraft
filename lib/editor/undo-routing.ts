@@ -15,14 +15,19 @@ export type UndoRoute = "app" | "native";
 export type UndoContext = {
   /** Where the key was pressed: inside a text field, or anywhere else. */
   inTextField: boolean;
-  /** True when the last write to that field came from a command rather than from typing. */
+  /** True only for the note's own body. Every other field - the title, the search box, the find field - keeps
+   *  the browser's undo, always: the bit below is about one element, and a body replace is not their history
+   *  to reverse. */
+  isNoteBody: boolean;
+  /** True when the last write to that body came from a command rather than from typing. */
   programmatic: boolean;
 };
 
-/** Which undo should run. Outside a field it is always ours; inside one it is ours only when the text was
- *  last written by a command. */
+/** Which undo should run. Outside a field it is always ours. Inside one it is ours only in the note body,
+ *  and only while a command owns that body's text. */
 export function undoRoute(ctx: UndoContext): UndoRoute {
   if (!ctx.inTextField) return "app";
+  if (!ctx.isNoteBody) return "native";
   return ctx.programmatic ? "app" : "native";
 }
 
