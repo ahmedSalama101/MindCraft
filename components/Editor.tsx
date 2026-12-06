@@ -1,6 +1,6 @@
 "use client";
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
+import { SLASH_ITEMS, applyHeading, applySlash, slashAt, slashItems } from "@/lib/slash";
 import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInBody, titleInHeader, stripTitleHeading, type TitleSurface } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
 import { headingsIn } from "@/lib/headings";
@@ -170,6 +170,18 @@ function ImageGlyph() {
   );
 }
 
+/** Two pages, one behind the other: an embed is a note inside this note, not a picture of one. */
+function EmbedGlyph() {
+  return (
+    <Glyph>
+      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+        <rect x="3.4" y="3.4" width="9.2" height="9.2" rx="1.8" {...STROKE} />
+        <path d="M16.6 7.4v7.2a1.8 1.8 0 0 1-1.8 1.8H7.4" {...STROKE} />
+      </svg>
+    </Glyph>
+  );
+}
+
 function TaskGlyph() {
   return (
     <Glyph>
@@ -264,6 +276,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  same rule edit does: when the body's first line is the note's own title, that heading is the title. */
   const surface: TitleSurface = mode === "read" ? "read" : "edit";
   const [menu, setMenu] = useState(false);
+  /** The Heading control's menu. One control, six levels: the bar has room for a menu but not for three
+   *  more buttons on a 390 screen. */
+  const [headingMenu, setHeadingMenu] = useState(false);
   const [links, setLinks] = useState(false);
   const [hist, setHist] = useState(openHistory ?? false);
   const [ai, setAi] = useState(false);
@@ -288,6 +303,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const [title, setTitle] = useState(editableTitle(note.title, note.content));
   const ta = useRef<HTMLTextAreaElement>(null);
   const filePick = useRef<HTMLInputElement>(null);
+  const headingTriggerRef = useRef<HTMLDivElement>(null);
+  const headingMenuRef = useRef<HTMLDivElement>(null);
   const back = useMemo(() => backlinks(notes, note), [notes, note]);
   // The other half of the links panel: where this note points, and who names it without linking to it.
   const out = useMemo(() => outboundLinks(notes, note), [notes, note]);
@@ -674,6 +691,19 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     const ls = note.content.lastIndexOf("\n", s - 1) + 1;
     setContent(note.content.slice(0, ls) + p + note.content.slice(ls), s + p.length);
   };
+  /** Opens the attachment picker. `accept` narrows it: the Image tool offers pictures, the Attach item
+   *  offers anything.
+   *
+   *  The Image tool used to insert `![alt](url)` at the caret, which the reader never draws: only
+   *  `![](attach:<id>)` resolves, and the id comes from a file that was actually stored. So the button
+   *  goes through the same attach path as a drop or the Attach item - the bytes land first, then the
+   *  reference is written with its real id - and what it inserts is that one form. */
+  const openPicker = (accept = "") => {
+    const el = filePick.current;
+    if (!el) return;
+    el.accept = accept;
+    el.click();
+  };
   const pick = (item: LinkSuggestion) => {
     const start = sel - m![1].length;
     const next = note.content.slice(0, start) + item.insert + "]]" + note.content.slice(sel);
@@ -813,6 +843,24 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       root.style.removeProperty("--island-h");
     };
   }, []);
+
+  // A menu that stays open over the note after a tap somewhere else is a menu that stole the next tap.
+  // Escape and any pointer outside it close it; the button's own pointer is inside, so it still toggles.
+  useEffect(() => {
+    if (!headingMenu) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (headingTriggerRef.current?.contains(target) || headingMenuRef.current?.contains(target)) return;
+      setHeadingMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setHeadingMenu(false); };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [headingMenu]);
 
   return (
     <div className="relative flex h-full flex-col bg-panel">
@@ -1075,7 +1123,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           panel fill, the island shadow and a hairline - and the menu opens upward because the island is at
           the foot of the screen. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[max(var(--gap-4),env(safe-area-inset-bottom))] z-20 flex justify-center px-[var(--gap-3)]">
-        <div ref={islandRef} className={`pointer-events-auto flex max-w-full flex-col border border-line bg-panel p-1 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "read" ? "w-[var(--island-w)] rounded-full" : "w-fit rounded-[var(--radius-island)]"}`}>
+        <div ref={islandRef} className={`pointer-events-auto relative flex max-w-full flex-col border border-line bg-panel p-1 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "read" ? "w-[var(--island-w)] rounded-full" : "w-fit rounded-[var(--radius-island)]"}`}>
           {/* The writing tools live on the island itself, in the modes where someone is writing. There is
               one bar, not two: anything useful while writing is here, and nothing is left behind in a second
               surface. They wrap rather than scroll, because a horizontal scroller hides tools with no sign
@@ -1101,18 +1149,61 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 <Btn label="Inline code" onClick={() => insert("`", "`", "code")}><CodeGlyph /></Btn>
                 <Btn label="Link" onClick={() => insert("[[", "]]")}><LinkGlyph /></Btn>
                 <Btn label="Math" onClick={() => insert("$", "$", "x")}><MathGlyph /></Btn>
-                <Btn label="Image" onClick={() => insert("![", "](url)", "alt")}><ImageGlyph /></Btn>
+                <Btn label="Image" onClick={() => openPicker("image/*")}><ImageGlyph /></Btn>
               </div>
               <div aria-hidden="true" className="h-px w-full bg-line" />
               <div className="grid grid-cols-7 items-center gap-1">
-                <Btn label="Heading 1" onClick={() => linePrefix("# ")}><LetterGlyph>H1</LetterGlyph></Btn>
-                <Btn label="Heading 2" onClick={() => linePrefix("## ")}><LetterGlyph>H2</LetterGlyph></Btn>
-                <Btn label="Heading 3" onClick={() => linePrefix("### ")}><LetterGlyph>H3</LetterGlyph></Btn>
+                {/* One Heading control instead of three buttons. The menu carries all six levels, which the
+                    bar could never fit as buttons, and the two slots it frees are the Embed tool and the
+                    seventh cell that keeps this row as tall as the row above it. */}
+                <div ref={headingTriggerRef} className="flex justify-center">
+                  <button
+                    aria-label="Heading"
+                    aria-haspopup="menu"
+                    aria-expanded={headingMenu}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setHeadingMenu(!headingMenu)}
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-sm text-ink active:bg-line ${headingMenu ? ONSTATE : ""}`}
+                  >
+                    <Glyph>
+                      <span className="flex items-center gap-0.5">
+                        <span className="text-[13.5px] font-semibold leading-none tracking-tight">H</span>
+                        <svg viewBox="0 0 10 10" className="h-2.5 w-2.5" aria-hidden="true"><path d="M2 4l3 3 3-3" {...STROKE} /></svg>
+                      </span>
+                    </Glyph>
+                  </button>
+                </div>
                 <Btn label="List" onClick={() => linePrefix("- ")}><BulletGlyph /></Btn>
                 <Btn label="Numbered list" onClick={() => linePrefix("1. ")}><NumberGlyph /></Btn>
                 <Btn label="Task" onClick={() => linePrefix("- [ ] ")}><TaskGlyph /></Btn>
                 <Btn label="Quote" onClick={() => linePrefix("> ")}><QuoteGlyph /></Btn>
+                <Btn label="Embed note" onClick={() => insert("![[", "]]")}><EmbedGlyph /></Btn>
+                <span aria-hidden="true" />
               </div>
+            </div>
+          )}
+          {/* The Heading menu, anchored to the island rather than to its own cell: over the cell it would
+              cover the first row of tools, and a panel in the flow would make the island taller the moment
+              it opened, which moves everything the island's height reserves space for. */}
+          {mode !== "read" && headingMenu && (
+            <div ref={headingMenuRef} role="menu" aria-label="Heading level" className="absolute bottom-[calc(100%+var(--gap-2))] start-2 z-30 w-44 rounded-xl border border-line bg-panel p-1 shadow-[var(--shadow-island)]">
+              {[1, 2, 3, 4, 5, 6].map((level) => (
+                <button
+                  key={level}
+                  role="menuitem"
+                  onClick={() => {
+                    // The caret is read from the textarea, not from state: the menu is a button away from the
+                    // note, and the line the person meant is the one the selection is on.
+                    const next = applyHeading(note.content, caretOf(ta.current).start, level);
+                    setHeadingMenu(false);
+                    setContent(next.text, next.caret);
+                  }}
+                  className="flex w-full items-center justify-between rounded px-2 py-2 text-start text-sm active:bg-line"
+                >
+                  <span>Heading {level}</span>
+                  <span aria-hidden="true" className="text-xs text-dim">{"#".repeat(level)}</span>
+                </button>
+              ))}
             </div>
           )}
           <div className="flex items-center justify-between gap-[var(--gap-1)]">
@@ -1142,7 +1233,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                       <button onClick={() => { insert("```\n", "\n```", "code"); setMenu(false); }} className={MENUITEM}>Code block</button>
                       <button onClick={() => { insert("\n---\n", ""); setMenu(false); }} className={MENUITEM}>Horizontal rule</button>
                       <button onClick={() => { insert("\n| Column | Column |\n| --- | --- |\n| Cell | Cell |\n", ""); setMenu(false); }} className={MENUITEM}>Table</button>
-                      <button onClick={() => { filePick.current?.click(); setMenu(false); }} className={MENUITEM}>Attach file</button>
+                      <button onClick={() => { openPicker(); setMenu(false); }} className={MENUITEM}>Attach file</button>
                       <button onClick={() => { setLinks(!links); setMenu(false); }} className={MENUITEM}>Links and backlinks</button>
                       <button onClick={() => { setHist(!hist); setMenu(false); }} className={MENUITEM}>Version history ({history.length})</button>
                       <div className={MENUDIV} />
