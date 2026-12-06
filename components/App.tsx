@@ -1853,7 +1853,7 @@ export default function App() {
           />
         )}
         {tab === "ai" ? (
-          <AIPanel notes={live} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
+          <AIPanel notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)} />
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
