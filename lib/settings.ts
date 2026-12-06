@@ -16,7 +16,7 @@ import { deleteRecord, readRecord, updateRecord, SETTINGS_STORE } from "./store"
 
 export const SETTINGS_KEY = "prefs";
 /** The record's own version, so a future field can be added without guessing what an older record meant. */
-export const SETTINGS_SCHEMA_VERSION = 3;
+export const SETTINGS_SCHEMA_VERSION = 4;
 /** The synchronous mirror the boot script reads. Only the paint-critical values go in it. */
 export const MIRROR_KEY = "mindcraft:prefs";
 
@@ -158,6 +158,15 @@ const oneOf = <T extends string>(
  *
  *  Used by the reader *and* by the migration, so the colour the app paints and the colour the upgrade
  *  writes cannot drift apart. */
+/** A record written before live preview existed stored `editor.mode: "edit"` for what is now Source. Live is
+ *  the default now, so an untouched "edit" is moved to "live" once, on the upgrade. A person who picks Source
+ *  after that writes "edit" against the new version and it is kept: the migration is keyed on the version, so
+ *  it never runs twice. "read" and "live" are what they say and are left alone. */
+function migratedEditorMode(schemaVersion: number, mode: unknown): "live" | undefined {
+  if (schemaVersion <= 3 && mode === "edit") return "live";
+  return undefined;
+}
+
 function migratedAccentHue(schemaVersion: number, accentHue: unknown): number | undefined {
   if (schemaVersion === 1 && accentHue === 265) return DEFAULT_SETTINGS.accentHue;
   if (schemaVersion <= 2 && accentHue === 70) return DEFAULT_SETTINGS.accentHue;
@@ -251,6 +260,7 @@ export function validateSettings(raw: unknown): ValidatedSettings {
     problems.push({ field: "schemaVersion", message: `was written by a version this build does not know (${schemaVersion}), so the defaults are being used` });
   }
   const migratedHue = migratedAccentHue(schemaVersion, raw.accentHue);
+  const migratedMode = migratedEditorMode(schemaVersion, editorRaw.mode);
 
   return {
     settings: {
@@ -265,7 +275,7 @@ export function validateSettings(raw: unknown): ValidatedSettings {
       hotkeys,
       folderHues,
       editor: {
-        mode: oneOf(editorRaw.mode, "editor.mode", defaults.editor.mode, ["live", "edit", "read"] as const, problems),
+        mode: migratedMode ?? oneOf(editorRaw.mode, "editor.mode", defaults.editor.mode, ["live", "edit", "read"] as const, problems),
         spellcheck: boolean(editorRaw.spellcheck, "editor.spellcheck", defaults.editor.spellcheck, problems),
         toolbar: boolean(editorRaw.toolbar, "editor.toolbar", defaults.editor.toolbar, problems),
         findMatchCase: boolean(editorRaw.findMatchCase, "editor.findMatchCase", defaults.editor.findMatchCase, problems),
@@ -333,6 +343,8 @@ function migratedRecord(raw: Record<string, unknown>): Record<string, unknown> {
   const next: Record<string, unknown> = { ...raw, schemaVersion: SETTINGS_SCHEMA_VERSION };
   const hue = migratedAccentHue(from, raw.accentHue);
   if (hue !== undefined) next.accentHue = hue;
+  const mode = migratedEditorMode(from, isObject(raw.editor) ? raw.editor.mode : undefined);
+  if (mode !== undefined && isObject(raw.editor)) next.editor = { ...raw.editor, mode };
   return next;
 }
 

@@ -256,10 +256,20 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     initialMode === "read" ? "read" : modeProp ?? initialMode ?? "live",
   );
   /** Picking a mode stores it, so the mode a person picked is the mode they come back to. */
+  const pickedMode = useRef(false);
   const setMode = (next: EditMode) => {
+    pickedMode.current = true;
     setModeState(next);
     onMode?.(next);
   };
+  // The stored preference is read from the device, so it can arrive after this editor has mounted with the
+  // default. It is followed when it does, because otherwise the mode a person chose is ignored on every
+  // load. Their own choice in this session wins over it, and a note a heading link opened for reading stays
+  // in reading.
+  useEffect(() => {
+    if (pickedMode.current || initialMode === "read" || !modeProp) return;
+    setModeState(modeProp);
+  }, [modeProp, initialMode]);
   /** The two surfaces `titleInHeader` and `titleInBody` know about. Live is a writing mode, so it follows the
    *  same rule edit does: when the body's first line is the note's own title, that heading is the title. */
   const surface: TitleSurface = mode === "read" ? "read" : "edit";
