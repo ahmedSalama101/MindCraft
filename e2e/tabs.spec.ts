@@ -48,7 +48,7 @@ test("a note written in one tab is not lost when another tab saves", async ({ pa
   await waitForWorkspace(page, (workspace) => workspace.notes.some((n) => n.title === title), "the first tab's note on the device");
 
   // The second tab edits a different note. It has no idea the workspace changed underneath it.
-  await second.getByRole("button", { name: "Welcome to MindCraft", exact: true }).click();
+  await noteRow(second, "Welcome to MindCraft").click();
   const body = second.getByPlaceholder(/Start writing/);
   await body.fill(`${await body.inputValue()}\n- edited in the second tab\n`);
   await waitForWorkspace(

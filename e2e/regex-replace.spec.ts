@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, waitForWorkspace } from "./helpers";
+import { goToSection, openApp, waitForWorkspace , createNote } from "./helpers";
 
 /**
  * Regex mode in find and replace, end to end.
@@ -12,7 +12,8 @@ import { goToSection, openApp, waitForWorkspace } from "./helpers";
 
 /** Writes a note with the given body and leaves the editor open on it. */
 async function writeNote(page: import("@playwright/test").Page, title: string, body: string) {
-  await page.getByRole("button", { name: "New note", exact: true }).click();
+  await createNote(page);
+  await page.getByPlaceholder(/Start writing/).fill("");
   const titleField = page.getByRole("textbox", { name: "Note title" });
   await titleField.fill(title);
   await titleField.press("Enter");

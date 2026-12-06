@@ -182,16 +182,16 @@ for (const [label, device] of [["desktop", {}], ["phone", (({ defaultBrowserType
       test(`with ${chordName}: nothing leaves the sidebar, nothing overlaps, and the chip is readable`, async ({ page }) => {
         await openApp(page);
         if (Object.keys(stored).length) await storeHotkeys(page, stored);
-        const chip = page.getByRole("button", { name: "Command palette" }).first();
+        const chip = page.locator("aside kbd");
         await expect(chip).toBeVisible();
         if (titled) await expect(chip, "the full chord stays available").toHaveAttribute("title", titled);
         const m = await page.evaluate(() => {
           const rect = (el: Element) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; };
-          const buttons = ["Command palette", "New folder", "New note"].map((n) => document.querySelector(`button[aria-label="${n}"]`) as HTMLElement);
+          const buttons = ["AI", "Graph", "New"].map((n) => document.querySelector(`button[aria-label="${n}"]`) as HTMLElement);
           // The sidebar is the ancestor that does not overflow: the header row inside it can, which is the defect.
           const aside = buttons[2].closest("aside")!;
           const main = document.querySelector("main");
-          const chipEl = buttons[0];
+          const chipEl = document.querySelector("aside kbd") as HTMLElement;
           return {
             aside: rect(aside),
             main: main ? rect(main) : null,

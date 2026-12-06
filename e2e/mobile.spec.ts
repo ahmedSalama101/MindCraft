@@ -243,7 +243,7 @@ test.describe("phone layout", () => {
   test("a long press on a search result opens the same menu", async ({ page }) => {
     const title = uniqueTitle("Search press");
     await listWith(page, title);
-    await page.getByRole("navigation").getByRole("button", { name: /Search/ }).click();
+    await page.getByLabel("Search notes").click();
     await page.getByPlaceholder(/Search notes/).fill(title);
     const result = page.getByRole("button", { name: new RegExp(title) }).first();
     await expect(result).toBeVisible();

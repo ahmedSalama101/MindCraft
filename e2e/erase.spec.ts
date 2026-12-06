@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { attachFile, goToSection, newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForDialogs } from "./helpers";
+import { attachFile, goToSection, newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForDialogs , waitForReady } from "./helpers";
 
 /**
  * "Erase all data on this device" is the one action that has to work completely or say it did not, and
@@ -82,7 +82,7 @@ test.describe("erase all data", () => {
     expect(report, `the purge must say what it could not erase: ${report}`).toContain("could be erased");
     expect(report, `the report must name the files that are really still there: ${report}`).toContain("attached file");
     // No reload: the report is the only thing that tells the person what is left.
-    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+    await waitForReady(page);
     // And the list must agree with the device: the note the purge removed must be gone from it, not still
     // sitting there under a header that counts it.
     await expect(page.getByRole("button", { name: title, exact: true })).toHaveCount(0);

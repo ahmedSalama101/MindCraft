@@ -12,6 +12,8 @@ import {
   waitForDialogs,
   waitForWorkspace,
   type DialogLog,
+  waitForReady,
+  createNote,
 } from "./helpers";
 
 /** The everyday notebook flows: a note is created, edited, deleted, and each time the device is
@@ -28,8 +30,18 @@ test.describe("notes", () => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/");
-    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+    await waitForReady(page);
     expect(errors).toEqual([]);
+  });
+
+  test("typing a new note title names it in the list and header", async ({ page }) => {
+    const title = uniqueTitle("Typed title");
+    await createNote(page);
+    await page.getByPlaceholder(/Start writing/).fill(`# ${title}\n\nMy new note\n`);
+    await waitForWorkspace(page, (w) => w.notes.some((n) => n.content.includes(title)), "the typed heading on the device");
+    await expect(noteRow(page, title), "typing the heading must name the note in the list").toBeVisible();
+    await expect(page.getByRole("main").getByText(title, { exact: true }), "the header must show the typed name").toBeVisible();
+    expect((await readWorkspace(page)).notes.find((n) => n.content.includes(title))?.title).toBe(title);
   });
 
   test("a created note reaches the device and survives a reload", async ({ page }) => {
