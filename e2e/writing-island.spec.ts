@@ -84,7 +84,7 @@ test.describe("writing island", () => {
     await expect(undo).toBeVisible();
     await undo.click();
     await expect(body).toHaveValue("plain text\n");
-    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
     await page.getByRole("button", { name: "Code block", exact: true }).click();
     await expect(body).toHaveValue(/```\ncode\n```/);
   });

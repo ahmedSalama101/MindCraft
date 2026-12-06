@@ -20,13 +20,12 @@ test.describe("the slash menu", () => {
     await page.keyboard.press("Control+End");
     await body.type("/head");
 
-    // Filtered to the headings, with what each one inserts beside it. All six levels are offered now, so
-    // the first row is Heading 1 and the two the menu used to carry are still in the list.
+    // Filtered to the headings, with what each one inserts beside it. The menu offers all six, so the
+    // first row is the first level and it inserts exactly one hash.
     const menu = page.getByRole("listbox", { name: "Insert" });
     await expect(menu).toBeVisible();
     await expect(menu.getByRole("option")).toHaveCount(6);
-    await expect(menu.getByRole("option").first()).toContainText("Heading 1");
-    await expect(menu.getByRole("option").first()).toContainText("# ");
+    await expect(menu.getByRole("option").first()).toHaveText("Heading 1# ");
 
     await page.keyboard.press("Enter");
     await expect(menu).toHaveCount(0);
