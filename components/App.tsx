@@ -1237,8 +1237,11 @@ export default function App() {
           <button onClick={() => setToast(null)} aria-label="Dismiss" className="shrink-0 px-2 text-dim">✕</button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-16 md:flex-col md:border-r md:border-t-0">
+      <div
+        className="flex min-h-0 flex-1 flex-col md:flex-row md:gap-[var(--sheet-gap)] md:p-[var(--sheet-gap)]"
+        style={{ "--measure": `${prefs.lineWidth}px` } as React.CSSProperties}
+      >
+      <nav className="safe-b order-last flex border-t border-line bg-panel md:order-first md:w-14 md:flex-col md:border-0 md:bg-transparent">
         {tabs.map(([t, label, icon]) => (
           <button key={t} onClick={() => { setTab(t); if (t === "notes" || t === "search") setOpen(false); }} className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-xs md:flex-none md:py-4 ${tab === t ? "text-accent" : "text-dim"}`}>
             <span className="text-lg leading-none">{icon}</span>{label}
@@ -1246,7 +1249,7 @@ export default function App() {
         ))}
       </nav>
 
-      <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:border-r md:border-line ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
+      <aside className={`${showSidebar ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex md:w-72 md:flex-none md:overflow-hidden md:rounded-[var(--radius-sheet)] md:bg-panel md:shadow-[var(--shadow-sheet)] ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
         <div className="safe-t flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 pb-2 pt-4">
           <div className="flex shrink-0 items-baseline gap-2">
             <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
@@ -1261,7 +1264,7 @@ export default function App() {
         {tab === "search" ? searchPane : <div className="flex min-h-0 flex-1 flex-col">{filteredTree}{tagsPane}</div>}
       </aside>
 
-      <main className={`${showMain ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
+      <main className={`${showMain ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:mx-auto md:flex md:max-w-[calc(var(--measure)+7rem)] md:overflow-hidden md:rounded-[var(--radius-sheet)] md:bg-panel md:shadow-[var(--shadow-sheet)]`}>
         {tab === "ai" ? (
           <AIPanel notes={live} cfg={cfg} setCfg={setCfg} activeId={activeId} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
         ) : tab === "graph" ? (

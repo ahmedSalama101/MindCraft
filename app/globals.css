@@ -111,6 +111,11 @@
   --tracking-display: -.026em;
 
   /* Geometry. One radius per kind of thing, so a sheet, an island and a control cannot drift apart. */
+  /* The reading measure, in the same units the settings record stores it in. App.tsx sets it from
+     settings.lineWidth on the element, so the number here is only what the first frame has before the
+     record is read; it matches the setting's default of 720. */
+  --measure: 720px;
+
   --radius-sheet: 20px;
   --radius-island: 13px;
   --radius-control: 9px;
@@ -309,7 +314,9 @@ body :focus-visible {
   font-weight: 600;
   text-wrap: balance;
 }
-@media (max-width: 767px) { .title-display { font-size: var(--text-display-sm); } }
+/* On a phone the title keeps the size it has today: the display size and its tracking are a wide-screen
+   decision, and the phone's own title treatment is part of the phone pass. */
+@media (max-width: 767px) { .title-display { font-size: 1.125rem; line-height: 1.35; letter-spacing: -.01em; } }
 
 /* `:dir()` reads the *resolved* directionality, so it matches a title that carries dir="auto" and
    resolved to right-to-left, not only one carrying dir="rtl". Arabic is a joined script with taller
