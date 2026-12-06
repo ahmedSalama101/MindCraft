@@ -1,4 +1,5 @@
 import { findAll, type FindOptions, type Match } from "./find";
+import { regexMatches, type RegexScan } from "./regex";
 
 /** The find bar's state, as a value the component holds and these functions replace.
  *
@@ -16,6 +17,8 @@ export type FindState = {
   replacement: string;
   caseSensitive: boolean;
   wholeWord: boolean;
+  /** Regex mode. Off is literal search, unchanged; on is `lib/editor/regex.ts`. */
+  regex: boolean;
   current: number;
 };
 
@@ -25,6 +28,7 @@ export const initialFind: FindState = {
   replacement: "",
   caseSensitive: false,
   wholeWord: false,
+  regex: false,
   current: 0,
 };
 
@@ -53,8 +57,31 @@ export const toggleCase = (state: FindState): FindState => ({ ...state, caseSens
 
 export const toggleWholeWord = (state: FindState): FindState => ({ ...state, wholeWord: !state.wholeWord, current: 0 });
 
+/** Turning regex mode on or off restarts the match walk: the two engines do not share match lists, and
+ *  keeping the index would point at a match the other engine never found. */
+export const toggleRegex = (state: FindState): FindState => ({
+  ...state,
+  regex: !state.regex,
+  // By ruling, whole-word is a literal-mode feature. Turning regex on clears it rather than leaving a
+  // checkbox ticked that the engine is ignoring, which is the worst of both.
+  wholeWord: state.regex ? state.wholeWord : false,
+  current: 0,
+});
+
+/** The regex pass, or null when the bar is not in regex mode. The scan carries its own reason when the
+ *  pattern is invalid, which is what the bar shows under the field. */
+export function regexScanOf(state: FindState, text: string): RegexScan | null {
+  if (!state.open || !state.regex || !state.query) return null;
+  return regexMatches(text, state.query, optionsOf(state));
+}
+
 export function matchesOf(state: FindState, text: string): Match[] {
   if (!state.open || !state.query) return [];
+  if (state.regex) {
+    const scan = regexMatches(text, state.query, optionsOf(state));
+    // An invalid pattern has no matches and one reason, and the bar shows the reason instead of a count.
+    return scan.ok ? scan.matches.map((m) => ({ start: m.start, end: m.end, text: m.text })) : [];
+  }
   return findAll(text, state.query, optionsOf(state));
 }
 
