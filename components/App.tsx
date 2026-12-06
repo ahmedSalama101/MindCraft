@@ -42,7 +42,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon, StarIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { BOOKMARKS_FOLDER, favouriteCount, favouriteGroups, isBookmark } from "@/lib/favourites";
-import { ensureSpaces, mirrorOnHide, openCurrentSpace, saveSpaceNotes, switchSpace, workspaceKey } from "@/lib/spaces";
+import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, switchSpace, workspaceKey, type Space } from "@/lib/spaces";
 import { toggleFavourite } from "@/lib/commands/note-commands";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
@@ -76,6 +76,7 @@ import { effectiveBindings, labelFor, resolve } from "@/lib/commands/keymap";
 import { afterCommand, afterTyping, undoRoute } from "@/lib/editor/undo-routing";
 import HotkeySettings from "./HotkeySettings";
 import RescueSection from "./RescueSection";
+import SpaceMenu from "./SpaceMenu";
 import { DAMAGED_LIST, indexIsDamaged } from "@/lib/rescue-view";
 import type { CommandCall } from "@/lib/commands/types";
 
@@ -265,6 +266,18 @@ export default function App() {
   /** Set when the first read failed. A failed start refuses to write: the store may hold anything, and
    *  writing the seed over it is what turns a storage hiccup into lost notes. */
   const [loadFailed, setLoadFailed] = useState(false);
+  /** The space the app is showing, as a name: `spaceId` is the pointer the writers use, and a ref cannot
+   *  redraw the switcher. Empty until a space is open, which is what keeps the bar off a failed start. */
+  const [spaceName, setSpaceName] = useState("");
+  /** What the switcher draws. State, not a read per open: a create, a rename, a delete and a restore all
+   *  have to redraw the bar and the menu, and the list is cheap to hold. */
+  const [spaceList, setSpaceList] = useState<{ live: Space[]; deleted: Space[] }>({ live: [], deleted: [] });
+  /** The row the space menu anchors to, and the fact that it is open. */
+  const [spaceMenuAt, setSpaceMenuAt] = useState<HTMLElement | null>(null);
+  const refreshSpaces = useCallback(async () => {
+    const list = await listSpaces();
+    if (list.status === "ok") setSpaceList({ live: list.live, deleted: list.deleted });
+  }, []);
   /** Session-only undo history. Each entry holds the notes array from before the operation, so undo
    *  puts the notebook back exactly rather than re-deriving what it should have been. */
   const [toast, setToast] = useState<string | null>(null);
@@ -341,6 +354,8 @@ export default function App() {
                 : null;
       if (failure === null && opened !== null && opened.status === "ready") {
         spaceId.current = opened.space.id;
+        setSpaceName(opened.space.name);
+        void refreshSpaces();
         setNotes(opened.notes);
         setFolders(opened.folders);
         // A space whose record was never written is an empty notebook, not an error. Only a notebook that
@@ -495,20 +510,27 @@ export default function App() {
    *  so that it is the only thing that task has to draw. */
   const switchToSpace = useCallback(async (id: string) => {
     if (!id || id === spaceId.current) return;
+    // The note that is about to close, and the space it is in. Both are named if the last keystrokes could
+    // not be written, because that is the one case where a switch loses something.
+    const openTitle = activeId ? workspace.current.notes.find((n) => n.id === activeId)?.title ?? null : null;
+    const leaving = spaceName;
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     const pending = latest.current;
+    let unsaved = false;
     try {
       if (pending) await writeWorkspace(pending);
       else await serial(async () => {});
     } catch {
       // A switch is a read of another notebook, not a repair of this one. A failed last write is reported
       // by the save state it already set, and refusing the switch would strand the person in a space they
-      // asked to leave.
+      // asked to leave. It is said out loud below instead, by name.
+      unsaved = true;
     }
     const result = await switchSpace(id);
     if (result.status === "refused") { setToast(result.reason); return; }
     if (result.status === "failed") { setStorageProblem(result.error); setToast("That space could not be opened, so this one is still open."); return; }
     spaceId.current = result.space.id;
+    setSpaceName(result.space.name);
     session.clearHistory();
     setOpen(false);
     setActiveId(null);
@@ -521,8 +543,63 @@ export default function App() {
       r.titles ? `${r.titles} with no title` : "",
       r.duplicates ? `${r.duplicates} sharing an id with another note` : "",
     ].filter(Boolean);
+    void refreshSpaces();
     if (fixed.length) setToast(`Kept every stored note, and repaired ${fixed.join(", ")}`);
-  }, [serial, session, writeWorkspace]);
+    else if (unsaved && openTitle) setToast(`“${openTitle}” could not be saved before leaving ${leaving}.`);
+    else if (openTitle) setToast(`Switched to ${result.space.name}. “${openTitle}” closed.`);
+  }, [activeId, refreshSpaces, serial, session, spaceName, writeWorkspace]);
+
+  /** A new space is made, and the person is told where it is. Creating does not switch: a create that also
+   *  switched would move them out of what they were writing (lib/spaces.ts, createSpace). */
+  const createSpaceNow = useCallback(async () => {
+    const name = prompt("New space name", "");
+    if (name === null) return;
+    const result = await createSpace(name);
+    if (result.status === "refused") { setToast(result.reason); return; }
+    if (result.status === "failed") { setStorageProblem(result.error); return; }
+    await refreshSpaces();
+    setToast(`Created “${result.space.name}”. Open it from the space menu.`);
+  }, [refreshSpaces]);
+
+  const renameCurrentSpace = useCallback(async () => {
+    if (!spaceId.current) return;
+    const name = prompt("Space name", spaceName);
+    if (name === null) return;
+    const result = await renameSpace(spaceId.current, name);
+    if (result.status === "refused") { setToast(result.reason); return; }
+    if (result.status === "failed") { setStorageProblem(result.error); return; }
+    setSpaceName(result.space.name);
+    await refreshSpaces();
+    setToast(`Renamed to “${result.space.name}”.`);
+  }, [refreshSpaces, spaceName]);
+
+  /** Soft delete: the space leaves the list, its record is not touched, and the copy is offered back under
+   *  Deleted. The confirmation says what the person loses on this screen (an open note, and keystrokes that
+   *  never reached the device) and what they do not (the notes). */
+  const deleteCurrentSpace = useCallback(async () => {
+    const id = spaceId.current;
+    if (!id) return;
+    const name = spaceList.live.find((space) => space.id === id)?.name ?? spaceName;
+    const openPart = activeId ? " The note you have open will close, and keystrokes not yet saved in it are lost." : "";
+    const question = `Delete the space “${name}” with its ${notes.length} ${notes.length === 1 ? "note" : "notes"}? The notes stay on this device, and you can restore them from this menu.${openPart}`;
+    if (!confirm(question)) return;
+    const result = await deleteSpace(id);
+    if (result.status === "refused") { setToast(result.reason); return; }
+    if (result.status === "failed") { setStorageProblem(result.error); return; }
+    // Deleting the open space is the switch sequence with the space the data layer picked, so the note closes
+    // and the undo history is dropped exactly as a switch does it.
+    if (result.switched && result.currentSpaceId) await switchToSpace(result.currentSpaceId);
+    else await refreshSpaces();
+    setToast(`Deleted “${name}”. Its notes are still on this device.`);
+  }, [activeId, notes.length, refreshSpaces, spaceList.live, spaceName, switchToSpace]);
+
+  const restoreSpaceNow = useCallback(async (id: string) => {
+    const result = await restoreSpace(id);
+    if (result.status === "refused") { setToast(result.reason); return; }
+    if (result.status === "failed") { setStorageProblem(result.error); return; }
+    await refreshSpaces();
+    setToast(`Restored “${result.space.name}”.`);
+  }, [refreshSpaces]);
 
   const active = notes.find((n) => n.id === activeId) || null;
   /** Everything the person can see. Trashed notes stay in `notes` so their rows and content survive,
@@ -1038,6 +1115,8 @@ export default function App() {
     { id: "export", label: "Export backup (.json)", run: exportAll },
     { id: "import", label: "Import backup or .md file", run: () => fileRef.current?.click() },
     { id: "trash", label: `Trash (${trashed.length})`, hint: "deleted notes", run: () => { setTrashOpen(true); setOpen(false); setTab("notes"); } },
+    ...spaceList.live.map((space) => ({ id: "space:" + space.id, label: `Open space: ${space.name}`, hint: "space", run: () => { void switchToSpace(space.id); } })),
+    { id: "spacenew", label: "New space…", hint: "space", run: () => { void createSpaceNow(); } },
   ];
 
   /** Stores the files and writes the references into the note.
@@ -1578,6 +1657,20 @@ export default function App() {
         if (!n) return null;
         return <NoteMenu title={n.title} items={menuItems(n)} trigger={noteMenu.trigger} guardLift={noteMenu.via === "touch"} onClose={() => setNoteMenu(null)} />;
       })()}
+      {spaceMenuAt && (
+        <SpaceMenu
+          live={spaceList.live}
+          deleted={spaceList.deleted}
+          currentId={spaceId.current}
+          trigger={spaceMenuAt}
+          onClose={() => setSpaceMenuAt(null)}
+          onSwitch={(id) => void switchToSpace(id)}
+          onCreate={() => void createSpaceNow()}
+          onRename={() => void renameCurrentSpace()}
+          onDelete={() => void deleteCurrentSpace()}
+          onRestore={(id) => void restoreSpaceNow(id)}
+        />
+      )}
       {toast && (
         <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-sm">
           <span className="min-w-0 flex-1 truncate" dir="auto">{toast}</span>
@@ -1631,6 +1724,22 @@ export default function App() {
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
             </div>
+            {spaceName && (
+              // The space is the scope of everything under it: the list, the search, the tags and the trash
+              // count. So the control that changes it sits at the top of that column, not in Settings.
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={spaceMenuAt !== null}
+                aria-label={`Space: ${spaceName}`}
+                onClick={(e) => setSpaceMenuAt(spaceMenuAt ? null : e.currentTarget)}
+                className="mb-[var(--gap-1)] flex h-[var(--ctl-1)] w-full items-center gap-[var(--gap-2)] rounded-lg bg-[rgb(var(--sunken))] px-[var(--gap-3)] text-sm max-md:h-[var(--ctl-2)]"
+              >
+                <span className="shrink-0 text-xs text-dim">Space</span>
+                <span className="min-w-0 flex-1 truncate text-start font-medium" dir="auto">{spaceName}</span>
+                <span aria-hidden="true" className="shrink-0 text-dim">▾</span>
+              </button>
+            )}
             <div className="flex w-full">
             {/* The field takes the text and filters as you type. It is not a button wearing a field's
                 clothes: what you type is what you get. The shortcut is a quiet label inside it, and it
