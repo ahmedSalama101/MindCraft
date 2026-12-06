@@ -73,7 +73,7 @@ export function titleFromFirstHeading(mode: "edit" | "read", note: Note, content
  *  type on every render instead of a new one. */
 function Btn({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) {
   return (
-    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="min-w-10 shrink-0 rounded-md px-2.5 py-2 text-sm text-ink active:bg-line">{children}</button>
+    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex h-11 min-w-0 items-center justify-center rounded-md px-0.5 text-sm text-ink active:bg-line">{children}</button>
   );
 }
 
@@ -484,11 +484,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
               surface. They wrap rather than scroll, because a horizontal scroller hides tools with no sign
               that anything is hidden. */}
           {mode === "edit" && (
-            <div role="toolbar" aria-label="Formatting" className="island-tools mb-1.5 flex flex-col gap-1 border-b border-line pb-1.5">
-              {/* Two groups, in the order a note is written: the text first, the blocks under it, and a
-                  hairline between them so the two kinds do not read as one long row of buttons. Each group
-                  wraps on its own, which is what keeps the island two rows tall on a phone. */}
-              <div className="flex flex-wrap items-center justify-center gap-[var(--gap-1)]">
+            <div role="toolbar" aria-label="Formatting" className="island-tools mb-1.5 flex flex-col gap-0.5 border-b border-line pb-1.5">
+              {/* Two rows of seven, one per group: the text first, the blocks under it, a hairline between
+                  them. Seven fits at 390 wide with a 44px touch target and a 2px gap, so the island stays two
+                  rows tall and no row is left half empty. */}
+              <div className="grid grid-cols-7 items-center gap-0.5">
                 <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><b>B</b></Btn>
                 {/* A slanted capital I: at this size a plain italic serif I reads as a slash. */}
                 <Btn label="Italic" onClick={() => insert("*", "*", "italic")}><span className="inline-block -skew-x-12 font-serif">I</span></Btn>
@@ -498,22 +498,23 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 <Btn label="Math" onClick={() => insert("$", "$", "x")}>∑</Btn>
                 <Btn label="Image" onClick={() => insert("![", "](url)", "alt")}>▣</Btn>
               </div>
-              <div aria-hidden="true" className="mx-auto h-px w-4/5 bg-line" />
-              <div className="flex flex-wrap items-center justify-center gap-[var(--gap-1)]">
+              <div aria-hidden="true" className="mx-auto h-px w-[92%] bg-line" />
+              <div className="grid grid-cols-7 items-center gap-0.5">
                 <Btn label="Heading 1" onClick={() => linePrefix("# ")}>H1</Btn>
                 <Btn label="Heading 2" onClick={() => linePrefix("## ")}>H2</Btn>
                 <Btn label="Heading 3" onClick={() => linePrefix("### ")}>H3</Btn>
-                <Btn label="List" onClick={() => linePrefix("- ")}>• List</Btn>
-                <Btn label="Numbered list" onClick={() => linePrefix("1. ")}>1. List</Btn>
-                <Btn label="Task" onClick={() => linePrefix("- [ ] ")}>☐ Task</Btn>
+                <Btn label="List" onClick={() => linePrefix("- ")}>•</Btn>
+                <Btn label="Numbered list" onClick={() => linePrefix("1. ")}>1.</Btn>
+                <Btn label="Task" onClick={() => linePrefix("- [ ] ")}>☐</Btn>
                 <Btn label="Quote" onClick={() => linePrefix("> ")}>❝</Btn>
-                <Btn label="Code block" onClick={() => insert("```\n", "\n```", "code")}>{"{ }"}</Btn>
-                {onUndo && <Btn label="Undo last change" onClick={onUndo}>↶</Btn>}
               </div>
             </div>
           )}
           <div className="flex items-center gap-[var(--gap-1)]">
           <button onClick={onBack} aria-label="Back to notes" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full text-dim active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><BackIcon size={20} /></button>
+          {/* Only when there is something to undo, so it cannot sit there dead. Its name is not just
+              "Undo": the toast bar has one of those, and two buttons with one name is one too many. */}
+          {onUndo && <button onClick={onUndo} aria-label="Undo last change" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full text-dim active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]">↶</button>}
           <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" aria-pressed={links} className={`flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)] ${links ? "bg-[rgb(var(--sunken))] text-ink" : "text-dim"}`}><LinkIcon size={18} /></button>
           <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)] ${outline ? "bg-[rgb(var(--sunken))] text-ink" : "text-dim"}`}><OutlineIcon size={18} /></button>
           <button onClick={() => filePick.current?.click()} aria-label="Attach file" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full text-dim active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><AttachIcon size={18} /></button>
@@ -528,13 +529,14 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                   {folders.map((f) => <option key={f} value={f}>{f}</option>)}
                 </select>
                 <button onClick={() => { setHist(!hist); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Version history ({history.length})</button>
+                <button onClick={() => { insert("```\n", "\n```", "code"); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Code block</button>
                 <button onClick={() => { download(); setMenu(false); }} className="block w-full rounded px-2 py-2 text-start text-sm active:bg-line">Download .md</button>
                 <button onClick={() => { if (confirm(`Move "${note.title}" to Trash? You can restore it from the trash.`)) onDelete(); }} className="block w-full rounded px-2 py-2 text-start text-sm text-red-400 active:bg-line">Move to Trash</button>
               </div>
             )}
           </div>
           <span aria-hidden="true" className="mx-0.5 h-6 w-px shrink-0 bg-line" />
-          <button onClick={() => setAi(true)} className="flex h-[var(--ctl-3)] shrink-0 items-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-3)] text-sm font-medium text-accent active:opacity-90 md:h-[var(--ctl-2)]"><AIMark size={18} animate={false} />AI</button>
+          <button onClick={() => setAi(true)} className="flex h-[var(--ctl-3)] shrink-0 items-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90 md:h-[var(--ctl-2)]"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
           <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="flex h-[var(--ctl-3)] shrink-0 items-center rounded-full bg-accent px-[var(--gap-4)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90 md:h-[var(--ctl-2)]">{mode === "edit" ? "Read" : "Edit"}</button>
           </div>
         </div>
