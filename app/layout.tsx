@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   icons: { icon: `${base}/icons/icon-192.png`, apple: `${base}/icons/icon-192.png` },
   appleWebApp: { capable: true, title: "MindCraft", statusBarStyle: "black-translucent" },
 };
-export const viewport: Viewport = { themeColor: "#1e1e1e", width: "device-width", initialScale: 1, viewportFit: "cover" };
+export const viewport: Viewport = { themeColor: "#0C0D10", width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
