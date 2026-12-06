@@ -242,6 +242,7 @@ export function safeMathStyle(value: string): string | null {
 }
 
 const LANGUAGE_CLASS = /^language-[\w-]{1,30}$/;
+
 const TAGS = ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "em", "strong", "del", "a", "span", "table", "thead", "tbody", "tr", "th", "td", "input", "img"];
 // `style` and the two aria attributes are here for one element only, the formula wrapper and KaTeX's own
 // spans inside it; the hook below removes them everywhere else.

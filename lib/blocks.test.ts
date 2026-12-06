@@ -261,3 +261,17 @@ describe("the plain-bracket cap, which counts brackets that are not wiki links",
     expect(blocks.map((b) => index.slice(b.start, b.end)).join("")).toBe(index);
   });
 });
+
+describe("lexBlocks itself, which until now only this file called", () => {
+  it("a table is one token, and its cells are cells rather than a nested header row", () => {
+    // This threw "rest.header.map is not a function" for any note with a table: a table cell carries
+    // `header: true`, the inline stripper read that as a header row and called .map on a boolean. Nothing
+    // called lexBlocks before live preview, so the renderer branch's tests did not catch it.
+    const text = "| a | b |\n| - | - |\n| 1 | 2 |\n\nbelow";
+    const tokens = lexBlocks(text) as { type?: string; header?: unknown; rows?: unknown[][] }[];
+    expect(tokens.map((t) => t.type)).toEqual(["table", "paragraph"]);
+    expect(Array.isArray(tokens[0].header)).toBe(true);
+    expect(tokens[0].rows).toHaveLength(1);
+    expect(blocksOf(text).map((b) => b.kind)).toEqual(["table", "space", "paragraph"]);
+  });
+});
