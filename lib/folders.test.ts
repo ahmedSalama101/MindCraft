@@ -11,6 +11,14 @@ describe("a folder's colour", () => {
     }
   });
 
+  it("never derives a hue that reads as danger or success", () => {
+    for (const name of ["Projects", "Work", "Ideas", "Reading list", "مشاريع", "Personal", "Archive", "x", "yy", "zzz"]) {
+      const h = deriveFolderHue(name);
+      const reserved = (h >= 350 || h <= 22) || (h >= 108 && h <= 148);
+      expect(reserved, `${name} -> ${h}`).toBe(false);
+    }
+  });
+
   it("prefers the hue the person set, and falls back to the name when there is none", () => {
     expect(resolveFolderHue("Projects", { Projects: 12 })).toBe(12);
     expect(resolveFolderHue("Projects", {})).toBe(deriveFolderHue("Projects"));

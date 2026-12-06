@@ -12,12 +12,19 @@
  *  having two.
  */
 
+/** The hues a folder may not be given by its name: the danger red and the success green, and the band
+ *  around each. A folder that happened to land there looked like a warning rather than a place. The
+ *  picker is deliberately NOT filtered by this: if a person chooses red for a folder, that is their
+ *  choice and the interface should not argue with it. */
+const RESERVED_HUES: [number, number][] = [[350, 22], [108, 148]];
+
 /** The colour a name gives a folder that has never been given one. Same name, same hue, on every device
  *  and after a reload, because it is derived rather than stored. */
 export function deriveFolderHue(name: string): number {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
-  return h;
+  const reserved = RESERVED_HUES.some(([from, to]) => (from <= to ? h >= from && h <= to : h >= from || h <= to));
+  return reserved ? (h + 48) % 360 : h;
 }
 
 /** The hue to paint a folder with: what the person set, or what its name gives it. */
