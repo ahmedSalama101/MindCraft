@@ -66,8 +66,14 @@
 
   /* The island's foot clearance. The island is taller while writing (it carries the writing tools) than it
      is while reading, and the note must not reflow when it changes: the space at the foot of the note is
-     the taller of the two states, always, and it is not animated with the island. */
-  --island-clearance: calc(var(--ctl-3) * 2 + 92px);
+     the taller of the two states, always, and it is not animated with the island.
+
+     The island's height is measured, not assumed. The editor's ResizeObserver writes the island's own box
+     into --island-h while writing, and the clearance is derived from it. A number typed here went stale
+     the moment the bar changed height: the menu strips sit in the column above the island and were left
+     with less room than the island takes, so the island took the pointer on the rows it covered. */
+  --island-h: 92px;
+  --island-clearance: calc(var(--ctl-3) * 2 + var(--island-h));
   --ctl-glyph: 20px;
   /* The spacing rhythm: 4, 8, 12, 16, 20. Inside a control, inside a group, between groups, around a
      block, and the sheet's own padding. Every gap in the interface is one of these five. */
@@ -512,5 +518,5 @@ body :focus-visible {
   to { opacity: 1; max-height: 240px; transform: none; }
 }
 @media (min-width: 768px) {
-  :root { --island-clearance: calc(var(--ctl-2) * 2 + 84px); }
+  :root { --island-clearance: calc(var(--ctl-2) * 2 + var(--island-h)); }
 }
