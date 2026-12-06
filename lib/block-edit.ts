@@ -154,8 +154,13 @@ export function restep(prev: Split, next: string): Restep {
   const inserted = next.slice(prefix, next.length - suffix);
   const delta = inserted.length - removed.length;
   const editEnd = prev.text.length - suffix;
-  const first = blockAt(prev.blocks, prefix);
-  const last = blockAt(prev.blocks, editEnd > prefix ? editEnd - 1 : prefix);
+  // A character typed at the very end of a block lands on the boundary, and the block it belongs to is the
+  // one before it: the character at that offset is the line ending that ends the block, so the new text goes
+  // inside the block, not into the space after it. Reading the boundary as the next block made every
+  // keystroke at the end of a paragraph a window, which is where a caret sits most of the time.
+  const atBoundary = prefix > 0 && blockAt(prev.blocks, prefix) !== blockAt(prev.blocks, prefix - 1);
+  const first = atBoundary && removed.length === 0 ? blockAt(prev.blocks, prefix - 1) : blockAt(prev.blocks, prefix);
+  const last = blockAt(prev.blocks, editEnd > prefix ? editEnd - 1 : atBoundary && removed.length === 0 ? prefix - 1 : prefix);
   const oneBlock = first === last;
   const plain = !/[\r\n]/.test(removed) && !/[\r\n]/.test(inserted);
   const block = prev.blocks[first];
@@ -164,13 +169,17 @@ export function restep(prev: Split, next: string): Restep {
   // a line changes what that line is - "- " makes a list item, "#" a heading, ">" a quote, "```" a fence, "|"
   // a table row - and deleting one changes it back, with no line ending involved either way. So the edit has
   // to sit after the line's block prefix and leave that prefix exactly as it was.
-  const lineStart = oneBlock && plain ? lineOf(prev.text, prefix).start : 0;
-  const prefixOld = oneBlock && plain ? prefixAt(prev.text, prefix) : "";
-  const prefixNew = oneBlock && plain ? prefixAt(next, prefix) : "";
+  // Which line the edit is on. An insertion at the end of a block belongs to the block before it (see `first`),
+  // and the line it is on is that block's last line, so the probe steps back one character for the line
+  // questions only. The edit itself is still at `prefix`.
+  const probe = first !== blockAt(prev.blocks, prefix) ? prefix - 1 : prefix;
+  const lineStart = oneBlock && plain ? lineOf(prev.text, probe).start : 0;
+  const prefixOld = oneBlock && plain ? prefixAt(prev.text, probe) : "";
+  const prefixNew = oneBlock && plain ? prefixAt(next, probe) : "";
   // Strictly after the prefix, not at its end: a character typed at the first content character of a line is
   // what the line now starts with, and for a list item that is enough to change what the parser makes of the
   // lines below it. One character further in, the line's opening bytes are the ones it had.
-  const keepsPrefix = oneBlock && plain && prefix > lineStart + prefixOld.length && prefixOld === prefixNew;
+  const keepsPrefix = oneBlock && plain && probe > lineStart + prefixOld.length && prefixOld === prefixNew;
   // And the block that comes out has to be one the splitter would produce: not empty (a caret cannot land in
   // one), not whitespace only, and not ending in a line ending - a block's text never does, the trailing line
   // endings are a `space` block of their own.
@@ -184,7 +193,7 @@ export function restep(prev: Split, next: string): Restep {
   // Two more shapes where what the line is lives in its whole text rather than at its start. A line of nothing
   // but rule or underline characters is a rule or a setext underline wherever the edit lands in it, and a tab
   // is indentation, which a list item reads as the start of a code block.
-  const line = oneBlock && plain ? lineOf(prev.text, prefix) : null;
+  const line = oneBlock && plain ? lineOf(prev.text, probe) : null;
   const lineText = line ? prev.text.slice(line.start, line.end) : "";
   const linePlain = !lineText.includes("\t") && !/^[\s#>|*+`~=:_\-.0-9]*$/.test(lineText);
   // Removing the last character of a line can leave nothing but rule or marker characters behind, and a line
