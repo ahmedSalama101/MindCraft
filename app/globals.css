@@ -63,6 +63,11 @@
   --ctl-1: 28px;
   --ctl-2: 36px;
   --ctl-3: 44px;
+
+  /* The island's foot clearance. The island is taller while writing (it carries the writing tools) than it
+     is while reading, and the note must not reflow when it changes: the space at the foot of the note is
+     the taller of the two states, always, and it is not animated with the island. */
+  --island-clearance: calc(var(--ctl-3) * 2 + 92px);
   --ctl-glyph: 20px;
   /* The spacing rhythm: 4, 8, 12, 16, 20. Inside a control, inside a group, between groups, around a
      block, and the sheet's own padding. Every gap in the interface is one of these five. */
@@ -430,3 +435,16 @@ body :focus-visible {
   animation: ai-aura 3.6s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) { .ai-breathe, .ai-aura { animation: none; } .ai-aura { opacity: 0.8; } }
+
+/* The writing tools arriving on the island. They are mounted only while writing, so this is the motion of
+   the island growing: the row opens from nothing and the compact bar is what is left when it goes. */
+.island-tools {
+  animation: island-tools-in var(--motion-standard) var(--ease);
+}
+@keyframes island-tools-in {
+  from { opacity: 0; max-height: 0; transform: translateY(4px); }
+  to { opacity: 1; max-height: 240px; transform: none; }
+}
+@media (min-width: 768px) {
+  :root { --island-clearance: calc(var(--ctl-2) * 2 + 84px); }
+}

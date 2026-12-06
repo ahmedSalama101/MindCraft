@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
-import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInHeader, withoutTitleHeading } from "@/lib/notes";
+import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInBody, titleInHeader, withoutTitleHeading } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
 import { headingsIn } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
@@ -53,6 +53,21 @@ type Props = {
    *  browser's in every other, and that is decided by comparing the event target with this. */
   bodyRef?: React.RefObject<HTMLTextAreaElement | null>;
 };
+
+/** The name a note should take from its own first heading, or null when the heading is not the title line.
+ *
+ *  A note's stored name and its first heading are two different things, and the editor hides the header's
+ *  title field while the body's first line is the note's own title line (`titleInBody`). In that state the
+ *  heading is the only place the title can be read or typed, so typing there has to rename the note;
+ *  otherwise a new note stayed named "Untitled" while its heading said something else, because only the
+ *  list's Rename wrote the name. A `#` heading further down, or a first heading that names something else,
+ *  is the user's text and changes nothing. */
+export function titleFromFirstHeading(mode: "edit" | "read", note: Note, content: string): string | null {
+  if (!titleInBody(mode, note.title, note.content)) return null;
+  const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*\r?\n/.exec(content);
+  const next = m?.[1]?.trim();
+  return next && next !== note.title ? next : null;
+}
 
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
  *  type on every render instead of a new one. */
@@ -163,8 +178,20 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     setSel(pending.start);
   }, [note.content]);
 
+  /** A note's name and its first heading are two things, and in edit mode the header steps aside when the
+   *  body's first line is the note's own title line (titleInBody): then that heading is the only place the
+   *  title can be read or typed, so typing there has to rename the note. Without this a new note stayed
+   *  named "Untitled" while its heading said something else, because only the list's Rename wrote the name.
+   *  It only fires while the heading is the title line, so a `#` heading further down, or a first heading
+   *  that names something else, is text and nothing more. */
+  const syncTitleFromHeading = (content: string) => {
+    const next = titleFromFirstHeading(mode, note, content);
+    if (next) onRename(next);
+  };
+
   const setContent = (content: string, caret?: number, caretEnd?: number) => {
     onChange({ content });
+    syncTitleFromHeading(content);
     if (caret !== undefined) pendingSelection.current = { start: caret, end: caretEnd ?? caret };
   };
   const insert = (left: string, right = "", placeholder = "") => {
@@ -332,7 +359,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         <>
           <textarea
             ref={(el) => { ta.current = el; if (bodyRef) bodyRef.current = el; }} value={note.content} dir="auto" spellCheck={false}
-            onChange={(e) => { onChange({ content: e.target.value }); setSel(e.target.selectionStart); }}
+            onChange={(e) => { onChange({ content: e.target.value }); syncTitleFromHeading(e.target.value); setSel(e.target.selectionStart); }}
             onSelect={(e) => setSel((e.target as HTMLTextAreaElement).selectionStart)}
             onKeyDown={(e) => {
               // The `/` menu owns the arrows, Enter and Escape only while it is open, and only while there
@@ -382,7 +409,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // arrows move a selection the reader never hears. `aria-controls` names the list being driven.
             aria-activedescendant={linkOpen ? linkOptionId(linkCursor) : undefined}
             aria-controls={linkOpen ? linkMenuId : undefined}
-            className="min-h-0 flex-1 resize-none bg-transparent p-4 pb-28 font-mono text-[15px] leading-7 outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0"
+            className="min-h-0 flex-1 resize-none bg-transparent p-4 pb-[var(--island-clearance)] font-mono text-[15px] leading-7 outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0"
           />
           {slash && slashList.length > 0 && (
             <div className="max-h-56 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
@@ -424,21 +451,6 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
               ))}
             </div>
           )}
-          {/* The format bar sits above the island rather than under it: the island is the note's controls and
-              this row is the text's, so the two must not share the same pixels. */}
-          <div className="safe-b flex overflow-x-auto border-t border-line bg-panel px-1 pt-1 pb-[max(calc(var(--ctl-3)+34px),var(--safe-bottom))] md:pb-[max(calc(var(--ctl-2)+34px),var(--safe-bottom))]">
-            {/* First in the bar, so it is reachable without scrolling it on a phone. Its name is not just
-                "Undo": the toast bar has one of those, and two buttons with one name is one too many. */}
-            {onUndo && <Btn label="Undo last change" onClick={onUndo}>↶</Btn>}
-            <Btn label="Link" onClick={() => insert("[[", "]]")}>[[ ]]</Btn>
-            <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><b>B</b></Btn>
-            <Btn label="Italic" onClick={() => insert("*", "*", "italic")}><i>I</i></Btn>
-            <Btn label="Heading" onClick={() => linePrefix("## ")}>H</Btn>
-            <Btn label="List" onClick={() => linePrefix("- ")}>• List</Btn>
-            <Btn label="Task" onClick={() => linePrefix("- [ ] ")}>☐ Task</Btn>
-            <Btn label="Quote" onClick={() => linePrefix("> ")}>❝</Btn>
-            <Btn label="Code" onClick={() => insert("`", "`", "code")}>{"</>"}</Btn>
-          </div>
         </>
       ) : (
         <>
@@ -449,7 +461,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           </div>
         )}
         <div
-          className="prose-md min-h-0 flex-1 overflow-auto p-4 pb-28 md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
+          className="prose-md min-h-0 flex-1 overflow-auto p-4 pb-[var(--island-clearance)] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
           onClick={(e) => {
             const el = (e.target as HTMLElement).closest("[data-wiki]");
             const w = el?.getAttribute("data-wiki");
@@ -466,7 +478,41 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           panel fill, the island shadow and a hairline - and the menu opens upward because the island is at
           the foot of the screen. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[max(var(--gap-4),env(safe-area-inset-bottom))] z-20 flex justify-center px-[var(--gap-3)]">
-        <div className="pointer-events-auto flex items-center gap-[var(--gap-1)] rounded-full border border-line bg-panel p-1.5 shadow-[var(--shadow-island)]">
+        <div className={`pointer-events-auto flex w-fit max-w-full flex-col border border-line bg-panel p-1.5 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "edit" ? "rounded-[var(--radius-island)]" : "rounded-full"}`}>
+          {/* The writing tools live on the island itself, in the modes where someone is writing. There is
+              one bar, not two: anything useful while writing is here, and nothing is left behind in a second
+              surface. They wrap rather than scroll, because a horizontal scroller hides tools with no sign
+              that anything is hidden. */}
+          {mode === "edit" && (
+            <div role="toolbar" aria-label="Formatting" className="island-tools mb-1.5 flex flex-col gap-1 border-b border-line pb-1.5">
+              {/* Two groups, in the order a note is written: the text first, the blocks under it, and a
+                  hairline between them so the two kinds do not read as one long row of buttons. Each group
+                  wraps on its own, which is what keeps the island two rows tall on a phone. */}
+              <div className="flex flex-wrap items-center justify-center gap-[var(--gap-1)]">
+                <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><b>B</b></Btn>
+                {/* A slanted capital I: at this size a plain italic serif I reads as a slash. */}
+                <Btn label="Italic" onClick={() => insert("*", "*", "italic")}><span className="inline-block -skew-x-12 font-serif">I</span></Btn>
+                <Btn label="Strikethrough" onClick={() => insert("~~", "~~", "text")}><s>S</s></Btn>
+                <Btn label="Inline code" onClick={() => insert("`", "`", "code")}>{"</>"}</Btn>
+                <Btn label="Link" onClick={() => insert("[[", "]]")}>[[ ]]</Btn>
+                <Btn label="Math" onClick={() => insert("$", "$", "x")}>∑</Btn>
+                <Btn label="Image" onClick={() => insert("![", "](url)", "alt")}>▣</Btn>
+              </div>
+              <div aria-hidden="true" className="mx-auto h-px w-4/5 bg-line" />
+              <div className="flex flex-wrap items-center justify-center gap-[var(--gap-1)]">
+                <Btn label="Heading 1" onClick={() => linePrefix("# ")}>H1</Btn>
+                <Btn label="Heading 2" onClick={() => linePrefix("## ")}>H2</Btn>
+                <Btn label="Heading 3" onClick={() => linePrefix("### ")}>H3</Btn>
+                <Btn label="List" onClick={() => linePrefix("- ")}>• List</Btn>
+                <Btn label="Numbered list" onClick={() => linePrefix("1. ")}>1. List</Btn>
+                <Btn label="Task" onClick={() => linePrefix("- [ ] ")}>☐ Task</Btn>
+                <Btn label="Quote" onClick={() => linePrefix("> ")}>❝</Btn>
+                <Btn label="Code block" onClick={() => insert("```\n", "\n```", "code")}>{"{ }"}</Btn>
+                {onUndo && <Btn label="Undo last change" onClick={onUndo}>↶</Btn>}
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-[var(--gap-1)]">
           <button onClick={onBack} aria-label="Back to notes" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full text-dim active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)]"><BackIcon size={20} /></button>
           <button onClick={() => setLinks(!links)} aria-label="Links and backlinks" aria-pressed={links} className={`flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)] ${links ? "bg-[rgb(var(--sunken))] text-ink" : "text-dim"}`}><LinkIcon size={18} /></button>
           <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-full active:bg-line md:h-[var(--ctl-2)] md:w-[var(--ctl-2)] ${outline ? "bg-[rgb(var(--sunken))] text-ink" : "text-dim"}`}><OutlineIcon size={18} /></button>
@@ -490,6 +536,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           <span aria-hidden="true" className="mx-0.5 h-6 w-px shrink-0 bg-line" />
           <button onClick={() => setAi(true)} className="flex h-[var(--ctl-3)] shrink-0 items-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-3)] text-sm font-medium text-accent active:opacity-90 md:h-[var(--ctl-2)]"><AIMark size={18} animate={false} />AI</button>
           <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="flex h-[var(--ctl-3)] shrink-0 items-center rounded-full bg-accent px-[var(--gap-4)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90 md:h-[var(--ctl-2)]">{mode === "edit" ? "Read" : "Edit"}</button>
+          </div>
         </div>
       </div>
     </div>
