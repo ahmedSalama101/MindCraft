@@ -145,7 +145,7 @@ function canonical(value: unknown): string {
   );
 }
 
-const sameNotebook = (a: Workspace, b: Workspace) => canonical(a) === canonical(b);
+export const sameNotebook = (a: Workspace, b: Workspace) => canonical(a) === canonical(b);
 
 const indexOf = (spaces: Space[]): SpacesIndex => ({ spaces, schemaVersion: SPACES_SCHEMA_VERSION });
 

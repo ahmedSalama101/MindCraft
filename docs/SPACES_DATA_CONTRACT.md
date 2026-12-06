@@ -301,3 +301,38 @@ Restore rules (`restoreSpacesBackup(parsed, { now, targetSpaceId })` in `lib/res
   key, so a device running this build alone never runs the migration. The surface change (read and
   write through `workspaceKey`, call `ensureSpaces` before the first read, call the operations above)
   is the next step and is not in this branch.
+
+## 10. When the app will not start: the rescue path
+
+Two states stop the start dead, and both are this contract's own refusals: two different copies of the
+notebook (a notebook an older build wrote beside the one in a space) and a space index that does not
+validate. Both are honest and both are dead ends for the person holding one notebook on one device. So
+`lib/rescue.ts` exists, outside the normal path, callable in exactly the state it is for:
+
+```ts
+rescueSurvey(): Promise<RescueSurvey | RescueFailure>
+  // copies: { id, kind: "space" | "legacy", key, name, notes, lastModified, sample: string[2],
+  //            attachments: { referenced, missing } }[]
+  // index: { status: "ok" | "absent" | "invalid", problems: string[] }, conflict: boolean,
+  // attachments: { count, bytes }   // every attachment on the device, which a JSON export carries
+rescueExport(id, "json" | "markdown"): Promise<{ status: "exported", copy, filename, text, notes } | …>
+rescueChoose(id): Promise<{ status: "chosen", spaceId, archived: string[] } | …>
+rescueRebuildIndex(): Promise<{ status: "rebuilt", spaces: Space[], archived: string[] } | …>
+rescueIndexState(): Promise<{ status: "ok" | "absent" | "invalid", problems: string[] }>
+```
+
+- **The JSON export is a complete format 4 backup**, so it imports through the ordinary import screen with
+  its notes, folders and every attachment on the device. The Markdown export is text only, and every
+  `attach:` reference is named in the file, with a line saying how many are missing from the device, so
+  nothing disappears silently.
+- **Nothing is deleted on any path.** A copy that loses a choice is written under
+  `archive:<stamp>:<key>` byte for byte before any other write, and a damaged index is archived the same
+  way. The archive keys come back in `archived`.
+- **A choice does not depend on an export.** It archives raw records, so it works on a device where the
+  other copy cannot be read. It refuses only when the chosen copy itself cannot be read, or while the
+  index is damaged (rebuild first).
+- **A rebuild merges nothing.** Every readable `workspace:<id>` record gets its own space, and an unmarked
+  legacy record becomes a space of its own ("The notebook from before spaces") unless it duplicates one,
+  so the person is never asked to choose by a repair.
+- After a choice or a rebuild, the legacy record is rewritten as the marked mirror (§7a), so the next
+  start does not refuse.
