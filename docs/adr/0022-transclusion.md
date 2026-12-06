@@ -7,7 +7,7 @@
 
 ## Context
 
-`lib/links.ts` is the only definition of a wiki link (`lib/links.ts:39`, `:59-72`), and `lib/markdown.ts:18-33` renders links through `linkAtStart` so the reader and the backlink scanner cannot disagree. `![[Target]]` today is not a link at all: the tokenizer's `start()` returns the index of `[[`, so the `!` stays as ordinary text and the reader sees an exclamation mark followed by a link. Nothing in the app treats `![[...]]` as anything.
+`lib/links.ts` is the only definition of a wiki link (`lib/links.ts:39`, `:59-72`), and `lib/markdown.ts:18-33` renders links through `linkAtStart` so the reader and the backlink scanner cannot disagree. `![[Target]]` was not a link before this change: `LINK` had no `!` prefix, so `linkAtStart("![[Target]]")` failed at the `!` and the reader saw an exclamation mark followed by a link. The tokenizer's `start()` is not what decides that: marked 15 tries an inline extension at every position, before its own escape rule, so the anchored match in `linkAtStart` is the only thing that decides where a link begins. Amendment 1 corrects an earlier version of this paragraph, which said `start()`'s return of the `[[` index was what kept the `!` as text.
 
 The earlier plan put transclusion behind ADR-0008 (a canonical document model). That gate is worth revisiting, because an embed needs no new data: the note is still a string, the embed is still characters in it, and the expansion happens at render time. Nothing is stored that a backup, a search index or a sync would have to understand. This ADR decides that, and confines the feature to what that argument covers.
 
@@ -26,7 +26,7 @@ The earlier plan put transclusion behind ADR-0008 (a canonical document model). 
 - `WikiLink` and `LinkParts` gain `embed: boolean`. `raw` includes the `!` when there is one, and `start` points at the `!`, so a rewrite splices the whole thing including its prefix.
 - `scanLinks` (`:169-185`) therefore returns embeds in the same list as links, in document order, with correct offsets. Backlinks (`lib/notes.ts:20-23`), the graph (`lib/graph.ts:118-139`), the outbound panel (`lib/link-panels.ts:13-23`) and the `[[` suggestions all keep working without a change: an embed is a link that happens to render differently.
 - `renameLinks` (`:195-208`) must re-emit the prefix: the splice becomes `` `${l.embed ? "!" : ""}[[${to}${heading}${alias}]]` ``. Without that, renaming a note silently turns every embed of it into a plain link. This is one line and it is the most likely bug in the whole feature.
-- `maskNonProse` (`:84-166`) needs no change: `![[x]]` inside a fence, a comment or an indented code block is blanked before the scan sees it.
+- `maskNonProse` (`:84-166`) needs one change, not none: its backslash-escape class gains `!`. `\![[x]]` is a literal exclamation mark followed by an ordinary link, which is what the renderer already draws, so the scan has to agree. The rest of the original bullet holds unchanged: `![[x]]` inside a fence, a comment or an indented code block is blanked before the scan sees it.
 
 ### The rendering
 
@@ -62,9 +62,27 @@ The slice is rendered as its own markdown text, which means its block structure 
 - **Backup does not change.** An embed is characters in a note body; `BACKUP_VERSION` stays 4 (`lib/backup.ts:24`), and a backup written by this build restores into an older build as a plain `!` plus a link. That is the strongest argument for the render-time design and the reason this does not need ADR-0008.
 - **Search does not change, deliberately.** A search hit is a note whose own text contains the words. If embedded text were indexed, a hit would point at a note that does not contain the word, and "replace in all notes" would rewrite nothing visible. The consequence to accept is that a word visible on screen inside an embed is not findable from the parent note.
 - **The graph gains edges.** An embed is a link, so an embed hub raises a node's degree and its radius. That is honest (the note really does depend on those notes) but it changes the picture, and it is worth saying before it appears.
-- **The outline does not include an embed's headings.** The parent's outline lists the parent's headings (`lib/headings.ts:14`, called from `components/Editor.tsx:204`); an embed's headings are inside a rendered block and are not part of the parent's source.
+- **The outline does not include an embed's headings.** The parent's outline lists the parent's headings (`lib/headings.ts`, called from `components/Editor.tsx:201`); an embed's headings are inside a rendered block and are not part of the parent's source.
 - **A note that embeds a note that embeds a note is now three renders on open**, which is why the size cap exists and why the block renderer's memoisation matters.
 - **RTL and Arabic:** the embed container carries `dir="auto"` like every other rendered container, and the embedded blocks carry their own, so an Arabic note embedded in an English one reads correctly and the caption follows the parent's direction.
+- **A `!` is a prefix, not punctuation.** `wow![[Target]]` is an embed with the word in front of it, not a link that happens to follow an exclamation mark, because the `!` is consumed by the grammar. That is what Obsidian does and what this renderer does, so it is the right answer; it is only surprising, and it is in the XSS corpus by name so a later change cannot make it a link again without a test going red.
+
+## Amendment 1 (2026-12-06): the escape class, and `linkStart`
+
+Written after the first commit of `feat/transclusion` (`dff31b5`), which deviated from this ADR in one place and flagged it. The deviation is accepted, and this section replaces the two claims above that the code did not bear out.
+
+**The escape class is the right lever.** `maskNonProse`'s escape list already held `[`, `]`, backtick, `*`, `_`, `#` and `~` for exactly this reason: a character the grammar gives meaning to can be escaped, and the escaped form must not be scanned. `!` became such a character the moment `LINK` gained the prefix, so it belongs in the same list. Fixing the disagreement instead at the point where the two readers diverge would give the scan and the renderer separate escape rules, which is the drift ADR-0010 exists to prevent.
+
+Measured on `dff31b5`:
+
+- `scanLinks("\\![[A]]")` returns one link, `raw: "[[A]]"`, `start: 2`, `embed: false`, and `lib/markdown.ts` renders that input as a literal `!` followed by a plain wikilink. The reader and the backlinks now agree.
+- The corpus entry is in `lib/links.test.ts` under "an embed is a link with a `!` in front".
+
+**`linkStart` is not needed for correctness, and it is a second grammar.** It was added so the tokenizer's `start()` would see the `!`, on the theory that `start()` returning the `[[` index was what hid the prefix. Measured with marked 15.0.12 on the same six inputs (`![[A]]`, `\![[A]]`, `x![[A]]`, `` `![[A]]` ``, `[[A]] ![[B]]`, `!![[A]]`), the rendered HTML is identical whether the extension's `start()` returns `indexOf("[[")`, returns `linkStart`, or is absent: the inline tokenizer is tried at every position before marked's escape rule, so the anchored `linkAtStart` match does the work.
+
+What `linkStart` does add is a reader that disagrees with the scan on the very case the mask change was made for: `linkStart("\\![[A]]")` is `1` while the scan puts the link at `2`, and `linkStart("`![[A]]`")` is `1` while the scan returns no link at all. Today that costs nothing, because nothing consumes the return value in a way that changes output. It becomes a bug the day a marked version honours `start()`. **Decision: delete `linkStart`.** The tokenizer's anchored match is the one reader. If a future marked needs a hint, the hint must be computed from the masked source, and the "the renderer and the link set agree" corpus must then include an embed, an escaped bang and an inline code span.
+
+**`renameLinks` keeps the prefix, including with a heading and an alias.** Verified on `dff31b5`: `![[Old#Part|shown]]` becomes `![[New#Part|shown]]`, `![[Old\|shown]]` keeps its escaped pipe, `!![[Old]]` becomes `!![[New]]`, `wow![[Old]]` keeps the bang as text before the embed, an embed inside an inline code span is untouched, and an embed of a different note is left alone. One behaviour to know about rather than fix: a rewrite re-emits the link in normalized form, so `![[ Old # Part ]]` comes back as `![[New#Part]]`. Plain links already behaved that way before this change.
 
 ## What this does not decide
 
