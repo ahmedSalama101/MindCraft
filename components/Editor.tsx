@@ -234,7 +234,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
 
   return (
     <div className="flex h-full flex-col bg-panel">
-      <header className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] border-b border-line px-[var(--gap-2)] py-[var(--gap-2)] md:mx-auto md:w-full md:max-w-[var(--measure)] md:flex-nowrap md:items-center md:border-b-0 md:px-0 md:pb-[var(--gap-2)] md:pt-[var(--gap-5)]">
+      <header className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] border-b border-line px-[var(--gap-2)] pb-[var(--gap-2)] pt-[max(var(--gap-2),var(--safe-top))] md:mx-auto md:w-full md:max-w-[var(--measure)] md:flex-nowrap md:items-center md:border-b-0 md:px-0 md:pb-[var(--gap-2)] md:pt-[max(var(--gap-5),var(--safe-top))]">
         <button onClick={onBack} aria-label="Back" className="flex h-[var(--ctl-3)] w-[var(--ctl-3)] shrink-0 items-center justify-center rounded-lg active:bg-line md:hidden"><BackIcon size={20} /></button>
         <div className="min-w-0 flex-1 basis-full md:basis-0">
           <input

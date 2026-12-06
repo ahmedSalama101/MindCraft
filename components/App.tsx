@@ -1277,7 +1277,7 @@ export default function App() {
   const commit = (process.env.NEXT_PUBLIC_BUILD_COMMIT ?? "").slice(0, 7);
 
   const settingsPane = (
-    <div className="safe-t flex-1 overflow-auto p-5">
+    <div className="safe-t flex-1 overflow-auto px-5 pb-5 pt-[max(1.25rem,var(--safe-top))]">
       <h2 className="mb-1 text-xl font-semibold">Settings</h2>
       <p className="mb-6 text-sm text-dim">{live.length} notes · stored only on this device · open source (Apache-2.0)</p>
 
@@ -1381,7 +1381,7 @@ export default function App() {
       
 
       <aside className={`${showSidebar ? "flex" : "hidden"} mx-3 my-3 min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-sheet)] bg-panel shadow-[var(--shadow-sheet)] md:mx-0 md:my-0 md:flex md:w-80 md:flex-none ${tab === "graph" || tab === "settings" ? "md:flex" : ""}`}>
-        <div className="safe-t flex flex-wrap items-center justify-between gap-x-[var(--gap-3)] gap-y-[var(--gap-3)] px-[var(--gap-4)] pb-[var(--gap-3)] pt-[var(--gap-4)]">
+        <div className="safe-t flex flex-wrap items-center justify-between gap-x-[var(--gap-3)] gap-y-[var(--gap-3)] px-[var(--gap-4)] pb-[var(--gap-3)] pt-[max(var(--gap-4),var(--safe-top))]">
           <div className="flex shrink-0 items-baseline gap-2">
             <h1 className="text-lg font-bold tracking-tight">Mind<span className="text-accent">Craft</span></h1>
             <SaveStatus state={save} />
@@ -1472,7 +1472,7 @@ export default function App() {
           <AIPanel notes={live} cfg={cfg} setCfg={setCfg} activeId={activeId} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
-            <div className="safe-t flex flex-wrap items-center gap-2 px-3 pb-1 pt-3 text-sm">
+            <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
               <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="min-w-0 flex-1 rounded-md bg-panel px-2 py-1.5 outline-none" />
               <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="rounded-md bg-panel px-2 py-1.5">
                 <option value="">All folders</option>
