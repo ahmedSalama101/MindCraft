@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  compileRegex, expandReplacement, regexMatches, replaceWithRegex, RISKY_PATTERN_MESSAGE,
+  compileRegex, expandReplacement, INPUT_CAP_MESSAGE, MAX_INPUT, regexMatches, replaceWithRegex, RISKY_PATTERN_MESSAGE,
 } from "./regex";
 
 const opts = { caseSensitive: true, wholeWord: false };
@@ -15,11 +15,12 @@ describe("compileRegex", () => {
     expect(out.error).toMatch(/invalid|unterminated|group/i);
   });
 
-  it("compiles a valid pattern with the unicode flag so offsets are code points", () => {
-    const out = compileRegex("\\p{L}+", opts);
+  it("sets no `u` flag, by ruling: a pattern means what it means in an editor without Unicode mode", () => {
+    const out = compileRegex("a+", opts);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    expect(out.re.flags).toContain("u");
+    expect(out.re.flags).toBe("g");
+    expect(out.re.flags).not.toContain("u");
   });
 
   it("adds the case-insensitive flag only when case sensitivity is off", () => {
@@ -59,12 +60,20 @@ describe("regexMatches", () => {
     expect(out.ok).toBe(false);
   });
 
-  it("stops on the time budget and says so", () => {
-    // A zero budget is the deterministic version of "this pass ran out of time": the first check fails
-    // and the caller is told, instead of the loop running to its limit and looking like a real answer.
-    const out = regexMatches("aaaa bbbb", "a", { ...opts, budgetMs: 0 });
-    if (!out.ok) throw new Error(out.error);
-    expect(out.truncated).toBe("time");
+  it("refuses text over the input cap instead of scanning it", () => {
+    // Red first. There is no interruptible time budget (ADR-0023): the cap is the thing that can actually be
+    // enforced before a slow pattern ever runs.
+    const long = "a".repeat(MAX_INPUT + 1);
+    const out = regexMatches(long, "a", opts);
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.error).toBe(INPUT_CAP_MESSAGE);
+  });
+
+  it("runs at exactly the cap", () => {
+    const at = "a".repeat(MAX_INPUT);
+    const out = regexMatches(at, "a", { ...opts, limit: 2 });
+    expect(out.ok).toBe(true);
   });
 
   it("stops at the match limit and says so", () => {
@@ -121,8 +130,8 @@ describe("replaceWithRegex", () => {
   });
 
   it("keeps Arabic text in order and does not reorder around a match", () => {
-    // Arabic-Indic digits are not \d, so the pattern asks for any Unicode number.
-    const out = replaceWithRegex("قبل ١٢٣ بعد", "(\\p{N}+)", "[$1]", opts);
+    // Arabic-Indic digits are not \d, and there is no `u` flag by ruling, so the range is spelled out.
+    const out = replaceWithRegex("قبل ١٢٣ بعد", "([\u0660-\u0669]+)", "[$1]", opts);
     if (!out.ok) throw new Error(out.error);
     expect(out.text).toBe("قبل [١٢٣] بعد");
   });

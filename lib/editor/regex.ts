@@ -5,10 +5,10 @@
  *
  *  1. A bad pattern is a value, not an exception. `compileRegex` returns a reason a bar can show, so a
  *     half-typed `(` never takes the render down with it.
- *  2. A pass has a budget. Matching stops when the time is gone and says so, instead of running to the
- *     limit and looking like an answer. What a budget cannot do is interrupt a single `exec` call, so the
- *     one shape that freezes a tab - a quantifier nested inside a quantified group - is refused before
- *     anything runs. That is a heuristic and it is named as one.
+ *  2. A JavaScript regular expression cannot be interrupted once `exec` has started, so there is no time
+ *     budget here and none is pretended: a slow but legal pattern can still stall the tab, and the bar says
+ *     so in as many words. What this module can do, it does - it refuses the known catastrophic shapes
+ *     before running anything (ADR-0023), caps the text it will run over, and stops at a match limit.
  *  3. A match never splits a grapheme cluster. `e` followed by a combining acute is one character to a
  *     reader and two code units to a string; a match that ends between them would cut the accent off the
  *     letter. Such a match is skipped and counted, not quietly applied.
@@ -16,13 +16,12 @@
 
 export type RegexOptions = {
   caseSensitive?: boolean;
-  /** Only match where the match is not glued to a letter, a digit or an underscore. Same rule as the
-   *  literal engine's, expressed the same way, so the two modes agree about what a word boundary is. */
+  /** Accepted so the two engines take one options record, and ignored: by ADR-0023 whole-word is a literal
+   *  mode feature, and the bar turns it off visibly when regex mode comes on rather than applying half a
+   *  rule here. */
   wholeWord?: boolean;
   /** Safety stop, as in the literal engine. */
   limit?: number;
-  /** How long one pass may take, in milliseconds. Default `DEFAULT_BUDGET_MS`. */
-  budgetMs?: number;
 };
 
 export type RegexMatch = {
@@ -34,23 +33,25 @@ export type RegexMatch = {
 };
 
 export type RegexScan =
-  | { ok: true; matches: RegexMatch[]; skipped: number; truncated: "time" | "limit" | null }
+  | { ok: true; matches: RegexMatch[]; skipped: number; truncated: "limit" | null }
   | { ok: false; error: string };
 
 export type RegexReplace =
-  | { ok: true; text: string; count: number; skipped: number; truncated: "time" | "limit" | null }
+  | { ok: true; text: string; count: number; skipped: number; truncated: "limit" | null }
   | { ok: false; error: string };
 
 export type CompiledRegex = { ok: true; re: RegExp } | { ok: false; error: string };
 
-export const DEFAULT_BUDGET_MS = 50;
 export const DEFAULT_LIMIT = 10_000;
+/** The most text regex mode will run over in one pass (ADR-0023). Above this the bar refuses and says so:
+ *  a pattern that is slow on 20,000 characters is a nuisance; the same pattern on a million is a freeze. */
+export const MAX_INPUT = 200_000;
+
+export const INPUT_CAP_MESSAGE = `Regex mode runs over at most ${MAX_INPUT.toLocaleString("en-US")} characters at a time; this note is longer, so nothing was run.`;
 
 /** The sentence a bar shows for the one pattern shape this module refuses to run. */
 export const RISKY_PATTERN_MESSAGE =
   "That pattern can backtrack catastrophically (a quantifier inside a quantified group), so it is not run.";
-
-const WORD = "[\\p{L}\\p{N}_]";
 
 /** A quantifier applied to a group that itself contains one: `(a+)+`, `(.*)*`, `(\w+){2,}`.
  *
@@ -69,10 +70,12 @@ export function isRiskyPattern(pattern: string): boolean {
 export function compileRegex(pattern: string, opts: RegexOptions = {}): CompiledRegex {
   if (!pattern) return { ok: false, error: "Enter a pattern." };
   if (isRiskyPattern(pattern)) return { ok: false, error: RISKY_PATTERN_MESSAGE };
-  const flags = opts.caseSensitive ? "gu" : "giu";
-  const body = opts.wholeWord ? `(?<!${WORD})(?:${pattern})(?!${WORD})` : pattern;
+  // No `u` flag, by ruling: a user's pattern means what it means in every other editor that does not turn
+  // Unicode mode on, and `u` changes what `\d`, `\w` and an escaped surrogate mean. No flags UI either:
+  // the only flag this mode sets is `i`, from the existing Match case box.
+  const flags = opts.caseSensitive ? "g" : "gi";
   try {
-    return { ok: true, re: new RegExp(body, flags) };
+    return { ok: true, re: new RegExp(pattern, flags) };
   } catch (e) {
     // The engine's own message is the useful one: it names the position and the problem ("Unterminated
     // group", "Invalid regular expression: /(/: Unterminated group").
@@ -101,21 +104,18 @@ function boundaries(text: string): (offset: number) => boolean {
 export function regexMatches(text: string, pattern: string, opts: RegexOptions = {}): RegexScan {
   const compiled = compileRegex(pattern, opts);
   if (!compiled.ok) return compiled;
+  // The cap is checked before anything runs, so an enormous note is refused rather than scanned slowly.
+  if (text.length > MAX_INPUT) return { ok: false, error: INPUT_CAP_MESSAGE };
 
   const limit = opts.limit ?? DEFAULT_LIMIT;
-  const budgetMs = opts.budgetMs ?? DEFAULT_BUDGET_MS;
   if (limit <= 0) return { ok: true, matches: [], skipped: 0, truncated: null };
 
   const re = compiled.re;
   const isBoundary = boundaries(text);
-  const started = Date.now();
   const matches: RegexMatch[] = [];
   let skipped = 0;
 
   for (;;) {
-    // The budget is checked between matches. A single exec cannot be interrupted, which is why the risky
-    // shape is refused up front rather than trusted to this line.
-    if (Date.now() - started >= budgetMs) return { ok: true, matches, skipped, truncated: "time" };
     const m = re.exec(text);
     if (!m) break;
     if (m[0] === "") {
@@ -178,4 +178,20 @@ export function replaceWithRegex(text: string, pattern: string, template: string
   }
   out += text.slice(last);
   return { ok: true, text: out, count: scan.matches.length, skipped: scan.skipped, truncated: scan.truncated };
+}
+
+/** Replaces the one match that starts at `start`. Anything else is left alone, so a match list that went
+ *  stale cannot make this replace the wrong occurrence: it returns the text unchanged instead of guessing. */
+export function replaceRegexMatchAt(text: string, pattern: string, template: string, start: number, opts: RegexOptions = {}): RegexReplace {
+  const scan = regexMatches(text, pattern, opts);
+  if (!scan.ok) return scan;
+  const match = scan.matches.find((m) => m.start === start);
+  if (!match) return { ok: true, text, count: 0, skipped: scan.skipped, truncated: scan.truncated };
+  return {
+    ok: true,
+    text: text.slice(0, match.start) + expandReplacement(template, match) + text.slice(match.end),
+    count: 1,
+    skipped: scan.skipped,
+    truncated: scan.truncated,
+  };
 }

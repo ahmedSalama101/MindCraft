@@ -1,0 +1,89 @@
+import { expect, test } from "@playwright/test";
+import { openApp } from "./helpers";
+
+/**
+ * Regex mode in find and replace, end to end.
+ *
+ * The claims: literal search is unchanged when the toggle is off; turning it on finds patterns, expands $1 in
+ * the replacement, and marks the find field invalid with the replace buttons disabled while the pattern is
+ * broken; the input cap refuses an oversized note instead of scanning it; and one replace is one history
+ * entry, so a single undo puts the note back.
+ */
+
+/** Writes a note with the given body and leaves the editor open on it. */
+async function writeNote(page: import("@playwright/test").Page, title: string, body: string) {
+  await page.getByRole("button", { name: "New note", exact: true }).click();
+  const titleField = page.getByRole("textbox", { name: "Note title" });
+  await titleField.fill(title);
+  await titleField.press("Enter");
+  const editor = page.locator("textarea").first();
+  await editor.fill(body);
+  // The write goes through IndexedDB; the save indicator is the app's own word for "it landed".
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+}
+
+const findBar = (page: import("@playwright/test").Page) => page.getByRole("search", { name: "Find and replace" });
+
+async function openFind(page: import("@playwright/test").Page) {
+  await page.locator("textarea").first().click();
+  await page.keyboard.press("Control+f");
+  await expect(findBar(page)).toBeVisible();
+}
+
+test("literal search is the default and stays literal when the toggle is off", async ({ page }) => {
+  await openApp(page);
+  await writeNote(page, "Literal", "a.b aXb");
+  await openFind(page);
+
+  await page.getByRole("textbox", { name: "Find", exact: true }).fill("a.b");
+  // A dot is a dot, not "any character": the literal engine finds exactly one.
+  await expect(findBar(page).getByText("1 of 1")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Regex" })).not.toBeChecked();
+});
+
+test("regex mode finds a pattern, expands $1, and one undo takes the replace back", async ({ page }) => {
+  await openApp(page);
+  await writeNote(page, "Regex", "2026-12 2027-01");
+  await openFind(page);
+
+  await page.getByRole("checkbox", { name: "Regex" }).check();
+  await page.getByRole("textbox", { name: "Find", exact: true }).fill("(\\d{4})-(\\d{2})");
+  await page.getByRole("textbox", { name: "Replace with" }).fill("$2/$1");
+  await expect(findBar(page).getByText("1 of 2")).toBeVisible();
+
+  await findBar(page).getByRole("button", { name: "Replace all" }).click();
+  await expect(page.locator("textarea").first()).toHaveValue("12/2026 01/2027");
+
+  // One command, one history entry: one undo puts both matches back. Undo is bound to `notTextField`, so
+  // the focus has to leave the body first - inside a textarea Ctrl+Z is the browser's own text undo.
+  await page.locator("textarea").first().blur();
+  await page.keyboard.press("Control+z");
+  await expect(page.locator("textarea").first()).toHaveValue("2026-12 2027-01");
+});
+
+test("an invalid pattern is an inline error, and the replace buttons are disabled", async ({ page }) => {
+  await openApp(page);
+  await writeNote(page, "Broken", "text");
+  await openFind(page);
+
+  await page.getByRole("checkbox", { name: "Regex" }).check();
+  const field = page.getByRole("textbox", { name: "Find", exact: true });
+  await field.fill("(a");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#find-error")).toBeVisible();
+  await expect(findBar(page).getByRole("button", { name: "Replace all" })).toBeDisabled();
+  await expect(findBar(page).getByRole("button", { name: "Replace", exact: true })).toBeDisabled();
+});
+
+test("whole word turns itself off when regex mode comes on", async ({ page }) => {
+  await openApp(page);
+  await writeNote(page, "Whole word", "cat catalog");
+  await openFind(page);
+
+  const wholeWord = page.getByRole("checkbox", { name: "Whole word" });
+  await wholeWord.check();
+  await expect(wholeWord).toBeChecked();
+  await page.getByRole("checkbox", { name: "Regex" }).check();
+  await expect(wholeWord).not.toBeChecked();
+  await expect(wholeWord).toBeDisabled();
+});

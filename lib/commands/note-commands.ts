@@ -3,6 +3,7 @@ import { norm, uniqueTitle } from "@/lib/notes";
 import { isTrashed, restoreNote as restoreTrashed, softDelete } from "@/lib/trash";
 import { findAll } from "@/lib/editor/find";
 import { replaceAll as replaceAllText, replaceMatch as replaceMatchText } from "@/lib/editor/replace";
+import { regexMatches, replaceRegexMatchAt, replaceWithRegex } from "@/lib/editor/regex";
 import { changedIds } from "./diff";
 import type { Args, CommandCall, CommandDef, NotesState } from "./types";
 
@@ -44,6 +45,11 @@ const editsOf = (a: Args) => (a.changes as TextEditArg[] | undefined) ?? [];
 /** The find options a replace call carries. Both are optional and both default to the find bar's own
  *  defaults: literal, case-insensitive, not whole-word. */
 const findOptions = (a: Args) => ({ caseSensitive: optBool(a, "caseSensitive"), wholeWord: optBool(a, "wholeWord") });
+
+/** Regex mode for the replace commands. It is one flag on the same command, not a second command: a regex
+ *  replace has to be one labelled history entry that undo reverses like any other edit, and a second
+ *  command would be a second path through the history. */
+const regexMode = (a: Args) => optBool(a, "regex") === true;
 
 /** Spread keeps any field a later schema adds (PR #23 adds optional fields to Note), so a command does
  *  not have to know about them. The cast is the price of a state type that carries more than notes and
@@ -373,10 +379,18 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
     {
       id: "text.replaceAll",
       label: "Replace all",
-      args: { noteId: "string", query: "string", replacement: "text", caseSensitive: "boolean?", wholeWord: "boolean?", at: "number" },
+      args: { noteId: "string", query: "string", replacement: "text", caseSensitive: "boolean?", wholeWord: "boolean?", regex: "boolean?", at: "number" },
       precheck(state, args) {
         const note = state.notes.find((n) => n.id === str(args, "noteId"));
         if (!note) return "That note is not here any more.";
+        if (regexMode(args)) {
+          // An invalid pattern is a refusal carrying the engine's own reason, so nothing is written and no
+          // history entry is created for a replace that could not run.
+          const scan = regexMatches(note.content, str(args, "query"), findOptions(args));
+          if (!scan.ok) return scan.error;
+          if (!scan.matches.length) return "There is nothing to replace.";
+          return null;
+        }
         if (!findAll(note.content, str(args, "query"), findOptions(args)).length) return "There is nothing to replace.";
         return null;
       },
@@ -385,6 +399,10 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
         const at = num(args, "at");
         return withNotes(state, state.notes.map((n) => {
           if (n.id !== noteId) return n;
+          if (regexMode(args)) {
+            const rx = replaceWithRegex(n.content, str(args, "query"), str(args, "replacement"), findOptions(args));
+            return rx.ok ? { ...n, content: rx.text, updated: at } : n;
+          }
           const out = replaceAllText(n.content, str(args, "query"), str(args, "replacement"), findOptions(args));
           return { ...n, content: out.text, updated: at };
         }));
@@ -400,11 +418,17 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
       label: "Replace",
       // `offset` is where the match starts, not the clock: `at` stays the timestamp on every command, so a
       // session can fill it in and a reader never has to ask which one this is.
-      args: { noteId: "string", query: "string", replacement: "text", offset: "int", caseSensitive: "boolean?", wholeWord: "boolean?", at: "number" },
+      args: { noteId: "string", query: "string", replacement: "text", offset: "int", caseSensitive: "boolean?", wholeWord: "boolean?", regex: "boolean?", at: "number" },
       precheck(state, args) {
         const note = state.notes.find((n) => n.id === str(args, "noteId"));
         if (!note) return "That note is not here any more.";
         const offset = num(args, "offset");
+        if (regexMode(args)) {
+          const scan = regexMatches(note.content, str(args, "query"), findOptions(args));
+          if (!scan.ok) return scan.error;
+          if (!scan.matches.some((m) => m.start === offset)) return "There is nothing to replace there.";
+          return null;
+        }
         if (!findAll(note.content, str(args, "query"), findOptions(args)).some((m) => m.start === offset)) {
           return "There is nothing to replace there.";
         }
@@ -415,6 +439,10 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
         const at = num(args, "at");
         return withNotes(state, state.notes.map((n) => {
           if (n.id !== noteId) return n;
+          if (regexMode(args)) {
+            const rx = replaceRegexMatchAt(n.content, str(args, "query"), str(args, "replacement"), num(args, "offset"), findOptions(args));
+            return rx.ok && rx.count ? { ...n, content: rx.text, updated: at } : n;
+          }
           const out = replaceMatchText(n.content, str(args, "query"), str(args, "replacement"), num(args, "offset"), findOptions(args));
           return out.count ? { ...n, content: out.text, updated: at } : n;
         }));
@@ -535,9 +563,9 @@ export const wrapSelection = (a: { noteId: string; start: number; end: number; l
   ({ id: "text.wrap", args: { ...a } });
 export const prefixLine = (a: { noteId: string; caret: number; prefix: string; at?: number }): CommandCall =>
   ({ id: "line.prefix", args: { ...a } });
-export const replaceAllInNote = (a: { noteId: string; query: string; replacement: string; caseSensitive?: boolean; wholeWord?: boolean; at?: number }): CommandCall =>
+export const replaceAllInNote = (a: { noteId: string; query: string; replacement: string; caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; at?: number }): CommandCall =>
   ({ id: "text.replaceAll", args: { ...a } });
-export const replaceInNote = (a: { noteId: string; query: string; replacement: string; offset: number; caseSensitive?: boolean; wholeWord?: boolean; at?: number }): CommandCall =>
+export const replaceInNote = (a: { noteId: string; query: string; replacement: string; offset: number; caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; at?: number }): CommandCall =>
   ({ id: "text.replace", args: { ...a } });
 export const replaceAcrossNotes = (a: { changes: { noteId: string; content: string }[]; at?: number }): CommandCall =>
   ({ id: "text.replaceAcross", args: { ...a } });

@@ -2,10 +2,11 @@
 import { useMemo, useState } from "react";
 import type { Note } from "@/lib/notes";
 import {
-  caretFor, currentOf, initialFind, matchesOf, openFind, optionsOf, step, summary, toggleCase,
-  toggleWholeWord, withQuery, withReplacement,
+  caretFor, currentOf, initialFind, matchesOf, openFind, optionsOf, regexScanOf, step, summary, toggleCase,
+  toggleRegex, toggleWholeWord, withQuery, withReplacement,
 } from "@/lib/editor/find-state";
 import { describePlan, planAcrossNotes, replaceAll } from "@/lib/editor/replace";
+import { regexMatches, replaceWithRegex } from "@/lib/editor/regex";
 import { replaceAllInNote, replaceInNote } from "@/lib/commands/note-commands";
 import type { CommandCall } from "@/lib/commands/types";
 
@@ -38,11 +39,27 @@ export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, o
   const [find, setFind] = useState(() => openFind(initialFind));
 
   const current = currentOf(find, note.content);
-  const count = matchesOf(find, note.content).length;
-  const plan = useMemo(
-    () => (onReplaceAcross ? planAcrossNotes(notes.filter((n) => n.id !== note.id), find.query, optionsOf(find)) : { total: 0, notes: [] as { id: string; title: string; count: number }[] }),
-    [onReplaceAcross, notes, note.id, find]
-  );
+  // Regex mode: one scan answers both "how many" and "is the pattern valid". The bar shows the reason under
+  // the field and disables the replace buttons while the pattern is invalid, so a broken pattern can never
+  // reach a command.
+  const scan = regexScanOf(find, note.content);
+  const regexError = scan && !scan.ok ? scan.error : null;
+  const truncated = scan && scan.ok ? scan.truncated : null;
+  const count = regexError ? 0 : matchesOf(find, note.content).length;
+  const plan = useMemo(() => {
+    const others = notes.filter((n) => n.id !== note.id);
+    if (!onReplaceAcross || !find.query) return { total: 0, notes: [] as { id: string; title: string; count: number }[] };
+    if (!find.regex) return planAcrossNotes(others, find.query, optionsOf(find));
+    const changed: { id: string; title: string; count: number }[] = [];
+    let total = 0;
+    for (const n of others) {
+      const s = regexMatches(n.content, find.query, optionsOf(find));
+      if (!s.ok || !s.matches.length) continue;
+      changed.push({ id: n.id, title: n.title, count: s.matches.length });
+      total += s.matches.length;
+    }
+    return { total, notes: changed };
+  }, [onReplaceAcross, notes, note.id, find]);
 
   const go = (delta: number) => {
     const next = step(find, note.content, delta);
@@ -55,7 +72,7 @@ export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, o
     if (!onRun || !current) return;
     onRun(replaceInNote({
       noteId: note.id, query: find.query, replacement: find.replacement,
-      offset: current.start, caseSensitive: find.caseSensitive, wholeWord: find.wholeWord,
+      offset: current.start, caseSensitive: find.caseSensitive, wholeWord: find.wholeWord, regex: find.regex,
     }));
     setFind((s) => ({ ...s, current: Math.min(s.current, Math.max(count - 1, 0)) }));
   };
@@ -64,7 +81,7 @@ export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, o
     if (!onRun) return;
     onRun(replaceAllInNote({
       noteId: note.id, query: find.query, replacement: find.replacement,
-      caseSensitive: find.caseSensitive, wholeWord: find.wholeWord,
+      caseSensitive: find.caseSensitive, wholeWord: find.wholeWord, regex: find.regex,
     }));
   };
 
@@ -75,6 +92,11 @@ export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, o
     for (const change of plan.notes) {
       const source = notes.find((n) => n.id === change.id);
       if (!source) continue;
+      if (find.regex) {
+        const rx = replaceWithRegex(source.content, find.query, find.replacement, optionsOf(find));
+        if (rx.ok) changes.push({ noteId: change.id, content: rx.text });
+        continue;
+      }
       changes.push({ noteId: change.id, content: replaceAll(source.content, find.query, find.replacement, optionsOf(find)).text });
     }
     if (changes.length) onReplaceAcross(changes);
@@ -93,9 +115,13 @@ export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, o
             if (e.key === "Enter") { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
             if (e.key === "Escape") { e.preventDefault(); onClose(); }
           }}
-          className={field}
+          aria-invalid={regexError ? true : undefined}
+          aria-describedby={regexError ? "find-error" : undefined}
+          className={`${field} ${regexError ? "ring-1 ring-[rgb(var(--danger))]" : ""}`}
         />
-        <span className="shrink-0 px-1 text-xs text-dim" aria-live="polite">{summary(find, note.content)}</span>
+        <span className="shrink-0 px-1 text-xs text-dim" aria-live="polite">
+          {regexError ? "Invalid pattern" : summary(find, note.content)}{truncated === "limit" ? " · stopped at 10,000" : ""}
+        </span>
         <button className={button} aria-label="Previous match" disabled={!count} onClick={() => go(-1)}>↑</button>
         <button className={button} aria-label="Next match" disabled={!count} onClick={() => go(1)}>↓</button>
         <button className={button} aria-label="Close find" onClick={onClose}>✕</button>
@@ -108,10 +134,10 @@ export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, o
           onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } }}
           className={field}
         />
-        <button className={button} disabled={!current} onClick={doReplace}>Replace</button>
-        <button className={button} disabled={!count} onClick={doReplaceAll}>Replace all</button>
+        <button className={button} disabled={!current || !!regexError} onClick={doReplace}>Replace</button>
+        <button className={button} disabled={!count || !!regexError} onClick={doReplaceAll}>Replace all</button>
         {onReplaceAcross && (
-          <button className={button} disabled={!plan.total} onClick={doReplaceAcross} title={describePlan(plan)}>
+          <button className={button} disabled={!plan.total || !!regexError} onClick={doReplaceAcross} title={describePlan(plan)}>
             In all notes{plan.total ? ` (${plan.total})` : ""}
           </button>
         )}
@@ -121,11 +147,17 @@ export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, o
         <label className="flex items-center gap-1">
           <input type="checkbox" checked={find.caseSensitive} onChange={() => setFind(toggleCase(find))} /> Match case
         </label>
-        <label className="flex items-center gap-1">
-          <input type="checkbox" checked={find.wholeWord} onChange={() => setFind(toggleWholeWord(find))} /> Whole word
+        <label className={`flex items-center gap-1 ${find.regex ? "opacity-50" : ""}`}>
+          <input type="checkbox" checked={find.wholeWord} disabled={find.regex} onChange={() => setFind(toggleWholeWord(find))} /> Whole word
         </label>
-        <span>Literal search, no patterns.</span>
+        <label className="flex items-center gap-1">
+          <input type="checkbox" checked={find.regex} onChange={() => setFind(toggleRegex(find))} /> Regex
+        </label>
+        <span>{find.regex ? "Pattern mode: $1 and $& expand, $$ is a dollar. A slow pattern can still freeze the tab." : "Literal search, no patterns."}</span>
       </div>
+      {regexError && (
+        <p id="find-error" role="alert" className="mt-1 px-1 text-xs text-[rgb(var(--danger))]">{regexError}</p>
+      )}
     </div>
   );
 }
