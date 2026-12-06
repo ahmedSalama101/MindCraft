@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, reloadApp, scriptDialogs, uniqueTitle } from "./helpers";
+import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle } from "./helpers";
 
 /** A real 1x1 PNG, not four bytes with a PNG signature: the reader has only drawn the picture if the
  *  browser decoded it, and a broken file also produces an <img>. */
@@ -138,6 +138,65 @@ test.describe("writing island", () => {
     await expect(menu).toBeVisible();
     await body.click();
     await expect(menu).toHaveCount(0);
+  });
+
+  test("in live preview the bar keeps its geometry, and the Image tool still lands at the caret", async ({ page }) => {
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Island live");
+    await newNote(page, title, "before\nafter\n", { expectRow: false });
+    const tools = page.getByRole("toolbar", { name: "Formatting" });
+    const body = page.getByPlaceholder(/Start writing/);
+    // The stored mode decides which surface a note opens on, so the mode is set here rather than assumed.
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    const toLive = page.getByRole("button", { name: "Live preview", exact: true });
+    if (await toLive.isVisible().catch(() => false)) await toLive.click();
+    else await page.keyboard.press("Escape");
+    // Live is the mode with rendered blocks around the block being typed.
+    await expect(page.locator("textarea[data-unit]"), "live preview is on").not.toHaveCount(0);
+
+    const islandBox = (await tools.locator("..").boundingBox())!;
+    expect(Math.round(islandBox.width), "the island is 342 wide in live").toBe(342);
+    expect(Math.round(islandBox.height), "the island is 160 tall in live").toBe(160);
+    const sizes = await tools.getByRole("button").evaluateAll((buttons) => buttons.map((b) => {
+      const r = b.getBoundingClientRect();
+      return { name: b.getAttribute("aria-label"), width: Math.round(r.width), height: Math.round(r.height), top: Math.round(r.top) };
+    }));
+    for (const row of sizes) {
+      expect(row.width, `${row.name} is a 44px target in live`).toBe(44);
+      expect(row.height, `${row.name} is a 44px target in live`).toBe(44);
+    }
+    expect(new Set(sizes.map((r) => r.top)).size, "two rows in live").toBe(2);
+
+    // The Heading menu is a writing tool: it opens here, where the bar is.
+    await tools.getByRole("button", { name: "Heading", exact: true }).click();
+    const menu = page.getByRole("menu", { name: "Heading level" });
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Heading 2", exact: true }).click();
+    await expect
+      .poll(async () => (await readWorkspace(page)).notes.find((n) => n.title === title)?.content ?? "", { message: "the heading marker is in the note" })
+      .toMatch(/^## before\n/);
+
+    // And the picture lands at the caret, with the caret after it, in this mode too.
+    await body.click();
+    await body.evaluate((el) => {
+      const area = el as HTMLTextAreaElement;
+      area.setSelectionRange(area.value.length, area.value.length);
+    });
+    const chooserPromise = page.waitForEvent("filechooser");
+    await tools.getByRole("button", { name: "Image", exact: true }).click();
+    await (await chooserPromise).setFiles({ name: "live.png", mimeType: "image/png", buffer: PNG });
+    const noteText = async () => (await readWorkspace(page)).notes.find((n) => n.title === title)?.content ?? "";
+    await expect.poll(noteText, { message: "the reference is in the note" }).toMatch(/!\[\]\(attach:[A-Za-z0-9_-]+\)/);
+    await page.keyboard.type("typed ");
+    await expect
+      .poll(noteText, { message: "typing after the insert lands after the picture" })
+      .toMatch(/!\[\]\(attach:[A-Za-z0-9_-]+\)\ntyped /);
+
+    // Read mode carries neither the writing bar nor its menu.
+    await page.getByRole("button", { name: "Read", exact: true }).click();
+    await expect(tools).toHaveCount(0);
+    await expect(page.getByRole("menu", { name: "Heading level" })).toHaveCount(0);
   });
 
   test("the Image tool attaches a picture, and the reader draws it", async ({ page }) => {

@@ -270,6 +270,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   /** Picking a mode stores it, so the mode a person picked is the mode they come back to. */
   const setMode = (next: EditMode) => {
     setModeState(next);
+    // A Heading menu left open over a surface it does not belong to would open itself again on the way back.
+    setHeadingMenu(false);
     onMode?.(next);
   };
   /** The two surfaces `titleInHeader` and `titleInBody` know about. Live is a writing mode, so it follows the
