@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adoptIncoming, backlinks, contentHash, editableTitle, findByTitle, IMPORTED_COPY_MARK, migrateBrand, NOTE_CONTENT_LIMIT, NOTE_LIMIT, safeFileName,
-  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, titleInBody, titleInHeader, uid, uniqueTitle, withoutTitleHeading,
+  sanitizeFolders, sanitizeNotes, sanitizeNotesWithReport, snippet, textDirection, titleInBody, titleInHeader, uid, uniqueTitle, withoutTitleHeading,
   type Note,
 } from "./notes";
 import { linkTargets } from "./links";
@@ -499,4 +499,15 @@ describe("the title renders exactly once", () => {
       });
     }
   }
+});
+
+describe("the direction a title reads in", () => {
+  it("follows the first strong character", () => {
+    expect(textDirection("قائمة القراءة")).toBe("rtl");
+    expect(textDirection("Reading list")).toBe("ltr");
+    expect(textDirection("2026")).toBe("ltr");
+    expect(textDirection("Project قائمة")).toBe("ltr");
+    expect(textDirection("قائمة Project")).toBe("rtl");
+    expect(textDirection("")).toBe("ltr");
+  });
 });

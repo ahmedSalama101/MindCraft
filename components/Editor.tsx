@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SLASH_ITEMS, applySlash, slashAt, slashItems } from "@/lib/slash";
-import { Note, backlinks, editableTitle, norm, safeFileName, titleInHeader, withoutTitleHeading } from "@/lib/notes";
+import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInHeader, withoutTitleHeading } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
 import { headingsIn } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
@@ -242,7 +242,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       {/* The header is the title and the meta line, and nothing else: every control lives on the island at
           the foot of the sheet, which is what made the note screen stop looking like the old one. */}
       <header className="safe-t flex items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-2)] pt-[max(var(--gap-5),var(--safe-top))] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1" dir={textDirection(note.title)}>
           {titleInHeader(mode, note.title, note.content) ? (
           <input
             value={title} dir="auto" aria-label="Note title" placeholder="Untitled"

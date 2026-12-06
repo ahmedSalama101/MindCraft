@@ -47,6 +47,17 @@ export function withoutTitleHeading(title: string, content: string): string {
   return content.slice(m[0].length).replace(/^\s*\n/, "");
 }
 
+/** The direction a piece of text reads in, decided by its first strong character. A note titled in Arabic
+ *  puts its meta line under the title's own edge; without this the title sits at the right of the sheet and
+ *  its date sits at the left, which reads as two unrelated lines. */
+export function textDirection(s: string): "rtl" | "ltr" {
+  const rtl = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.exec(s);
+  const ltr = /[A-Za-z\u00C0-\u024F]/.exec(s);
+  if (!rtl) return "ltr";
+  if (!ltr) return "rtl";
+  return rtl.index < ltr.index ? "rtl" : "ltr";
+}
+
 export type TitleSurface = "list" | "read" | "edit";
 
 /** The title renders exactly once on screen, on whichever surface is showing it. Read mode drops the
