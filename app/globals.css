@@ -14,59 +14,67 @@
    Collapsing them into one value is what made the light theme fail AA: Signal Lime is 1.50:1 as text. */
 :root {
   /* surfaces */
-  --bg: 17 21 27;
-  --panel: 27 32 40;
-  --sunken: 11 14 19;
-  --line: 42 49 59;
-  --line-strong: 92 108 127;
+  --bg: 12 13 16;          /* #0C0D10  the canvas the sheets float on */
+  --panel: 21 23 28;       /* #15171C  the sheet itself */
+  --sunken: 27 30 36;      /* #1B1E24  a field inside a sheet */
+  --line: 38 42 49;        /* #262A31 */
+  --line-strong: 74 80 88;
   /* text */
-  --ink: 231 226 216;
-  --dim: 127 146 158;
+  --ink: 236 234 230;      /* #ECEAE6 */
+  --dim: 138 145 156;      /* #8A919C  5.64:1 on --panel */
   /* accent */
-  --accent: 197 216 109;
-  --on-accent: 17 21 27;
-  --accent-ink: 197 216 109;
+  --accent: 47 91 255;    /* #2F5BFF  the fill, the same in both themes */
+  --on-accent: 255 255 255;   /* 5.17:1 on the fill */
+  --accent-ink: 83 119 255; /* #5377FF  the hue as text, 5.04:1 on --bg */
   --accent-2: 169 155 199;
-  --on-accent-2: 17 21 27;
+  --on-accent-2: 12 13 16;
   --accent-2-ink: 169 155 199;
   /* status */
   --danger: 242 147 139;
   --success: 143 209 158;
   --warning: 232 196 104;
   --info: 143 179 201;
-  --focus: 197 216 109;
+  --focus: 83 119 255;
   /* prose, kept from the old layer */
-  --code-bg: 34 40 49;
-  --pre-bg: 11 14 19;
-  --quote: 127 146 158;
-  --hair: 42 49 59;
+  --code-bg: 27 30 36;
+  --pre-bg: 16 18 22;
+  --quote: 138 145 156;
+  --hair: 38 42 49;
+  /* elevation. A sheet is separated from the canvas by a shadow, not a border, so the two
+     surfaces can sit flush and the eye still reads a stack. The ring is part of the shadow
+     because in the dark theme a shadow alone disappears against a near-black canvas. */
+  --shadow-sheet: 0 0 0 1px rgb(255 255 255 / .05), 0 2px 8px rgb(0 0 0 / .5), 0 24px 60px rgb(0 0 0 / .45);
+  --shadow-island: 0 0 0 1px rgb(255 255 255 / .07), 0 4px 12px rgb(0 0 0 / .5), 0 16px 40px rgb(0 0 0 / .45);
 }
 
 /* The explicit toggle wins. lib/theme.ts puts `light` on <html> before first paint; a
    prefers-color-scheme default is a separate change and is not in this block on purpose. */
 .light {
-  --bg: 244 241 234;
-  --panel: 251 250 246;
-  --sunken: 237 233 224;
-  --line: 222 217 204;
-  --line-strong: 140 131 111;
-  --ink: 17 21 27;
-  --dim: 90 107 117;
-  --accent: 197 216 109;
-  --on-accent: 17 21 27;
-  --accent-ink: 95 110 18;
+  --bg: 241 240 236;       /* #F1F0EC */
+  --panel: 255 255 255;    /* the sheet is paper, brighter than the canvas */
+  --sunken: 245 244 240;   /* #F5F4F0 */
+  --line: 232 231 226;     /* #E8E7E2 */
+  --line-strong: 199 203 210;
+  --ink: 19 21 26;         /* #13151A  18.26:1 on --panel */
+  --dim: 100 106 117;      /* #646A75  4.77:1 on --bg, 5.44:1 on --panel */
+  --accent: 47 91 255;     /* #2F5BFF */
+  --on-accent: 255 255 255; /* 5.17:1 on the fill */
+  --accent-ink: 32 79 255; /* #204FFF  5.08:1 on --bg */
   --accent-2: 169 155 199;
-  --on-accent-2: 17 21 27;
+  --on-accent-2: 19 21 26;
   --accent-2-ink: 107 92 140;
   --danger: 179 38 30;
   --success: 47 107 58;
   --warning: 138 90 0;
   --info: 44 92 122;
-  --focus: 95 110 18;
-  --code-bg: 237 233 224;
-  --pre-bg: 237 233 224;
-  --quote: 90 107 117;
-  --hair: 222 217 204;
+  --focus: 32 79 255;
+  --code-bg: 245 244 240;
+  --pre-bg: 245 244 240;
+  --quote: 100 106 117;
+  --hair: 232 231 226;
+  /* Light paper casts a light shadow. Same structure as the dark pair, a tenth of the weight. */
+  --shadow-sheet: 0 0 0 1px rgb(19 21 26 / .03), 0 1px 2px rgb(19 21 26 / .04), 0 16px 44px rgb(19 21 26 / .07);
+  --shadow-island: 0 0 0 1px rgb(19 21 26 / .04), 0 2px 6px rgb(19 21 26 / .06), 0 12px 32px rgb(19 21 26 / .12);
 }
 
 /* Type. The families are named here so the day the woff2 files land, the only change is the @font-face
@@ -91,6 +99,23 @@
   --text-h1: 29px;
   --leading-body: 1.6;
   --leading-arabic: 1.8;
+
+  /* The two sizes the note title is set in, and the reading size. A display size is not just a bigger
+     body size: it wants its own leading and its own tracking, which is why they are tokens and not a
+     multiplier on --text-body. */
+  --text-display: 34px;
+  --text-display-sm: 26px;
+  --text-body-lg: 17px;
+  --leading-display: 1.14;
+  --leading-reading: 1.75;
+  --tracking-display: -.026em;
+
+  /* Geometry. One radius per kind of thing, so a sheet, an island and a control cannot drift apart. */
+  --radius-sheet: 20px;
+  --radius-island: 13px;
+  --radius-control: 9px;
+  --radius-pill: 999px;
+  --sheet-gap: 14px;
 
   /* The approved Arabic step: +1px at body sizes, so 17px Arabic reads at the same size as 16px Latin.
      Applied by the rule below, never per component. */
@@ -196,8 +221,8 @@ body :focus-visible {
 .text-accent { color: rgb(var(--accent-ink)); }
 
 .prose-md {
-  line-height: 1.7;
-  font-size: 16px;
+  line-height: var(--leading-reading);
+  font-size: var(--text-body-lg);
   overflow-wrap: anywhere;
   /* Kerning off, measured rather than stylistic. Chromium kerns a long run of one glyph through the
      app's variable webfont at about 50 us a character, so a note holding a 200,000-character run of "$"
@@ -206,9 +231,9 @@ body :focus-visible {
      keeps kerning. */
   font-kerning: none;
 }
-.prose-md h1 { font-size: 1.75rem; font-weight: 700; margin: 1.2rem 0 .6rem; }
-.prose-md h2 { font-size: 1.4rem; font-weight: 700; margin: 1.1rem 0 .5rem; }
-.prose-md h3 { font-size: 1.2rem; font-weight: 600; margin: 1rem 0 .4rem; }
+.prose-md h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -.02em; margin: 1.4rem 0 .6rem; }
+.prose-md h2 { font-size: 1.22rem; font-weight: 650; letter-spacing: -.012em; margin: 1.2rem 0 .5rem; }
+.prose-md h3 { font-size: 1.05rem; font-weight: 600; margin: 1rem 0 .4rem; }
 .prose-md p { margin: .6rem 0; }
 .prose-md ul { list-style: disc; padding-inline-start: 1.4rem; margin: .5rem 0; }
 .prose-md ol { list-style: decimal; padding-inline-start: 1.4rem; margin: .5rem 0; }
@@ -273,3 +298,42 @@ body :focus-visible {
 .prose-md .math { direction: ltr; unicode-bidi: isolate; }
 .prose-md .math-block { display: block; margin: .8rem 0; text-align: center; }
 .prose-md .math-error { color: rgb(var(--danger)); font-family: ui-monospace, Menlo, monospace; font-size: .9em; white-space: pre-wrap; }
+
+/* ---- The display title -------------------------------------------------------------------------
+   The note title is the one place the app raises its voice, so it is a named style rather than a
+   Tailwind size: the leading and the tracking are part of the size, and both change in Arabic. */
+.title-display {
+  font-size: var(--text-display);
+  line-height: var(--leading-display);
+  letter-spacing: var(--tracking-display);
+  font-weight: 600;
+  text-wrap: balance;
+}
+@media (max-width: 767px) { .title-display { font-size: var(--text-display-sm); } }
+
+/* `:dir()` reads the *resolved* directionality, so it matches a title that carries dir="auto" and
+   resolved to right-to-left, not only one carrying dir="rtl". Arabic is a joined script with taller
+   ascenders and no lowercase: negative tracking closes the joins and a 1.14 leading clips the
+   descenders, so both are dropped here and the face becomes the Arabic one. Where `:dir()` is not
+   supported the selector is dropped whole, which leaves the Latin treatment rather than breaking. */
+.title-display:dir(rtl) {
+  font-family: var(--font-arabic);
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+
+/* The line under the title: folder, updated, length. A label, not prose. */
+.meta-line {
+  font-size: var(--text-micro);
+  color: rgb(var(--dim));
+  letter-spacing: .005em;
+}
+.meta-line:dir(rtl) { font-family: var(--font-arabic); letter-spacing: 0; }
+
+/* The reading column. dir="auto" is on the container, so an Arabic note resolves right-to-left and
+   takes the Arabic face and a leading a joined script needs; a mixed note resolves on its first strong
+   character, which is the same rule the browser already used to lay it out. */
+.prose-md:dir(rtl) {
+  font-family: var(--font-arabic);
+  line-height: 1.85;
+}

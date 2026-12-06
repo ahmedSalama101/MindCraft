@@ -165,6 +165,14 @@ describe("the pre-paint mirror", () => {
     expect(chosen.settings.accentHue).toBe(265);
   });
 
+  it("moves a record still holding the old shipped default to the new one, and leaves a real choice alone", () => {
+    // The accent family changed with the design (ADR-0025). 70 was the default every device carried, so a
+    // record at 70 written by version 2 moves to the new default. Anything else is a choice and stays.
+    expect(validateSettings({ schemaVersion: 2, accentHue: 70 }).settings.accentHue).toBe(DEFAULT_SETTINGS.accentHue);
+    expect(validateSettings({ schemaVersion: 3, accentHue: 70 }).settings.accentHue).toBe(70);
+    expect(validateSettings({ schemaVersion: 2, accentHue: 200 }).settings.accentHue).toBe(200);
+  });
+
   it("resolves `system` against the device, and keeps a chosen theme as it is", () => {
     expect(resolveTheme("system", true)).toBe("dark");
     expect(resolveTheme("system", false)).toBe("light");
@@ -202,21 +210,40 @@ describe("an older record is migrated on disk, not only in memory", () => {
     expect(((await readRecord<{ schemaVersion: number }>("settings", "prefs")) as { schemaVersion: number }).schemaVersion).toBe(1);
 
     const first = await readAndMigrateSettings();
-    expect(first.settings.accentHue).toBe(70);
+    expect(first.settings.accentHue).toBe(DEFAULT_SETTINGS.accentHue);
     expect(first.settings.theme).toBe("light");
     const stored = (await readRecord<{ schemaVersion: number; accentHue: number; rev: number }>("settings", "prefs"))!;
-    expect(stored).toMatchObject({ schemaVersion: 2, accentHue: 70, rev: 5 });
+    expect(stored).toMatchObject({ schemaVersion: 3, accentHue: DEFAULT_SETTINGS.accentHue, rev: 5 });
 
     const second = await readAndMigrateSettings();
     const again = (await readRecord<{ rev: number }>("settings", "prefs"))!;
     expect(again.rev, "a migrated record is not written again").toBe(5);
-    expect(second.settings.accentHue).toBe(70);
+    expect(second.settings.accentHue).toBe(DEFAULT_SETTINGS.accentHue);
   });
 
   it("leaves a version 1 record that holds a real hue at that hue", async () => {
     await putRaw({ schemaVersion: 1, rev: 1, accentHue: 200 });
     expect((await readAndMigrateSettings()).settings.accentHue).toBe(200);
-    expect(((await readRecord<{ schemaVersion: number }>("settings", "prefs"))!).schemaVersion).toBe(2);
+    expect(((await readRecord<{ schemaVersion: number }>("settings", "prefs"))!).schemaVersion).toBe(3);
+  });
+
+  it("keeps a shortcut the reader repairs on disk, so the row that explains it survives the upgrade", async () => {
+    // validateSettings drops a shortcut the app cannot allow, and says so on the row. The migration must not
+    // write that repair back: the value stays on disk until the person resets it, or the first load of the
+    // new version deletes a shortcut they never chose to remove and never see why.
+    await putRaw({ schemaVersion: 2, rev: 7, hotkeys: { "edit.undo": "Mod+K" } });
+    const read = await readAndMigrateSettings();
+    expect(read.settings.hotkeys, "the default applies while the record is read").toEqual({});
+    expect(problemFields(read.problems)).toEqual(["hotkeys.edit.undo"]);
+    const stored = (await readRecord<{ schemaVersion: number; rev: number; hotkeys: Record<string, string> }>("settings", "prefs"))!;
+    expect(stored, "the unusable shortcut is still on disk to be reported").toMatchObject({
+      schemaVersion: 3,
+      rev: 8,
+      hotkeys: { "edit.undo": "Mod+K" },
+    });
+    const second = await readAndMigrateSettings();
+    expect(problemFields(second.problems), "the row keeps showing after the upgrade").toEqual(["hotkeys.edit.undo"]);
+    expect((await readRecord<{ rev: number }>("settings", "prefs"))!.rev, "and the record is not written again").toBe(8);
   });
 
   it("does not write when there is no record, or the record is current", async () => {

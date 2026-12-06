@@ -1,3 +1,4 @@
+import { SETTINGS_SCHEMA_VERSION } from "../lib/settings";
 import { devices, expect, test, type Page } from "@playwright/test";
 import { exportBackup, goToSection, importBackup, newNote, openApp, openNote, reloadApp, scriptDialogs, uniqueTitle } from "./helpers";
 
@@ -113,7 +114,7 @@ test.describe("keyboard shortcuts", () => {
 /** Writes the shortcuts straight into the settings record, the way a restored backup or an older build
  *  leaves them, then reloads so the app reads them. */
 async function storeHotkeys(page: Page, hotkeys: Record<string, string>) {
-  await page.evaluate(async (stored) => {
+  await page.evaluate(async ([stored, SETTINGS_SCHEMA_VERSION]) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const open = indexedDB.open("mindcraft");
       open.onsuccess = () => resolve(open.result);
@@ -121,12 +122,14 @@ async function storeHotkeys(page: Page, hotkeys: Record<string, string>) {
     });
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("settings", "readwrite");
-      tx.objectStore("settings").put({ key: "prefs", value: { schemaVersion: 2, rev: 1, hotkeys: stored } });
+      // The current schema, so this tests what its name promises - a shortcut that is readable but not
+      // allowed - rather than quietly also testing the upgrade from the previous one.
+      tx.objectStore("settings").put({ key: "prefs", value: { schemaVersion: SETTINGS_SCHEMA_VERSION, rev: 1, hotkeys: stored } });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
     db.close();
-  }, hotkeys);
+  }, [hotkeys, SETTINGS_SCHEMA_VERSION] as const);
   await reloadApp(page);
 }
 
