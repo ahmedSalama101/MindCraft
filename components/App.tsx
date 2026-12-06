@@ -1399,9 +1399,14 @@ export default function App() {
 
       <main className={`${showMain ? "flex" : "hidden"} relative min-h-0 min-w-0 flex-1 flex-col md:mx-auto md:flex md:max-w-[calc(var(--measure)+7rem)] md:overflow-hidden md:rounded-[var(--radius-sheet)] md:bg-panel md:shadow-[var(--shadow-sheet)]`}>
         {/* The folder's tab on the sheet's edge: the one colour on the note that is not the accent, and the
-            fastest way to see where a note lives without reading its meta line. */}
-        {open && activeFolder && (
-          <span aria-hidden="true" className="absolute left-0 top-8 z-10 hidden h-28 w-[3px] rounded-r-full md:block" style={{ background: `hsl(${folderHue(activeFolder)} 62% 52%)` }} />
+            fastest way to see where a note lives without reading its meta line. An unfiled note gets the
+            accent's own hue, so the edge is never blank. */}
+        {open && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0 top-0 z-10 h-32 w-1 rounded-br-full"
+            style={{ background: activeFolder ? `hsl(${folderHue(activeFolder)} 62% 52%)` : "rgb(var(--accent))" }}
+          />
         )}
         {tab === "ai" ? (
           <AIPanel notes={live} cfg={cfg} setCfg={setCfg} activeId={activeId} openNote={openNote} createNote={(t, c) => create(t, "", c)} />
