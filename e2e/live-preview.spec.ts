@@ -4,8 +4,8 @@ import { newNote, noteRow, openApp, openEditorMenu, readWorkspace, reloadApp, se
 /** The surface the note is showing, read the way a person can see it: the bar's primary button is named for
  *  the surface it switches to, and the more menu names the third one. */
 async function surface(page: Page): Promise<"live" | "edit" | "read"> {
-  const primary = page.getByRole("button", { name: /^(Read|Live)$/ }).first();
-  if (((await primary.textContent()) ?? "").trim() === "Live") return "read";
+  const primary = page.getByRole("button", { name: /^(Read|Edit)$/ }).first();
+  if (((await primary.textContent()) ?? "").trim() === "Edit") return "read";
   await openEditorMenu(page);
   const toSource = await page.getByRole("button", { name: "Source", exact: true }).count();
   await page.getByRole("button", { name: "More actions", exact: true }).click();

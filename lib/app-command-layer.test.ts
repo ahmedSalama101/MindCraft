@@ -60,7 +60,7 @@ const noteRows = (root: HTMLElement) =>
   );
 /** Switches the note's surface the way a person does: the bar's one mode control, which is named for the
  *  surface it switches to. */
-const clickMode = async (root: HTMLElement, name: "Read" | "Live") => {
+const clickMode = async (root: HTMLElement, name: "Read" | "Edit") => {
   const button = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find((b) => (b.textContent ?? "").trim() === name);
   if (!button) throw new Error(`no ${name} control in the note's bar`);
   await act(async () => { button.click(); });
@@ -163,7 +163,7 @@ describe("creating a note at the root", () => {
     expect(noteRows(container)).toContain("Ghost note");
     // The mode is stored now, so it outlives this test: leaving the app in Preview would open the next test's
     // note rendered, with no textarea to type into.
-    await clickMode(container, "Live");
+    await clickMode(container, "Edit");
   });
 
   it("makes a real note from a template", async () => {

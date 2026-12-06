@@ -193,8 +193,8 @@ export async function waitForReady(page: Page): Promise<void> {
  *  between reading and writing and is named for the surface it switches to; Source is the third surface and
  *  it lives in the more menu, named the same way. */
 export async function setMode(page: Page, mode: "live" | "edit" | "read"): Promise<void> {
-  const primary = page.getByRole("button", { name: /^(Read|Live)$/ }).first();
-  const inRead = async () => ((await primary.textContent()) ?? "").trim() === "Live";
+  const primary = page.getByRole("button", { name: /^(Read|Edit)$/ }).first();
+  const inRead = async () => ((await primary.textContent()) ?? "").trim() === "Edit";
   if (mode === "read") {
     if (!(await inRead())) await primary.click();
     return;
@@ -202,7 +202,7 @@ export async function setMode(page: Page, mode: "live" | "edit" | "read"): Promi
   if (await inRead()) await primary.click();
   await openEditorMenu(page);
   const toSource = page.getByRole("button", { name: "Source", exact: true });
-  const toLive = page.getByRole("button", { name: "Live", exact: true });
+  const toLive = page.getByRole("button", { name: "Live preview", exact: true });
   if (mode === "edit" && (await toSource.count())) await toSource.click();
   else if (mode === "live" && (await toLive.count())) await toLive.click();
   else await page.getByRole("button", { name: "More actions", exact: true }).click();

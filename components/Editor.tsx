@@ -1090,7 +1090,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             {/* The one mode control on the bar: it switches between reading and writing, and its name is
                 what it switches to. Source is the third surface and it lives in the more menu, because it is
                 the answer to a selection that spans blocks rather than a way to read. */}
-            <button onClick={() => setMode(mode === "read" ? "live" : "read")} className="flex h-11 shrink-0 items-center rounded-full bg-accent px-[var(--gap-3)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90">{mode === "read" ? "Live" : "Read"}</button>
+            <button onClick={() => setMode(mode === "read" ? "live" : "read")} className="flex h-11 shrink-0 items-center rounded-full bg-accent px-[var(--gap-3)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90">{mode === "read" ? "Edit" : "Read"}</button>
             <div className="relative shrink-0">
               <button onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu} className={`${NAVBTN} ${menu ? ONSTATE : "text-dim"}`}><MoreIcon size={18} /></button>
               {menu && (
@@ -1109,7 +1109,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                       <div className={MENUDIV} />
                       {/* The third surface: the whole note in one textarea, for a selection that spans
                           blocks. Its name is what it switches to, like the primary button's. */}
-                      <button onClick={() => { setMode(mode === "edit" ? "live" : "edit"); setMenu(false); }} className={MENUITEM}>{mode === "edit" ? "Live" : "Source"}</button>
+                      <button onClick={() => { setMode(mode === "edit" ? "live" : "edit"); setMenu(false); }} className={MENUITEM}>{mode === "edit" ? "Live preview" : "Source"}</button>
                       <div className={MENUDIV} />
                     </>
                   )}
