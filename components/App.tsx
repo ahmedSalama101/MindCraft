@@ -22,7 +22,8 @@ import {
   toMirror,
   writeMirror,
   writeSettings,
-} from "@/lib/settings";
+} from "@/lib/settings"
+import { folderColor } from "@/lib/folders";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, NOTE_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
@@ -81,14 +82,6 @@ import type { CommandCall } from "@/lib/commands/types";
  *  list is in one place and every item is a known gap rather than a surprise.
  */
 type Tab = "notes" | "bookmarks" | "graph" | "ai" | "settings";
-
-/** A folder's colour. Same name, same colour, on every device and after a reload, because it is derived
- *  from the name rather than stored: a folder that has never been opened still has its tab. */
-function folderHue(name: string): number {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
-  return h;
-}
 
 /** Whether the device itself is dark. Only consulted when the theme mode is `system`, which no control
  *  sets yet: a backup can carry it, and a value that says "follow the phone" must not be read as "dark". */
@@ -1122,7 +1115,7 @@ export default function App() {
           <div key={f} style={{ paddingInlineStart: depth * 12 }}>
             <div className="flex items-center justify-between gap-[var(--gap-2)] px-[var(--gap-3)] pb-[var(--gap-1)] pt-[var(--gap-4)]">
               <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex min-w-0 items-center gap-2 text-start text-[10px] font-semibold uppercase tracking-[0.09em] text-dim active:bg-line">
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: `hsl(${folderHue(f)} 62% 52%)` }} />
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: folderColor(f, prefs.folderHues) }} />
                 <span className="truncate">{f.split("/").pop()}{items.length > 1 ? ` (${items.length})` : ""}</span>
               </button>
               <span className="flex shrink-0 items-center gap-1">
@@ -1410,7 +1403,7 @@ export default function App() {
           <span
             aria-hidden="true"
             className="pointer-events-none absolute left-0 top-0 z-10 h-32 w-1 rounded-br-full"
-            style={{ background: activeFolder ? `hsl(${folderHue(activeFolder)} 62% 52%)` : "rgb(var(--accent))" }}
+            style={{ background: activeFolder ? folderColor(activeFolder, prefs.folderHues) : "rgb(var(--accent))" }}
           />
         )}
         {tab === "ai" ? (
