@@ -78,6 +78,45 @@ export async function readWorkspace(page: Page): Promise<StoredWorkspace> {
   }, DB_NAME);
 }
 
+/**
+ * The docs-store key holding the notebook the app opens on: the open space's own record, or the legacy
+ * `workspace` key on a device the app has never started on. The same rule `readWorkspace` and the app use.
+ *
+ * A fixture has to be written here, not to `workspace`: since spaces, an unmarked `workspace` record that
+ * differs from the space's own is a second copy from an older build, and the app refuses to open either
+ * ("This device holds two different copies of your notebook") instead of showing the note.
+ */
+export async function workspaceRecordKey(page: Page): Promise<string> {
+  return page.evaluate(async (dbName: string) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(dbName);
+      request.onupgradeneeded = () => {
+        const opened = request.result;
+        if (!opened.objectStoreNames.contains("docs")) opened.createObjectStore("docs", { keyPath: "key" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const read = (key: string) =>
+      new Promise<unknown>((resolve, reject) => {
+        const tx = db.transaction("docs", "readonly");
+        const get = tx.objectStore("docs").get(key);
+        get.onsuccess = () => resolve((get.result as { value?: unknown } | undefined)?.value);
+        get.onerror = () => reject(get.error);
+      });
+    try {
+      const index = (await read("spaces")) as { spaces?: { id: string; deletedAt?: number }[] } | null;
+      const live = (index?.spaces ?? []).filter((space) => space.deletedAt === undefined);
+      if (live.length === 0) return "workspace";
+      const prefs = (await read("prefs")) as { currentSpaceId?: string } | null;
+      const space = live.find((candidate) => candidate.id === prefs?.currentSpaceId) ?? live[0];
+      return `workspace:${space.id}`;
+    } finally {
+      db.close();
+    }
+  }, DB_NAME);
+}
+
 /** The workspace reduced to what a poll needs: each note's title, how long its content is, and the first
  *  few characters of it.
  *
@@ -344,8 +383,9 @@ export async function newNote(
 export async function seedNote(page: Page, title: string, content: string): Promise<void> {
   await openApp(page);
   await waitForWorkspace(page, (w) => w.notes.length > 0, "the initial seed write before adding the fixture");
+  const recordKey = await workspaceRecordKey(page);
   await page.evaluate(
-    async ({ dbName, title, content }) => {
+    async ({ dbName, recordKey, title, content }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const request = indexedDB.open(dbName);
         request.onupgradeneeded = () => {
@@ -358,7 +398,7 @@ export async function seedNote(page: Page, title: string, content: string): Prom
       try {
         const workspace = await new Promise<StoredWorkspace>((resolve, reject) => {
           const tx = db.transaction("docs", "readonly");
-          const get = tx.objectStore("docs").get("workspace");
+          const get = tx.objectStore("docs").get(recordKey);
           get.onsuccess = () => {
             const value = (get.result as { value?: StoredWorkspace } | undefined)?.value;
             resolve(value ?? { notes: [], folders: [] });
@@ -376,7 +416,7 @@ export async function seedNote(page: Page, title: string, content: string): Prom
         });
         await new Promise<void>((resolve, reject) => {
           const tx = db.transaction("docs", "readwrite");
-          tx.objectStore("docs").put({ key: "workspace", value: workspace });
+          tx.objectStore("docs").put({ key: recordKey, value: workspace });
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
         });
@@ -384,7 +424,7 @@ export async function seedNote(page: Page, title: string, content: string): Prom
         db.close();
       }
     },
-    { dbName: DB_NAME, title, content },
+    { dbName: DB_NAME, recordKey, title, content },
   );
   await reloadApp(page);
   await expect(noteRow(page, title)).toBeVisible();
