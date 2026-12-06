@@ -13,11 +13,12 @@
  * stays exactly where it is, which is the only failure this file is allowed to have.
  */
 import {
+  DOCS,
   SPACES_KEY,
   WORKSPACE_KEY,
-  deleteDoc,
   describeStorageError,
   docKeys,
+  putRecords,
   readDoc,
   updateDoc,
   writeDoc,
@@ -191,9 +192,10 @@ export async function ensureSpaces(now: number = Date.now()): Promise<EnsureSpac
       spaces = committed === null ? [candidate] : [...committed.spaces];
     }
 
-    if (legacy !== null) {
-      // The old notebook is still here, so either the copy never ran or it was never proven. Both are
-      // finished the same way, into the first space, which is the id the index has held since the first run.
+    if (legacy !== null && !isMirrorRecord(legacy)) {
+      // A record without the marker is a notebook an older build wrote, not the mirror this build keeps, so
+      // either the copy never ran or it was never proven. Both are finished the same way, into the first
+      // space, which is the id the index has held since the first run.
       const target = liveSpaces(spaces)[0] ?? spaces[0];
       const key = workspaceKey(target.id);
       const existing = await readDoc<Workspace>(key);
@@ -219,8 +221,21 @@ export async function ensureSpaces(now: number = Date.now()): Promise<EnsureSpac
           recovered,
         };
       }
-      await deleteDoc(WORKSPACE_KEY);
+      // The record is not deleted any more: it is rewritten as the marked mirror, so a build without spaces
+      // opens on the notebook instead of on an empty page. A failed write here is not a failed migration -
+      // the notes are in the space either way - and it heals on the next start, because the record is still
+      // unmarked and this block runs again.
+      await writeMirror(legacy.notes, legacy.folders);
       migrated = true;
+    }
+
+    // A device that has spaces and no mirror (one that migrated before the record was kept) gets one now,
+    // and a device whose mirror went missing gets it back. One read and one write, once: after this the
+    // record is marked, and a marked record is left alone by the block above.
+    if (legacy === null) {
+      const openId = await currentSpaceOf(indexOf(spaces));
+      const openDoc = await readDoc<Workspace>(workspaceKey(openId));
+      if (openDoc !== null) await writeMirror(openDoc.notes, openDoc.folders);
     }
 
     // A record the index never listed is a notebook that exists: a build that wrote a space this one has
@@ -446,6 +461,9 @@ export async function deleteSpace(id: string, now: number = Date.now()): Promise
     const switched = pointerBefore === id;
     const currentSpaceId = switched ? resolveSpaceId(index.spaces, undefined) : pointerBefore;
     const pointerSaved = switched && currentSpaceId ? await rememberSpace(currentSpaceId) : true;
+    // Deleting the open space moves the person to another one, and the mirror has to move with them or an
+    // older build would open on a notebook that has just been deleted.
+    if (switched) await mirrorCurrentSpace();
     return { status: "deleted", space, spaces: index.spaces, currentSpaceId, switched, pointerSaved };
   } catch (err) {
     return refusal(err) ?? { status: "failed", error: describeStorageError(err) };
@@ -556,6 +574,9 @@ export async function switchSpace(id: string): Promise<SwitchSpaceResult> {
   const loaded = await loadSpace(id);
   if (loaded.status !== "loaded") return loaded;
   const remembered = await rememberSpace(id);
+  // The mirror follows the space that is open, so an older build opens on the notebook the person is
+  // looking at rather than on the one they left.
+  await writeMirror(loaded.notes, loaded.folders);
   return { ...loaded, status: "switched", remembered };
 }
 
@@ -576,4 +597,59 @@ export async function openCurrentSpace(): Promise<CurrentSpaceResult> {
   } catch (err) {
     return refusal(err) ?? { status: "failed", error: describeStorageError(err) };
   }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * The downgrade mirror.
+ *
+ * A build without spaces reads the legacy `workspace` record and nothing else. The migration used to
+ * delete that record once the notebook was safely in a space, which left an older build opening on an
+ * empty page: every note was still here, under a key that build never looks at. So the record is kept as a
+ * mirror of the space that is open, and rewritten when that space or its notes change.
+ *
+ * One space only, the current one. A copy of every space would be a second notebook that can diverge from
+ * the first, and the point of the mirror is that an older build sees the notebook it had. The record
+ * carries `mirror: true` so a later build can tell it apart from a notebook an older build wrote after the
+ * migration: the two are the same shape and different things, and only one of them is safe to migrate from.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** The legacy record as this build writes it. `mirror` is this build's own marker; an older build reads
+ *  `notes` and `folders` and has no opinion about the rest of the record. */
+export type MirrorRecord = Workspace & { mirror?: true };
+
+const isMirrorRecord = (doc: Workspace): boolean => (doc as MirrorRecord).mirror === true;
+
+/** Writes the record an older build reads. Best effort by design: it is a downgrade courtesy, so a storage
+ *  failure here must never fail the save, the switch or the start that asked for it. */
+export async function writeMirror(notes: Note[], folders: string[]): Promise<boolean> {
+  try {
+    await writeDoc<MirrorRecord>(WORKSPACE_KEY, { notes, folders, mirror: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Rewrites the mirror from the space that is open. False when there is nothing to mirror or the write
+ *  failed; both are harmless, and the next start tries again. */
+export async function mirrorCurrentSpace(): Promise<boolean> {
+  try {
+    const index = await indexNow();
+    const id = await currentSpaceOf(index);
+    const doc = await readDoc<Workspace>(workspaceKey(id));
+    if (doc === null) return false;
+    return await writeMirror(doc.notes, doc.folders);
+  } catch {
+    return false;
+  }
+}
+
+/** Writes a space's notebook and the mirror in one transaction. A surface saving notes calls this instead
+ *  of writing the space record itself, so a save cannot leave an older build reading the notebook as it
+ *  was before the save. */
+export async function saveSpaceNotes(spaceId: string, doc: { notes: Note[]; folders: string[] }): Promise<void> {
+  await putRecords([
+    { store: DOCS, key: workspaceKey(spaceId), value: doc },
+    { store: DOCS, key: WORKSPACE_KEY, value: { notes: doc.notes, folders: doc.folders, mirror: true } },
+  ]);
 }

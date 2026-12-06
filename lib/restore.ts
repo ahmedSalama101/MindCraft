@@ -41,7 +41,7 @@ import {
   updateDoc,
   workspaceKey,
 } from "./store";
-import { type SpacesIndex, currentSpaceOf, ensureSpaces, liveSpaces, readSpaces, validateSpaces } from "./spaces";
+import { type SpacesIndex, currentSpaceOf, ensureSpaces, liveSpaces, mirrorCurrentSpace, readSpaces, validateSpaces } from "./spaces";
 
 export type RestoredSpaceReport = {
   id: string;
@@ -284,6 +284,11 @@ export async function restoreSpacesBackup(
       }
     }
   }
+
+  // The restore wrote space records directly, so the mirror an older build reads may be holding the
+  // notebook as it was before the file. Best effort: the restore has already committed and must not fail
+  // over a downgrade courtesy.
+  await mirrorCurrentSpace();
 
   return {
     status: "restored",

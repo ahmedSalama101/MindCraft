@@ -22,10 +22,12 @@ import {
   restoreSpace,
   switchSpace,
   validateSpaces,
+  saveSpaceNotes,
   workspaceKey,
+  writeMirror,
   writeSpaces,
 } from "./spaces";
-import type { Space, SpacesIndex } from "./spaces";
+import type { MirrorRecord, Space, SpacesIndex } from "./spaces";
 import type { Note } from "./notes";
 import { findByTitle, trashedNotes } from "./notes";
 import { readSettings, resetSettings } from "./settings";
@@ -51,9 +53,10 @@ beforeEach(async () => {
 });
 
 describe("a device that has never had spaces", () => {
-  it("moves the notebook into the default space and leaves no second copy", async () => {
-    // The migration's whole promise: the bytes are in the new place, they are the same bytes, and the old
-    // place is empty. A copy that stays behind is a second notebook that drifts from the first.
+  it("moves the notebook into the default space and keeps the old record as its mirror", async () => {
+    // The migration's promise: the bytes are in the new place and they are the same bytes. The old record is
+    // not deleted any more: it is kept, marked, as the mirror an older build reads, so the two cannot be
+    // different notebooks - the mirror is rewritten from the space, never edited on its own.
     const before = legacyNotebook();
     await writeDoc(WORKSPACE_KEY, before);
 
@@ -72,8 +75,7 @@ describe("a device that has never had spaces", () => {
     expect(copy).toEqual(before);
     expect(JSON.stringify(copy)).toBe(JSON.stringify(before));
 
-    expect(await readDoc<Workspace>(WORKSPACE_KEY)).toBeNull();
-    expect(await docKeys()).not.toContain(WORKSPACE_KEY);
+    expect(await readDoc<MirrorRecord>(WORKSPACE_KEY)).toEqual({ ...before, mirror: true });
   });
 
   it("gives an empty device one empty space rather than none", async () => {
@@ -104,7 +106,7 @@ describe("a device that has never had spaces", () => {
     expect(record.index.spaces).toHaveLength(1);
     expect(record.index.spaces[0].name).toBe(DEFAULT_SPACE_NAME);
     expect((await docKeys()).filter((k) => k.startsWith("workspace:"))).toHaveLength(1);
-    expect(await readDoc<Workspace>(WORKSPACE_KEY)).toBeNull();
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.mirror, "the old record is the mirror, not a second space").toBe(true);
     expect(await readDoc<Workspace>(workspaceKey(record.index.spaces[0].id))).toEqual(legacyNotebook());
 
     const next = await ensureSpaces();
@@ -158,7 +160,7 @@ describe("a migration that cannot finish", () => {
     const record = await readSpaces();
     if (record.status !== "ok") throw new Error("the retry did not write the index");
     expect(await readDoc<Workspace>(workspaceKey(record.index.spaces[0].id))).toEqual(before);
-    expect(await readDoc<Workspace>(WORKSPACE_KEY)).toBeNull();
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.mirror).toBe(true);
   });
 
   it("finishes a copy that a previous build left half done", async () => {
@@ -173,7 +175,7 @@ describe("a migration that cannot finish", () => {
     expect(result.status).toBe("ready");
     expect(result.migrated).toBe(true);
     expect(await readDoc<Workspace>(workspaceKey(id))).toEqual(before);
-    expect(await readDoc<Workspace>(WORKSPACE_KEY)).toBeNull();
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.mirror).toBe(true);
 
     const record = await readSpaces();
     if (record.status !== "ok") throw new Error("the index went missing");
@@ -195,7 +197,7 @@ describe("a migration that cannot finish", () => {
     const result = await ensureSpaces();
     expect(result.status).toBe("ready");
     expect(result.migrated).toBe(true);
-    expect(await readDoc<Workspace>(WORKSPACE_KEY)).toBeNull();
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.mirror).toBe(true);
   });
 
   it("refuses to overwrite a record that disagrees with the old notebook", async () => {
@@ -731,5 +733,73 @@ describe("one space cannot see another", () => {
     expect(foldersOf(work.notes, work.folders)).toEqual(["Bookmarks", "Work stuff"]);
     // And the link a bookmark points at is that note's content, so it cannot cross either.
     expect(home.notes.find((note) => note.id === "homebm01")?.content).not.toContain("example.com/work");
+  });
+});
+
+describe("the mirror an older build reads", () => {
+  it("opens on the notebook, not on an empty page, after the migration", async () => {
+    // A build without spaces reads `workspace` and nothing else. Deleting that record once the notebook was
+    // in a space left it opening on an empty page while every note sat under a key it never looks at.
+    const before = legacyNotebook();
+    await writeDoc(WORKSPACE_KEY, before);
+    await ensureSpaces();
+
+    const olderBuild = await readDoc<Workspace>(WORKSPACE_KEY);
+    expect(olderBuild?.notes.map((n) => n.title)).toEqual(["First", "Second"]);
+    expect(olderBuild?.folders).toEqual(["Work"]);
+    // Marked, so the next start can tell a mirror from a notebook an older build wrote.
+    expect((olderBuild as MirrorRecord | null)?.mirror).toBe(true);
+  });
+
+  it("follows the space that is open, so it never shows the notebook the person left", async () => {
+    const home = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    await store(home.id, [noteIn("home0001", "Home only", "home")]);
+    await store(made.space.id, [noteIn("work0001", "Work only", "work")]);
+
+    await switchSpace(made.space.id);
+    expect((await readDoc<Workspace>(WORKSPACE_KEY))?.notes.map((n) => n.title)).toEqual(["Work only"]);
+
+    await switchSpace(home.id);
+    expect((await readDoc<Workspace>(WORKSPACE_KEY))?.notes.map((n) => n.title)).toEqual(["Home only"]);
+  });
+
+  it("is written by a save in the same transaction as the space record", async () => {
+    // One write, two records: a save cannot leave an older build reading the notebook as it was before it.
+    const home = await started();
+    const next = [noteIn("note0005", "Saved", "saved body")];
+    await saveSpaceNotes(home.id, { notes: next, folders: ["Work"] });
+
+    expect(await readDoc<Workspace>(workspaceKey(home.id))).toEqual({ notes: next, folders: ["Work"] });
+    expect(await readDoc<MirrorRecord>(WORKSPACE_KEY)).toEqual({ notes: next, folders: ["Work"], mirror: true });
+  });
+
+  it("is never migrated again, so a start cannot turn the mirror into a second space", async () => {
+    await writeDoc(WORKSPACE_KEY, legacyNotebook());
+    await ensureSpaces();
+    const second = await ensureSpaces();
+    expect(second.migrated).toBe(false);
+    expect(second.recovered).toEqual([]);
+    const record = await readSpaces();
+    if (record.status !== "ok") throw new Error("the index went missing");
+    expect(record.index.spaces).toHaveLength(1);
+    expect((await docKeys()).filter((k) => k.startsWith("workspace:"))).toHaveLength(1);
+  });
+
+  it("leaves a record an older build wrote unmarked, so it is still migrated rather than mistaken for a mirror", async () => {
+    // The marker is the whole difference between "the record this build keeps in step" and "a notebook an
+    // older build wrote". Without it the record is a real notebook, and the migration treats it as one.
+    await writeMirror([noteIn("note0007", "Mirrored", "mirrored")], []);
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.mirror).toBe(true);
+
+    // An older build writing the record again drops the marker, and that record is a notebook.
+    await writeDoc(WORKSPACE_KEY, { notes: [noteIn("note0008", "From the old build", "old")], folders: [] });
+    const result = await ensureSpaces();
+    expect(result.status, "an unmarked record migrates exactly as it always did").toBe("ready");
+    expect(result.migrated).toBe(true);
+    const record = await readSpaces();
+    if (record.status !== "ok") throw new Error("the index was not written");
+    expect((await readDoc<Workspace>(workspaceKey(record.index.spaces[0].id)))?.notes.map((n) => n.title)).toEqual(["From the old build"]);
   });
 });

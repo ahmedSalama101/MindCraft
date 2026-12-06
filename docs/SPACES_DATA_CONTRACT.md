@@ -107,6 +107,9 @@ openCurrentSpace(): Promise<{ status: "ready"; index: SpacesIndex; space: Space;
 
 currentSpaceOf(index: SpacesIndex): Promise<string>   // the remembered id, resolved against the index
 rememberSpace(id: string): Promise<boolean>           // never throws; false means it was not saved
+writeMirror(notes: Note[], folders: string[]): Promise<boolean>              // the record an older build reads
+mirrorCurrentSpace(): Promise<boolean>                                       // rewrite it from the open space
+saveSpaceNotes(spaceId: string, doc: { notes: Note[]; folders: string[] }): Promise<void>  // both, one transaction
 cleanSpaceName(raw: unknown): string
 MAX_SPACE_NAME = 60
 ```
@@ -181,13 +184,35 @@ writes nothing).
 1. The index is written first, so a retry reuses the same space id instead of making a second space.
 2. The legacy `workspace` record is copied **verbatim** into `workspace:<id>`, read back, and compared
    by deep equality (object key order does not matter).
-3. Only then is the legacy key deleted.
+3. Only then is the legacy record rewritten as the mirror an older build reads (§7a), marked
+   `mirror: true`. It is never deleted.
 4. A record under a `workspace:*` key the index does not list becomes a space named "Recovered" with
    its notes intact. It is never hidden.
 5. A copy that cannot be proven leaves the legacy key exactly where it is, reports a failed migration,
    and the next start tries again. Nothing is ever deleted that could not be proved copied.
 6. Two copies that disagree (an existing space record and a different legacy notebook) stop the
    migration and leave both: neither is provably the newer one.
+
+### 7a. The mirror an older build reads
+
+A build without spaces reads the legacy `workspace` record and nothing else. Deleting it once the notebook
+was safely in a space left that build opening on an empty page while every note sat under a key it never
+looks at, which is indistinguishable from losing them. So the record is kept as a **mirror of the space
+that is open**, and rewritten when that space or its notes change:
+
+- `writeMirror(notes, folders)` writes it, marked `mirror: true`; `mirrorCurrentSpace()` rewrites it from
+  the space the pointer names; `saveSpaceNotes(spaceId, { notes, folders })` writes the space record and
+  the mirror in one transaction, which is what a surface saving notes should call instead of writing the
+  space record itself.
+- One space only, the current one. A copy of every space would be a second notebook that can diverge.
+- The migration rewrites it, `switchSpace` rewrites it, a delete that moves the pointer rewrites it, and a
+  start with no mirror writes one. All of them are best effort: a failure here never fails the save, the
+  switch or the start.
+- The marker is what keeps it safe. A record **without** it is a notebook an older build wrote, and the
+  migration treats it exactly as before. If an older build writes the mirror, the marker is gone, and a
+  start that finds that record different from the space it came from refuses rather than picking one. Both
+  copies stay on the device.
+- Cost: every save of the notebook writes its bytes twice, in one transaction. Nothing else doubles.
 
 The migration does not rewrite note content. It does not touch attachment bytes. It does not apply
 the 5,000-note warning limit; a notebook with 5,001 notes migrates with 5,001 notes.
@@ -247,9 +272,9 @@ Restore rules (`restoreSpacesBackup(parsed, { now, targetSpaceId })` in `lib/res
 - **A permanent purge of a deleted space is not built.** Delete is soft; the record and its notes stay.
 - **Moving a note between spaces is not built.** It is a copy-and-delete across two records with its
   own questions about links and revisions.
-- **A downgrade to a build without spaces shows an empty notebook.** The old build reads only
-  `workspace`, which the migration deletes. The data is intact under `workspace:<id>` and a newer build
-  finds it again. This belongs in the release note; a mirror record is a second copy that can diverge.
+- **The downgrade mirror is one space, and an older build's writes are not merged.** See §7a. An older
+  build sees the current space and not the others, and if it writes the record the marker is gone, so a
+  later start that finds it different refuses instead of choosing. Neither copy is ever discarded.
 - **Nothing here is wired into a surface yet.** `components/App.tsx` still reads and writes the legacy
   key, so a device running this build alone never runs the migration. The surface change (read and
   write through `workspaceKey`, call `ensureSpaces` before the first read, call the operations above)
