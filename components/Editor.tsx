@@ -506,6 +506,34 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     setOutline(false);
   };
 
+  // The island's height is measured rather than assumed, because the foot clearance is derived from it
+  // (`--island-h` in globals.css): the menu strips sit in the column above the island, and a clearance
+  // shorter than the island put their lower rows under it, where the island took the pointer instead of
+  // the row. Measuring the island's own box keeps that clearance right whenever the bar changes height.
+  const islandRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = islandRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    // The stylesheet's own value is the floor: the island is only ever measured as taller, never shorter,
+    // so the space the note reserves is the taller of the two states and does not shrink in read mode.
+    let measured = parseFloat(getComputedStyle(root).getPropertyValue("--island-h")) || 0;
+    const measure = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > measured) {
+        measured = h;
+        root.style.setProperty("--island-h", `${h}px`);
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--island-h");
+    };
+  }, []);
+
   return (
     <div className="relative flex h-full flex-col bg-panel">
       {/* The header is the title and the meta line, and nothing else: every control lives on the island at
@@ -743,7 +771,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           panel fill, the island shadow and a hairline - and the menu opens upward because the island is at
           the foot of the screen. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[max(var(--gap-4),env(safe-area-inset-bottom))] z-20 flex justify-center px-[var(--gap-3)]">
-        <div className={`pointer-events-auto flex w-fit max-w-full flex-col border border-line bg-panel p-1.5 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "edit" ? "rounded-[var(--radius-island)]" : "rounded-full"}`}>
+        <div ref={islandRef} className={`pointer-events-auto flex w-fit max-w-full flex-col border border-line bg-panel p-1.5 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "edit" ? "rounded-[var(--radius-island)]" : "rounded-full"}`}>
           {/* The writing tools live on the island itself, in the modes where someone is writing. There is
               one bar, not two: anything useful while writing is here, and nothing is left behind in a second
               surface. They wrap rather than scroll, because a horizontal scroller hides tools with no sign
