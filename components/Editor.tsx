@@ -668,8 +668,22 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           </div>
         )}
         <div
+          ref={readRef}
           className="prose-md min-h-0 flex-1 overflow-auto p-4 pb-[var(--island-clearance)] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
           onClick={(e) => {
+            // A task box is the one click in a rendered note that writes to the note. The renderer put the
+            // offset of the box's own marker on it (`data-task`), and the note is what changes: the box is
+            // redrawn from the new text. The DOM box is not allowed to flip first, because a toggle that
+            // refuses - a frame behind the text, a marker that is not a task - would otherwise leave a tick
+            // on screen the note never took.
+            const box = (e.target as HTMLElement).closest?.("input[data-task]");
+            if (box) {
+              e.preventDefault();
+              const at = Number(box.getAttribute("data-task"));
+              const next = Number.isFinite(at) ? toggleTaskAt(note.content, at) : null;
+              if (next !== null) onChange({ content: next });
+              return;
+            }
             const el = (e.target as HTMLElement).closest("[data-wiki]");
             const w = el?.getAttribute("data-wiki");
             if (w) { e.preventDefault(); onOpenTitle(w); }
