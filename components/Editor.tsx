@@ -654,7 +654,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             className="min-h-0 flex-1 resize-none bg-transparent p-4 pb-[var(--island-clearance)] font-mono text-[15px] leading-7 outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0"
           />
           {slash && slashList.length > 0 && (
-            <div className="max-h-56 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
+            <div className="mb-[var(--island-clearance)] max-h-56 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
               {slashList.map((item, i) => (
                 <button
                   key={item.id}
@@ -676,7 +676,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
             // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
             // cursor is on, so it reports a state that exists.
-            <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
+            <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="mb-[var(--island-clearance)] flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
               {suggestions.map((s, i) => (
                 <button
                   key={s.key}
