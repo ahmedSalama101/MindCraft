@@ -198,19 +198,6 @@ function NumberGlyph() {
   );
 }
 
-/** Share: an arrow leaving a tray, in the same 20 box and the same single stroke as the rest of the
- *  family - not a rounded square with a plus, which is what it replaced. */
-function ShareGlyph() {
-  return (
-    <Glyph>
-      <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
-        <path d="M10 2.9v9.3M6.7 6.2 10 2.9l3.3 3.3" {...STROKE} />
-        <path d="M5.3 9.7H3.7v7.4h12.6V9.7h-1.6" {...STROKE} />
-      </svg>
-    </Glyph>
-  );
-}
-
 /** A letter, drawn as a letter: bold, italic and headings are read as letters everywhere. It sits in the
  *  same 20x20 box as the drawn marks so the row has one optical line. */
 function LetterGlyph({ children, nudge = 0 }: { children: React.ReactNode; nudge?: number }) {
@@ -225,7 +212,7 @@ function LetterGlyph({ children, nudge = 0 }: { children: React.ReactNode; nudge
  *  type on every render instead of a new one. */
 function Btn({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) {
   return (
-    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex h-11 min-w-0 items-center justify-center rounded-md px-0.5 text-sm text-ink active:bg-line">{children}</button>
+    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-sm text-ink active:bg-line">{children}</button>
   );
 }
 
@@ -413,15 +400,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     syncTitleFromHeading(content);
     if (caret !== undefined) pendingSelection.current = { start: caret, end: caretEnd ?? caret };
   };
-  // Share is a sheet, not a second row of icons: the row stays seven. A link to a note would need a
-  // route that opens a note by id and this app has none, so the sheet carries the note's text and its
-  // .md file, and the phone's own share sheet only where the browser has one.
-  const [share, setShare] = useState(false);
+  // Copying the note as Markdown lives in the More menu, which is the one place a note's own actions
+  // live: a second button for it on the row offered the same two things the menu already had.
   const [copied, setCopied] = useState(false);
-  const [canShare, setCanShare] = useState(false);
-  useEffect(() => {
-    setCanShare(typeof navigator !== "undefined" && typeof navigator.share === "function");
-  }, []);
   const copyMarkdown = async () => {
     try {
       await navigator.clipboard.writeText(note.content);
@@ -431,11 +412,6 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       setCopied(false);
     }
   };
-  const nativeShare = () => {
-    if (typeof navigator === "undefined" || typeof navigator.share !== "function") return;
-    navigator.share({ title: note.title, text: note.content }).catch(() => {});
-  };
-
   const insert = (left: string, right = "", placeholder = "") => {
     const el = ta.current!; const s = el.selectionStart, e = el.selectionEnd;
     const mid = note.content.slice(s, e) || placeholder;
@@ -685,7 +661,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // arrows move a selection the reader never hears. `aria-controls` names the list being driven.
             aria-activedescendant={linkOpen ? linkOptionId(linkCursor) : undefined}
             aria-controls={linkOpen ? linkMenuId : undefined}
-            className={`${stripOpen ? "" : "mb-[var(--island-clearance)]"} min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
+            className={`${stripOpen ? "" : "mb-[var(--island-clearance)]"} min-h-0 flex-1 resize-none bg-transparent p-4 text-[length:var(--text-body-lg)] leading-[var(--leading-reading)] outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
           />
           {slash && slashList.length > 0 && (
             <div className="mb-[var(--island-clearance)] max-h-56 shrink-0 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
@@ -777,17 +753,17 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           panel fill, the island shadow and a hairline - and the menu opens upward because the island is at
           the foot of the screen. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[max(var(--gap-4),env(safe-area-inset-bottom))] z-20 flex justify-center px-[var(--gap-3)]">
-        <div ref={islandRef} className={`pointer-events-auto flex w-fit max-w-full flex-col border border-line bg-panel p-1.5 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "edit" ? "rounded-[var(--radius-island)]" : "rounded-full"}`}>
+        <div ref={islandRef} className={`pointer-events-auto flex max-w-full flex-col border border-line bg-panel p-1 shadow-[var(--shadow-island)] transition-[border-radius] duration-[var(--motion-standard)] ease-[var(--ease)] ${mode === "edit" ? "w-fit rounded-[var(--radius-island)]" : "w-[var(--island-w)] rounded-full"}`}>
           {/* The writing tools live on the island itself, in the modes where someone is writing. There is
               one bar, not two: anything useful while writing is here, and nothing is left behind in a second
               surface. They wrap rather than scroll, because a horizontal scroller hides tools with no sign
               that anything is hidden. */}
           {mode === "edit" && (
-            <div role="toolbar" aria-label="Formatting" className="island-tools mb-1.5 flex flex-col gap-0.5 border-b border-line pb-1.5">
+            <div role="toolbar" aria-label="Formatting" className="island-tools mb-1 flex flex-col gap-1 border-b border-line pb-1">
               {/* Two rows of seven, one per group: the text first, the blocks under it, a hairline between
-                  them. Seven fits at 390 wide with a 44px touch target and a 2px gap, so the island stays two
+                  them. Seven fits at 390 wide with a 44px touch target and a 4px gap, so the island stays two
                   rows tall and no row is left half empty. */}
-              <div className="grid grid-cols-7 items-center gap-0.5">
+              <div className="grid grid-cols-7 items-center gap-1">
                 <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><LetterGlyph>B</LetterGlyph></Btn>
                 <Btn label="Italic" onClick={() => insert("*", "*", "italic")}>
                   {/* A slanted stem between two serifs. A bare slanted I at this size is a slash. */}
@@ -805,8 +781,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 <Btn label="Math" onClick={() => insert("$", "$", "x")}><MathGlyph /></Btn>
                 <Btn label="Image" onClick={() => insert("![", "](url)", "alt")}><ImageGlyph /></Btn>
               </div>
-              <div aria-hidden="true" className="mx-auto h-px w-[92%] bg-line" />
-              <div className="grid grid-cols-7 items-center gap-0.5">
+              <div aria-hidden="true" className="h-px w-full bg-line" />
+              <div className="grid grid-cols-7 items-center gap-1">
                 <Btn label="Heading 1" onClick={() => linePrefix("# ")}><LetterGlyph>H1</LetterGlyph></Btn>
                 <Btn label="Heading 2" onClick={() => linePrefix("## ")}><LetterGlyph>H2</LetterGlyph></Btn>
                 <Btn label="Heading 3" onClick={() => linePrefix("### ")}><LetterGlyph>H3</LetterGlyph></Btn>
@@ -817,30 +793,23 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
               </div>
             </div>
           )}
-          {share && (
-            <div role="dialog" aria-label="Share note" className="mb-1.5 flex flex-col gap-0.5 border-b border-line pb-1.5">
-              <button onClick={copyMarkdown} className={MENUITEM}>{copied ? "Copied" : "Copy as Markdown"}</button>
-              <button onClick={() => { download(); setShare(false); }} className={MENUITEM}>Export .md</button>
-              {canShare && <button onClick={nativeShare} className={MENUITEM}>Share…</button>}
-            </div>
-          )}
           <div className="flex items-center justify-between gap-[var(--gap-1)]">
             <button onClick={onBack} aria-label="Back to notes" className={NAVBTN}><BackIcon size={20} /></button>
             {/* Undo is beside Back and only exists when there is something to undo, so it can never sit
                 there dead. It is a writing action, so it holds a slot on the writing row only: the seven
                 slots on the reading row are the reading set, and nine controls in one row is what
                 pushed Read off the edge of a 390 screen. */}
-            {mode === "edit" && onUndo && <button onClick={onUndo} aria-label="Undo last change" className={NAVBTN}>↶</button>}
+            {/* The slot is held either way: Undo appears on the first keystroke, and a row that gains a
+                control mid-typing would shove every other one along with it. An empty, non-interactive
+                span is a reserved place, not a dead button. */}
+            {mode === "edit" && (onUndo
+              ? <button onClick={onUndo} aria-label="Undo last change" className={NAVBTN}>↶</button>
+              : <span aria-hidden="true" className="h-11 w-11 shrink-0" />)}
             <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`${NAVBTN} ${outline ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
-            {/* Share is a reading action; in write mode its slot goes to the writing set, so the row
-                stays one row at 390 in both modes. */}
-            {mode === "read" && (
-              <button onClick={() => { setShare(!share); setMenu(false); }} aria-label="Share note" aria-expanded={share} className={`${NAVBTN} ${share ? ONSTATE : "text-dim"}`}><ShareGlyph /></button>
-            )}
             <button onClick={() => setAi(true)} aria-label="AI assist" className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
             <button onClick={() => setMode(mode === "edit" ? "read" : "edit")} className="flex h-11 shrink-0 items-center rounded-full bg-accent px-[var(--gap-3)] text-sm font-semibold text-[rgb(var(--on-accent))] active:opacity-90">{mode === "edit" ? "Read" : "Edit"}</button>
             <div className="relative shrink-0">
-              <button onClick={() => { setMenu(!menu); setShare(false); }} aria-label="More actions" aria-expanded={menu} className={`${NAVBTN} ${menu ? ONSTATE : "text-dim"}`}><MoreIcon size={18} /></button>
+              <button onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu} className={`${NAVBTN} ${menu ? ONSTATE : "text-dim"}`}><MoreIcon size={18} /></button>
               {menu && (
                 <div className="absolute bottom-[calc(100%+var(--gap-2))] end-0 z-30 w-60 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
                   {/* Read mode carries note management only. Nothing here inserts Markdown or edits the
