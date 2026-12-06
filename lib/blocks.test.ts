@@ -188,10 +188,33 @@ describe("the budgets are checked before the work they bound", () => {
     expect(blocks.map((b) => text.slice(b.start, b.end)).join("")).toBe(text);
   });
 
-  it("the line and bracket budgets refuse at their measured limits", () => {
-    expect(blocksOf("line\n".repeat(MAX_LINES))[0].kind).not.toBe(UNSPLIT);
-    expect(blocksOf("line\n".repeat(MAX_LINES + 1))[0].kind).toBe(UNSPLIT);
-    expect(blocksOf("[".repeat(MAX_BRACKETS) + "x")[0].kind).not.toBe(UNSPLIT);
-    expect(blocksOf("[".repeat(MAX_BRACKETS + 1) + "x")[0].kind).toBe(UNSPLIT);
+  it("the line budget allows one under and refuses one over, quickly", () => {
+    const allowed = blocksOf("line\n".repeat(MAX_LINES));
+    expect(allowed.some((b) => b.kind === UNSPLIT)).toBe(false);
+    expect(allowed.length).toBeGreaterThan(1);
+    const started = performance.now();
+    const refused = blocksOf("line\n".repeat(MAX_LINES + 1));
+    expect(refused).toHaveLength(1);
+    expect(refused[0].kind).toBe(UNSPLIT);
+    expect(performance.now() - started).toBeLessThan(20);
+  });
+
+  it("the bracket budget allows one under and refuses one over, quickly", () => {
+    expect(blocksOf("[".repeat(MAX_BRACKETS) + "x").some((b) => b.kind === UNSPLIT)).toBe(false);
+    const started = performance.now();
+    const refused = blocksOf("[".repeat(MAX_BRACKETS + 1) + "x");
+    expect(refused).toHaveLength(1);
+    expect(refused[0].kind).toBe(UNSPLIT);
+    expect(performance.now() - started).toBeLessThan(20);
+  });
+
+  it("a 1,200-line note and a note with 500 wiki links both keep their blocks", () => {
+    // The two notes the review said a cap of 1,000 would have silently dropped: an ordinary long document,
+    // and an index note full of wiki links, which is the idiom this app is for.
+    expect(blocksOf("line\n".repeat(1_200)).some((b) => b.kind === UNSPLIT)).toBe(false);
+    const index = Array.from({ length: 500 }, (_, i) => `- [[Note ${i}]]`).join("\n");
+    const blocks = blocksOf(index);
+    expect(blocks.some((b) => b.kind === UNSPLIT)).toBe(false);
+    expect(blocks.map((b) => index.slice(b.start, b.end)).join("")).toBe(index);
   });
 });

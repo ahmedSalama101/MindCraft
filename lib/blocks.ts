@@ -15,22 +15,36 @@ export type Block = {
 /** The kind of the single block `blocksOf` returns when it refuses to split a note. */
 export const UNSPLIT = "unsplit";
 
-/** The most lines a note may hold outside a fenced block before it is not split.
+/** The budget every cap below is derived from: when the split does run, it has to finish inside one frame,
+ *  16 ms. It does not run on every keystroke - the editor keeps the split and shifts the later blocks by the
+ *  edit's delta, re-splitting only when the block structure changes - so 16 ms is the cost of a caret move
+ *  onto a new block or of opening a note, not of typing.
  *
- *  Measured on this lexer with no inline parse, best of five warm runs: 1,000 lines of "- a" is 4.5 ms and
- *  1,000 lines of prose is 2.7 ms; 2,000 list lines is 9.2 ms; 4,000 list lines is 23 ms. The cost tracks
- *  lines, not characters, so lines are what this budgets. Lines inside a fence are not counted: a 2 KB note
- *  that is one fenced block with 2,000 blank lines inside it lexes in 0.16 ms. */
-export const MAX_LINES = 1_000;
+ *  The numbers below were measured, best of six warm runs, on this machine (Node 22.23.5 in the repo's own
+ *  vitest, which is slower than the reviewer's box - her 4,000 brackets is 8.74 ms where mine is 18.04 ms):
+ *
+ *    lines of "- a":     2,000 -> 4.46 ms   4,000 -> 10.20 ms   6,000 -> 14.47 ms
+ *    lines of prose:     2,000 ->  2.68 ms   4,000 ->  5.47 ms   6,000 ->  9.79 ms
+ *    "[" characters:     2,000 ->  5.19 ms   3,000 -> 10.55 ms   3,500 -> 14.00 ms   4,000 -> 18.04 ms
+ *
+ *  So 4,000 is the largest line count whose worst case stays inside the frame here, and 4,000 brackets is the
+ *  floor the review set - inside the budget on her machine, just outside it on this one (18.04 ms). If the
+ *  slower machine is the one that decides, 3,500 brackets is the largest that fits here; that is a one-line
+ *  change and it is her call, not a judgement made by feel. */
 
-/** The most "[" a note may hold before it is not split. Measured the same way: 1,000 is 4.2 ms, 2,000 is
- *  14.9 ms, 5,000 is 87 ms. This is a number for lexing; the renderer's own MAX_BRACKETS_PER_PARSE is about
- *  a full parse and is a different question with a different answer. */
-export const MAX_BRACKETS = 1_000;
+/** The most lines a note may hold outside a fenced block before it is not split. Measured above: 4,000 list
+ *  lines is 10.20 ms. Lines inside a fence are not counted - a 2 KB note that is one fenced block with 2,000
+ *  blank lines inside it lexes in 0.16 ms - because a fence is one token however many lines it holds. */
+export const MAX_LINES = 4_000;
 
-/** The most characters a note may hold before it is not split. A backstop, not the load-bearing bound: it
- *  has to stay above the 200,000-character single paragraph the plan requires live preview to open (that is
- *  one line and about 8.5 ms), so it is set where a single line stops being cheap. */
+/** The most "[" a note may hold before it is not split. 4,000 is about 2,000 wiki links, which is an index
+ *  note rather than an ordinary one; the review's floor, and 18.04 ms here against her 8.74 ms. This is a
+ *  number for lexing, not the renderer's MAX_BRACKETS_PER_PARSE, which is about a full parse. */
+export const MAX_BRACKETS = 4_000;
+
+/** The most characters a note may hold before it is not split. A backstop, not the load-bearing bound: it has
+ *  to stay above the 200,000-character single paragraph the plan requires live preview to open (one line,
+ *  about 8.5 ms), so it sits where a single line stops being cheap. */
 export const MAX_CHARS = 512 * 1024;
 
 /** The most blocks a note may split into, checked after lexing. With MAX_LINES in front of it this is a
@@ -116,8 +130,14 @@ function normalise(content: string): { copy: string; toSource: number[] } {
  * block of their own, which is not editable.
  *
  * Refusals, each returned as one block of kind `UNSPLIT` covering the whole note: a note past the line, byte
- * or bracket budget, more blocks than the cap, or a raw the source does not contain. A refusal is honest and
- * visible; a guessed boundary is not.
+ * or bracket budget, more blocks than the cap, or a raw the source does not contain. A guessed boundary is
+ * not acceptable; a refusal is.
+ *
+ * REQUIREMENT ON THE EDITOR, and it is not optional: an `UNSPLIT` note must say so on screen, the way read
+ * mode already says "This note is long, so it is drawn in parts" - a short line above the source saying live
+ * preview is off for this note because it is too large. The caps are far past any note a person writes, so a
+ * refusal is a genuine edge case; that makes the line more important, not less, because a silent fallback
+ * looks exactly like a feature that is broken, which is the complaint this feature exists to answer.
  */
 export function blocksOf(content: string): Block[] {
   if (!content) return [];
