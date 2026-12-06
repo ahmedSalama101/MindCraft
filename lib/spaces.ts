@@ -575,7 +575,10 @@ export async function switchSpace(id: string): Promise<SwitchSpaceResult> {
   if (loaded.status !== "loaded") return loaded;
   const remembered = await rememberSpace(id);
   // The mirror follows the space that is open, so an older build opens on the notebook the person is
-  // looking at rather than on the one they left.
+  // looking at rather than on the one they left. A mirror still waiting to be written belongs to the space
+  // being left, so it is dropped: it would otherwise land ten seconds later, over the notebook that is now
+  // open.
+  cancelMirror();
   await writeMirror(loaded.notes, loaded.folders);
   return { ...loaded, status: "switched", remembered };
 }
@@ -633,6 +636,7 @@ export async function writeMirror(notes: Note[], folders: string[]): Promise<boo
 /** Rewrites the mirror from the space that is open. False when there is nothing to mirror or the write
  *  failed; both are harmless, and the next start tries again. */
 export async function mirrorCurrentSpace(): Promise<boolean> {
+  cancelMirror();
   try {
     const index = await indexNow();
     const id = await currentSpaceOf(index);
@@ -644,12 +648,75 @@ export async function mirrorCurrentSpace(): Promise<boolean> {
   }
 }
 
-/** Writes a space's notebook and the mirror in one transaction. A surface saving notes calls this instead
- *  of writing the space record itself, so a save cannot leave an older build reading the notebook as it
- *  was before the save. */
-export async function saveSpaceNotes(spaceId: string, doc: { notes: Note[]; folders: string[] }): Promise<void> {
-  await putRecords([
-    { store: DOCS, key: workspaceKey(spaceId), value: doc },
-    { store: DOCS, key: WORKSPACE_KEY, value: { notes: doc.notes, folders: doc.folders, mirror: true } },
-  ]);
+/** How long after the last save the mirror is written. Ten seconds is long enough that a burst of typing
+ *  writes it once, and short enough that a crash or a closed tab loses at most the last few seconds of a
+ *  downgrade view - which is a view an older build reads, not the notes themselves. */
+export const MIRROR_DELAY_MS = 10_000;
+
+/** The mirror waiting to be written, and its clock. Module state on purpose: the debounce is per device,
+ *  not per space, and the surface saves from one place. */
+let mirrorTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingMirror: { notes: Note[]; folders: string[] } | null = null;
+
+/** Drops a mirror that has not been written yet, without writing it. Used when the open space changes: the
+ *  pending document belongs to the space being left, and writing it later would put that notebook over the
+ *  one that is open now. */
+export function cancelMirror(): void {
+  if (mirrorTimer !== null) {
+    clearTimeout(mirrorTimer);
+    mirrorTimer = null;
+  }
+  pendingMirror = null;
+}
+
+/** Writes the pending mirror now, if there is one. The timer calls this, and so does the surface on
+ *  `pagehide` and on `visibilitychange` to hidden: a tab closed inside the ten seconds still leaves an
+ *  older build the notebook it had. Returns false when there was nothing pending or the write failed. */
+export async function flushMirror(): Promise<boolean> {
+  if (mirrorTimer !== null) {
+    clearTimeout(mirrorTimer);
+    mirrorTimer = null;
+  }
+  const doc = pendingMirror;
+  pendingMirror = null;
+  if (doc === null) return false;
+  return await writeMirror(doc.notes, doc.folders);
+}
+
+/** Saves a space's notebook. The record is written now; the mirror an older build reads is written ten
+ *  seconds after the last save, or immediately by `flushMirror` when the page is going away. Writing both
+ *  on every save doubled the bytes of a notebook write, which at a few thousand notes is megabytes per
+ *  keystroke burst for a view only an older build ever reads. */
+export async function saveSpaceNotes(
+  spaceId: string,
+  doc: { notes: Note[]; folders: string[] },
+  delayMs: number = MIRROR_DELAY_MS,
+): Promise<void> {
+  await putRecords([{ store: DOCS, key: workspaceKey(spaceId), value: doc }]);
+  pendingMirror = { notes: doc.notes, folders: doc.folders };
+  if (mirrorTimer !== null) clearTimeout(mirrorTimer);
+  mirrorTimer = setTimeout(() => {
+    mirrorTimer = null;
+    void flushMirror();
+  }, delayMs);
+}
+
+/** Installs the two listeners that flush the mirror when the page goes away: `pagehide` on the window and
+ *  `visibilitychange` on the document when it turns hidden. Returns the function that removes them. A
+ *  surface calls this once and forgets about it; a target can be passed for a test. */
+export function mirrorOnHide(hosts: { win?: EventTarget; doc?: (EventTarget & { visibilityState?: string }) | null } = {}): () => void {
+  const win = hosts.win ?? (typeof window !== "undefined" ? window : undefined);
+  const doc = hosts.doc === undefined ? (typeof document !== "undefined" ? document : undefined) : hosts.doc;
+  const onHide = () => {
+    void flushMirror();
+  };
+  const onVisibility = () => {
+    if (doc?.visibilityState === "hidden") void flushMirror();
+  };
+  win?.addEventListener("pagehide", onHide);
+  doc?.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    win?.removeEventListener("pagehide", onHide);
+    doc?.removeEventListener("visibilitychange", onVisibility);
+  };
 }

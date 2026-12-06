@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DOCS, SPACES_KEY, WORKSPACE_KEY, clearDocs, docKeys, readDoc, setStoreUnreadable, writeDoc } from "./store";
 import type { Workspace } from "./store";
 import {
@@ -22,6 +22,10 @@ import {
   restoreSpace,
   switchSpace,
   validateSpaces,
+  MIRROR_DELAY_MS,
+  cancelMirror,
+  mirrorCurrentSpace,
+  mirrorOnHide,
   saveSpaceNotes,
   workspaceKey,
   writeMirror,
@@ -47,10 +51,18 @@ const legacyNotebook = (): Workspace => ({
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 beforeEach(async () => {
+  cancelMirror();
   setStoreUnreadable(false);
   await clearDocs();
   await resetSettings();
 });
+
+afterEach(() => {
+  cancelMirror();
+});
+
+/** Real timers, short delays: fake timers stop the storage layer's own scheduling and every await hangs. */
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("a device that has never had spaces", () => {
   it("moves the notebook into the default space and keeps the old record as its mirror", async () => {
@@ -765,14 +777,100 @@ describe("the mirror an older build reads", () => {
     expect((await readDoc<Workspace>(WORKSPACE_KEY))?.notes.map((n) => n.title)).toEqual(["Home only"]);
   });
 
-  it("is written by a save in the same transaction as the space record", async () => {
-    // One write, two records: a save cannot leave an older build reading the notebook as it was before it.
+  it("is written ten seconds after the last save, not on every save", async () => {
+    // A notebook of a few thousand notes is megabytes; writing it twice on every keystroke burst is a cost
+    // paid on every save for a view only an older build reads. The record is written now, the mirror after
+    // the burst.
     const home = await started();
     const next = [noteIn("note0005", "Saved", "saved body")];
-    await saveSpaceNotes(home.id, { notes: next, folders: ["Work"] });
+    await saveSpaceNotes(home.id, { notes: next, folders: ["Work"] }, 25);
 
     expect(await readDoc<Workspace>(workspaceKey(home.id))).toEqual({ notes: next, folders: ["Work"] });
+    expect(await readDoc<MirrorRecord>(WORKSPACE_KEY), "nothing is written to the mirror on the save itself").toBeNull();
+
+    await wait(120);
     expect(await readDoc<MirrorRecord>(WORKSPACE_KEY)).toEqual({ notes: next, folders: ["Work"], mirror: true });
+  });
+
+  it("restarts its clock on a second save, so a burst writes the mirror once and with the last text", async () => {
+    const home = await started();
+    await saveSpaceNotes(home.id, { notes: [noteIn("note0005", "First save", "one")], folders: [] }, 80);
+    await wait(30);
+    await saveSpaceNotes(home.id, { notes: [noteIn("note0005", "Second save", "two")], folders: [] }, 80);
+
+    await wait(60);
+    expect(await readDoc<MirrorRecord>(WORKSPACE_KEY), "the first save's clock does not write a stale notebook").toBeNull();
+
+    await wait(120);
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.notes.map((n) => n.title)).toEqual(["Second save"]);
+  });
+
+  it("is written now on pagehide, so a tab closed inside the ten seconds leaves the notebook behind", async () => {
+    const home = await started();
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    const uninstall = mirrorOnHide({ win, doc });
+    await saveSpaceNotes(home.id, { notes: [noteIn("note0005", "Saved", "body")], folders: [] }, 5_000);
+
+    win.dispatchEvent(new Event("pagehide"));
+    await wait(50);
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.notes.map((n) => n.title)).toEqual(["Saved"]);
+
+    // The pending timer is gone with it: nothing is written twice, and the wait does not resurrect it.
+    await wait(80);
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.notes.map((n) => n.title)).toEqual(["Saved"]);
+    uninstall();
+  });
+
+  it("is written when the page turns hidden, and not when it comes back", async () => {
+    const home = await started();
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { visibilityState: "hidden" });
+    const uninstall = mirrorOnHide({ win, doc });
+    await saveSpaceNotes(home.id, { notes: [noteIn("note0005", "Saved", "body")], folders: [] }, 5_000);
+
+    doc.visibilityState = "visible";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    await wait(50);
+    expect(await readDoc<MirrorRecord>(WORKSPACE_KEY), "becoming visible is not a reason to write").toBeNull();
+
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    await wait(50);
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.notes.map((n) => n.title)).toEqual(["Saved"]);
+    uninstall();
+  });
+
+  it("drops a mirror that belongs to the space being left, instead of writing it over the new one", async () => {
+    // A save schedules a write for the space that was open. Switching before it fires must not put that
+    // notebook over the mirror of the space the person is now looking at.
+    const home = await started();
+    const made = await createSpace("Work");
+    if (made.status !== "created") throw new Error("the space was not made");
+    await store(home.id, [noteIn("home0001", "Home only", "home")]);
+    await store(made.space.id, [noteIn("work0001", "Work only", "work")]);
+
+    await saveSpaceNotes(home.id, { notes: [noteIn("home0001", "Home only", "edited")], folders: [] }, 40);
+    await switchSpace(made.space.id);
+    await wait(120);
+
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.notes.map((n) => n.title)).toEqual(["Work only"]);
+  });
+
+  it("is left alone by a start that finds one, even if it is a little behind", async () => {
+    // The documented behaviour: a start does not compare the mirror with the notebook, because comparing
+    // means reading the whole notebook on every boot. A mirror up to one debounce behind stays behind until
+    // the next save's debounce, a switch or a pagehide brings it forward.
+    const home = await started();
+    await writeMirror([noteIn("note0001", "Old mirror", "old")], []);
+    await store(home.id, [noteIn("note0002", "Newer notebook", "new")]);
+
+    const result = await ensureSpaces();
+    expect(result.status).toBe("ready");
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.notes.map((n) => n.title), "the boot does not rewrite it").toEqual(["Old mirror"]);
+
+    await mirrorCurrentSpace();
+    expect((await readDoc<MirrorRecord>(WORKSPACE_KEY))?.notes.map((n) => n.title)).toEqual(["Newer notebook"]);
   });
 
   it("is never migrated again, so a start cannot turn the mirror into a second space", async () => {

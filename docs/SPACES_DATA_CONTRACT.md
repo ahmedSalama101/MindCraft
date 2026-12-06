@@ -109,7 +109,10 @@ currentSpaceOf(index: SpacesIndex): Promise<string>   // the remembered id, reso
 rememberSpace(id: string): Promise<boolean>           // never throws; false means it was not saved
 writeMirror(notes: Note[], folders: string[]): Promise<boolean>              // the record an older build reads
 mirrorCurrentSpace(): Promise<boolean>                                       // rewrite it from the open space
-saveSpaceNotes(spaceId: string, doc: { notes: Note[]; folders: string[] }): Promise<void>  // both, one transaction
+saveSpaceNotes(spaceId, doc, delayMs?): Promise<void>                        // the record now, the mirror after the delay
+flushMirror(): Promise<boolean>                                              // write a pending mirror now
+cancelMirror(): void                                                         // drop a pending one
+mirrorOnHide(hosts?): () => void                                             // pagehide + visibilitychange listeners
 cleanSpaceName(raw: unknown): string
 MAX_SPACE_NAME = 60
 ```
@@ -200,19 +203,29 @@ was safely in a space left that build opening on an empty page while every note 
 looks at, which is indistinguishable from losing them. So the record is kept as a **mirror of the space
 that is open**, and rewritten when that space or its notes change:
 
-- `writeMirror(notes, folders)` writes it, marked `mirror: true`; `mirrorCurrentSpace()` rewrites it from
-  the space the pointer names; `saveSpaceNotes(spaceId, { notes, folders })` writes the space record and
-  the mirror in one transaction, which is what a surface saving notes should call instead of writing the
-  space record itself.
+- `writeMirror(notes, folders)` writes it, marked `mirror: true`, and `mirrorCurrentSpace()` rewrites it
+  from the space the pointer names.
+- `saveSpaceNotes(spaceId, { notes, folders })` is what a surface calls instead of writing the space
+  record itself. It writes the record now and schedules the mirror for `MIRROR_DELAY_MS` (10s) after the
+  last save, so a burst of typing writes the mirror once. `flushMirror()` writes a pending mirror
+  immediately, and `mirrorOnHide()` installs the two listeners that call it: `pagehide` on the window and
+  `visibilitychange` on the document when it turns hidden. `cancelMirror()` drops a pending mirror without
+  writing it, which is what a switch does: the pending document belongs to the space being left.
 - One space only, the current one. A copy of every space would be a second notebook that can diverge.
-- The migration rewrites it, `switchSpace` rewrites it, a delete that moves the pointer rewrites it, and a
-  start with no mirror writes one. All of them are best effort: a failure here never fails the save, the
-  switch or the start.
+- It is written at four moments: a switch, a delete that moves the pointer, `pagehide` or a turn to
+  hidden, and ten seconds after the last save. Plus a start that finds no mirror at all writes one. All of
+  them are best effort: a failure here never fails the save, the switch or the start.
+- **A start that finds a mirror leaves it alone, even if it is a little behind.** Comparing would mean
+  reading the whole notebook on every boot. So a device that crashed inside the ten seconds opens on a
+  mirror up to one debounce old until the next save, switch or pagehide brings it forward. That window is
+  the price of not paying for the mirror on every save.
 - The marker is what keeps it safe. A record **without** it is a notebook an older build wrote, and the
   migration treats it exactly as before. If an older build writes the mirror, the marker is gone, and a
   start that finds that record different from the space it came from refuses rather than picking one. Both
   copies stay on the device.
-- Cost: every save of the notebook writes its bytes twice, in one transaction. Nothing else doubles.
+- Cost: one extra write of the notebook per idle period rather than per save. At 500 notes of about
+  1.5 KB the mirror is ~745 KB, written once after a burst instead of on every save; at 2,000 notes ~3 MB.
+  A tab closed inside the ten seconds costs at most those ten seconds in the downgrade view, never a note.
 
 The migration does not rewrite note content. It does not touch attachment bytes. It does not apply
 the 5,000-note warning limit; a notebook with 5,001 notes migrates with 5,001 notes.
