@@ -85,6 +85,8 @@ test.describe("notes", () => {
 
     const body = await openNote(page, title);
     await body.fill(second);
+    // Read mode always exposes the title header; edit mode delegates a matching H1 to the body.
+    await page.getByRole("button", { name: "Read", exact: true }).click();
     const titleField = page.getByLabel("Note title");
     await titleField.fill(renamed);
     await titleField.press("Enter");
