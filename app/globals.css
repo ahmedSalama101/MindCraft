@@ -320,6 +320,13 @@ body :focus-visible {
 .prose-md h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -.02em; margin: 1.4rem 0 .6rem; }
 .prose-md h2 { font-size: 1.22rem; font-weight: 650; letter-spacing: -.012em; margin: 1.2rem 0 .5rem; }
 .prose-md h3 { font-size: 1.05rem; font-weight: 600; margin: 1rem 0 .4rem; }
+
+/* Read view: a long note is one tall column, and until this existed every block in it was laid out and
+   rastered on open, including the hundreds of blocks nobody was looking at. `content-visibility: auto`
+   lets the browser skip the work for a block until it comes near the viewport; `contain-intrinsic-size`
+   with `auto` keeps the height it last measured, so the scrollbar does not change as blocks arrive.
+   5em is the estimate only for a block that has never been drawn: about three lines at the body size. */
+.prose-md.read-blocks > * { content-visibility: auto; contain-intrinsic-size: auto var(--read-block-h, 5em); }
 .prose-md p { margin: .6rem 0; }
 .prose-md ul { list-style: disc; padding-inline-start: 1.4rem; margin: .5rem 0; }
 .prose-md ol { list-style: decimal; padding-inline-start: 1.4rem; margin: .5rem 0; }
