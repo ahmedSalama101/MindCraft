@@ -506,6 +506,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     setOutline(false);
   };
 
+  // The clearance under the note belongs to whichever element is last in the column: the textarea when
+  // nothing is open, the strip when one is. As a margin on the textarea it is space the textarea can give
+  // up; as padding it set a floor under the textarea's own height (padding cannot be shorter than
+  // itself), so a taller island squeezed the strip above it.
+  const stripOpen = (slash && slashList.length > 0) || linkOpen;
+
   // The island's height is measured rather than assumed, because the foot clearance is derived from it
   // (`--island-h` in globals.css): the menu strips sit in the column above the island, and a clearance
   // shorter than the island put their lower rows under it, where the island took the pointer instead of
@@ -679,10 +685,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // arrows move a selection the reader never hears. `aria-controls` names the list being driven.
             aria-activedescendant={linkOpen ? linkOptionId(linkCursor) : undefined}
             aria-controls={linkOpen ? linkMenuId : undefined}
-            className="min-h-0 flex-1 resize-none bg-transparent p-4 pb-[var(--island-clearance)] font-mono text-[15px] leading-7 outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0"
+            className={`${stripOpen ? "" : "mb-[var(--island-clearance)]"} min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-[15px] leading-7 outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
           />
           {slash && slashList.length > 0 && (
-            <div className="mb-[var(--island-clearance)] max-h-56 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
+            <div className="mb-[var(--island-clearance)] max-h-56 shrink-0 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
               {slashList.map((item, i) => (
                 <button
                   key={item.id}
@@ -704,7 +710,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
             // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
             // cursor is on, so it reports a state that exists.
-            <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="mb-[var(--island-clearance)] flex gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
+            <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="mb-[var(--island-clearance)] flex shrink-0 gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
               {suggestions.map((s, i) => (
                 <button
                   key={s.key}
