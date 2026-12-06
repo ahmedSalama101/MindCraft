@@ -69,7 +69,9 @@ test("an embed of a note that was never written says so, and its create action m
   expect(stored.notes.find((n) => n.title === parent)?.content, "a missing embed does not rewrite the parent").toBe(parentBody);
 
   await embed.getByText("Create it").click();
-  await expect(page.getByLabel("Note title")).toHaveValue(missing);
+  // The new note opens in edit mode with its own name as the first line, and the header drops the title
+  // field then (it renders once, on the surface that carries it), so the name is read from the source.
+  await expect(page.getByPlaceholder(/Start writing/)).toHaveValue(new RegExp(`^# ${missing}`));
   await waitForWorkspace(page, (workspace) => workspace.notes.some((n) => n.title === missing), "the note the create action made");
 });
 
