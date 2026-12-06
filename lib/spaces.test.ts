@@ -72,6 +72,30 @@ describe("a device that has never had spaces", () => {
     expect(await readDoc<Workspace>(workspaceKey(record.index.spaces[0].id))).toBeNull();
   });
 
+  it("two starts at the same time make one space, not two", async () => {
+    // Two tabs opened at once on a device that has never migrated both run this. Each used to write its own
+    // index and its own copy, and the loser's record came back on the next start as a "Recovered" space
+    // holding a second copy of the same notebook. The index is created in one transaction so only one wins.
+    await writeDoc(WORKSPACE_KEY, legacyNotebook());
+    const [a, b] = await Promise.all([ensureSpaces(), ensureSpaces()]);
+    expect(a.status).toBe("ready");
+    expect(b.status).toBe("ready");
+
+    const record = await readSpaces();
+    if (record.status !== "ok") throw new Error("the index was not written");
+    expect(record.index.spaces).toHaveLength(1);
+    expect(record.index.spaces[0].name).toBe(DEFAULT_SPACE_NAME);
+    expect((await docKeys()).filter((k) => k.startsWith("workspace:"))).toHaveLength(1);
+    expect(await readDoc<Workspace>(WORKSPACE_KEY)).toBeNull();
+    expect(await readDoc<Workspace>(workspaceKey(record.index.spaces[0].id))).toEqual(legacyNotebook());
+
+    const next = await ensureSpaces();
+    expect(next.recovered).toEqual([]);
+    const after = await readSpaces();
+    if (after.status !== "ok") throw new Error("the index went missing");
+    expect(after.index.spaces).toHaveLength(1);
+  });
+
   it("running it twice produces one space and no second copy", async () => {
     // Every start runs this. A second run that appends a space, or rewrites the record, is a bug that only
     // shows up on the second launch.
@@ -137,6 +161,23 @@ describe("a migration that cannot finish", () => {
     if (record.status !== "ok") throw new Error("the index went missing");
     expect(record.index.spaces).toHaveLength(1);
     expect(record.index.spaces[0].id).toBe(id);
+  });
+
+  it("treats the same notebook written with its keys in another order as the same notebook", async () => {
+    // The proof of copy is deep equality, not a byte comparison: two records holding the same notes with
+    // { folders, notes } ordered differently are one notebook, and refusing to finish over key order would
+    // leave the device stuck between two identical copies with the old key never deleted.
+    const legacy = legacyNotebook();
+    const reordered = { folders: legacy.folders, notes: legacy.notes } as Workspace;
+    const id = newSpaceId();
+    await writeSpaces({ spaces: [{ id, name: DEFAULT_SPACE_NAME, created: 5 }], schemaVersion: SPACES_SCHEMA_VERSION });
+    await writeDoc(workspaceKey(id), reordered);
+    await writeDoc(WORKSPACE_KEY, legacy);
+
+    const result = await ensureSpaces();
+    expect(result.status).toBe("ready");
+    expect(result.migrated).toBe(true);
+    expect(await readDoc<Workspace>(WORKSPACE_KEY)).toBeNull();
   });
 
   it("refuses to overwrite a record that disagrees with the old notebook", async () => {

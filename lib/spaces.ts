@@ -19,6 +19,7 @@ import {
   describeStorageError,
   docKeys,
   readDoc,
+  updateDoc,
   writeDoc,
   workspaceKey,
 } from "./store";
@@ -127,7 +128,20 @@ export type EnsureSpacesResult =
   | { status: "ready"; spaces: Space[]; migrated: boolean; recovered: string[] }
   | { status: "failed"; error: string; spaces: Space[]; migrated: boolean; recovered: string[] };
 
-const sameNotebook = (a: Workspace, b: Workspace) => JSON.stringify(a) === JSON.stringify(b);
+/** Deep equality on the stored value with object keys sorted. Two records holding the same data in a
+ *  different key order are the same notebook: refusing to finish a migration over key order would leave a
+ *  device stuck between two copies that are identical, with the old key never deleted. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        )
+      : v,
+  );
+}
+
+const sameNotebook = (a: Workspace, b: Workspace) => canonical(a) === canonical(b);
 
 const indexOf = (spaces: Space[]): SpacesIndex => ({ spaces, schemaVersion: SPACES_SCHEMA_VERSION });
 
@@ -158,10 +172,20 @@ export async function ensureSpaces(now: number = Date.now()): Promise<EnsureSpac
     const legacy = await readDoc<Workspace>(WORKSPACE_KEY);
 
     if (spaces.length === 0) {
-      const space: Space = { id: newSpaceId(), name: DEFAULT_SPACE_NAME, created: now };
-      spaces = [space];
-      // Index first: a retry then finds this id and finishes the copy into it rather than starting over.
-      await writeSpaces(indexOf(spaces));
+      // The index is created inside one read-write transaction, so two tabs opening at once cannot each make
+      // a space. Writing it outside a transaction did exactly that: the loser's record came back on the next
+      // start as a "Recovered" space holding a second copy of the same notebook.
+      const candidate: Space = { id: newSpaceId(), name: DEFAULT_SPACE_NAME, created: now };
+      const committed = await updateDoc<SpacesIndex | null>(SPACES_KEY, (current) => {
+        if (current !== null) {
+          const existing = validateSpaces(current).index;
+          if (existing) return existing;
+          throw new Error("The list of spaces on this device could not be read, so nothing was moved.");
+        }
+        // Index first: a retry then finds this id and finishes the copy into it rather than starting over.
+        return indexOf([candidate]);
+      });
+      spaces = committed === null ? [candidate] : [...committed.spaces];
     }
 
     if (legacy !== null) {
@@ -207,11 +231,18 @@ export async function ensureSpaces(now: number = Date.now()): Promise<EnsureSpac
       const stray = await readDoc<Workspace>(key);
       if (stray === null) continue;
       strays.push({ id, name: RECOVERED_SPACE_NAME, created: now });
-      recovered.push(id);
     }
     if (strays.length > 0) {
-      spaces = [...spaces, ...strays];
-      await writeSpaces(indexOf(spaces));
+      // Same transaction discipline: a second tab appending at the same moment adds only the ids the
+      // committed index does not already list, so a record is never listed twice.
+      const committed = await updateDoc<SpacesIndex | null>(SPACES_KEY, (current) => {
+        const base = (current === null ? null : validateSpaces(current).index) ?? indexOf(spaces);
+        const listed = new Set(base.spaces.map((space) => space.id));
+        const added = strays.filter((space) => !listed.has(space.id));
+        return added.length === 0 ? base : indexOf([...base.spaces, ...added]);
+      });
+      if (committed !== null) spaces = [...committed.spaces];
+      for (const stray of strays) if (spaces.some((space) => space.id === stray.id)) recovered.push(stray.id);
     }
 
     return { status: "ready", spaces, migrated, recovered };
