@@ -369,8 +369,23 @@ another tab wrote a note erased that note on its next save. The record's shape d
   list. No path drops text; the worst result is a duplicate a person can delete.
 - **The tab keeps what was typed while the write was in flight** (`reconcile`): a note changed on screen since
   it was sent keeps the screen's version, everything else takes the committed one, a note the person deleted
-  in flight stays deleted, and the next save carries it.
+  in flight stays deleted, and the next save carries it. One addition: when the committed text of a note is not
+  what was sent (the other tab's text won or was merged in) and the person typed on meanwhile, the committed
+  text is kept as its own note "<title> (conflict from another tab)" and the typing stays in the note it was
+  in. Otherwise the next save would take the typing for an edit on top of the committed text and write over it.
+- **Every writer of a space record moves `rev` forward.** The save does; the AI edit (`applyEdit`) does; the
+  backup import, `restoreSpacesBackup`, and the rescue writers (`rescueChoose`, the legacy adoption in
+  `rescueRebuildIndex`) do through `putRecords(..., { bumpRev: true })`, which reads the stored `rev` and writes
+  the next one in the same transaction. A writer that left `rev` out would send the counter back to zero and a
+  stale tab at that number would write over the replacement. After an import this tab takes the record's
+  revision as its base.
 - **The mirror** is written from the committed notebook, not from the one that was sent.
+- **Open, other direction:** an older build (before this change) writes the record without `rev`. The next save
+  here then starts the counter again at 1, and a tab whose base was at 1 writes without merging. Nothing here
+  can fix a build that does not know the field.
+- **Open:** the backup import replaces the record from this tab's notebook. A stale tab importing a backup
+  does not merge another tab's newer notes into it. The revision stops later saves from overwriting the
+  import; it does not make the import itself a merge.
 - **Not done here:** a tab does not hear that another tab wrote. It merges the next time it saves. Telling the
   open note it is stale would need a channel between tabs (BroadcastChannel); `feat/cross-tab-writes` has one
   and it is not used.

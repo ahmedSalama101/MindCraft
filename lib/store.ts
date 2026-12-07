@@ -327,7 +327,7 @@ export async function readRecord<T>(storeName: string, key: string): Promise<T |
 /** Writes several records into different stores as one transaction, so a caller that has to change two
  *  documents together cannot leave one of them behind. An import is the case this exists for: the notes
  *  and the preferences a file carried land together or not at all. */
-export async function putRecords(entries: { store: string; key: string; value: unknown }[]): Promise<void> {
+export async function putRecords(entries: { store: string; key: string; value: unknown; bumpRev?: boolean }[]): Promise<void> {
   await openDb().then(
     (db) =>
       new Promise<void>((resolve, reject) => {
@@ -341,8 +341,28 @@ export async function putRecords(entries: { store: string; key: string; value: u
         }
         let failure: unknown = null;
         for (const e of entries) {
-          const put = tx.objectStore(e.store).put({ key: e.key, value: e.value });
-          put.onerror = () => { failure = put.error; };
+          const objects = tx.objectStore(e.store);
+          if (!e.bumpRev) {
+            const put = objects.put({ key: e.key, value: e.value });
+            put.onerror = () => { failure = put.error; };
+            continue;
+          }
+          // A space record carries a revision that other tabs compare against. A writer that replaces the
+          // record has to move it forward from what is stored now, in this transaction, or a tab holding the
+          // old number would write over the replacement without merging.
+          const get = objects.get(e.key);
+          get.onerror = () => { failure = get.error; };
+          get.onsuccess = () => {
+            const stored = (get.result as Doc | undefined)?.value as { rev?: unknown } | undefined;
+            const rev = (typeof stored?.rev === "number" ? stored.rev : 0) + 1;
+            try {
+              const put = objects.put({ key: e.key, value: { ...(e.value as object), rev } });
+              put.onerror = () => { failure = put.error; };
+            } catch (err) {
+              failure = err;
+              try { tx.abort(); } catch { /* already aborting */ }
+            }
+          };
         }
         tx.oncomplete = () => (failure ? reject(failure) : resolve());
         tx.onerror = () => reject(failure ?? tx.error ?? new Error("The write failed."));

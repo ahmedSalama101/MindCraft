@@ -717,6 +717,18 @@ function rememberBase(spaceId: string, doc: { notes: Note[]; folders: string[] }
   bases.set(spaceId, { notes: doc.notes, folders: doc.folders, rev });
 }
 
+/** After a writer that is not a save (an import) replaced the record, this tab reads the revision that is
+ *  there and takes the notebook it wrote as its base, so its next save is an ordinary one. */
+export async function adoptRecordAsBase(spaceId: string, doc: { notes: Note[]; folders: string[] }): Promise<void> {
+  const record = await readDoc<{ rev?: unknown }>(workspaceKey(spaceId));
+  rememberBase(spaceId, doc, typeof record?.rev === "number" ? record.rev : undefined);
+}
+
+/** Records a notebook this tab just committed through some other write, at the revision that write made. */
+export function adoptCommitted(spaceId: string, doc: { notes: Note[]; folders: string[] }, rev: number | undefined): void {
+  rememberBase(spaceId, doc, rev);
+}
+
 /** Forgets what this tab knows about a space, so its next write is a plain write. Tests, and a purge. */
 export function forgetBases(): void {
   bases.clear();

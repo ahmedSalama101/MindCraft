@@ -138,7 +138,19 @@ export function reconcile(current: Note[], sent: Note[], merged: Note[]): Note[]
     const wasSent = sentBy.get(note.id);
     const userMoved = !wasSent || !sameNote(note, wasSent);
     const m = mergedBy.get(note.id);
-    if (userMoved) { out.push(note); continue; }
+    if (userMoved) {
+      out.push(note);
+      // The write committed a different version of this note than the one this tab sent (another tab's text
+      // won, or was merged in), and the person has typed on since. The next save would take the typing for
+      // an edit made on top of the committed text and write over it. So the committed text is kept as a
+      // note of its own, named so it can be seen, and the typing goes on in the note it was in. Nothing is
+      // lost; the worst case is a copy to delete.
+      if (wasSent && m && !sameNote(m, wasSent) && !sameNote(m, note)) {
+        const keep = conflictCopy(m);
+        if (!currentBy.has(keep.id) && !out.some((n) => n.id === keep.id)) out.push(keep);
+      }
+      continue;
+    }
     if (m) out.push(m);
     // else: the commit dropped a note this tab had not touched since sending it, because another tab removed it
   }

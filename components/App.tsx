@@ -43,7 +43,7 @@ import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, Not
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { BOOKMARKS_FOLDER, favouriteCount, favouriteGroups, isBookmark } from "@/lib/favourites";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
-import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
+import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, adoptRecordAsBase, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
 import { reconcile } from "@/lib/merge-notes";
 import { toggleFavourite } from "@/lib/commands/note-commands";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
@@ -852,8 +852,15 @@ export default function App() {
       // Through the queue: this is a compare-and-set, and it must not land between an autosave and the
       // purge, or after a purge it started before.
       const next = await serial(() =>
-        updateDoc<Workspace>(workspaceKey(spaceId.current), (cur) => editIfUnchanged(cur ?? { notes, folders }, id, seen, change)),
+        updateDoc<Workspace & { rev?: number }>(workspaceKey(spaceId.current), (cur) => ({
+          ...editIfUnchanged(cur ?? { notes, folders }, id, seen, change),
+          // The revision moves with every write to the record. Without it a tab holding the old number
+          // would take the next save for an uncontested one and write over this edit.
+          rev: (typeof cur?.rev === "number" ? cur.rev : 0) + 1,
+        })),
       );
+      // This tab takes the whole committed record in below, so that record is what it now knows.
+      adoptCommitted(spaceId.current, { notes: next.notes, folders: next.folders }, next.rev);
       setNotes(next.notes);
       setSave({ state: "saved", at: Date.now() });
       return { ok: true as const };
@@ -1329,7 +1336,7 @@ export default function App() {
         // preferences still land in one transaction, so the import cannot half apply.
         await serial(() =>
           putRecords([
-            { store: DOCS, key: workspaceKey(spaceId.current), value: { notes: nextNotes, folders: nextFolders } },
+            { store: DOCS, key: workspaceKey(spaceId.current), value: { notes: nextNotes, folders: nextFolders }, bumpRev: true },
             { store: SETTINGS_STORE, key: SETTINGS_KEY, value: importedPrefs },
           ]),
         );
@@ -1337,6 +1344,7 @@ export default function App() {
         alert(`The notes could not be saved on this device, so nothing was imported. ${describeStorageError(err)}`);
         return;
       }
+      await adoptRecordAsBase(spaceId.current, { notes: nextNotes, folders: nextFolders });
       setNotes(nextNotes); setFolders(nextFolders);
       setPrefs(importedPrefs);
       setPrefsProblems(parsed.settingsProblems);

@@ -315,7 +315,7 @@ export async function rescueChoose(id: string): Promise<RescueChooseResult> {
     }
 
     // The chosen copy becomes the notebook that opens.
-    if (chosen.kind === "legacy") await putRecords([{ store: DOCS, key: workspaceKey(target.id), value: doc }]);
+    if (chosen.kind === "legacy") await putRecords([{ store: DOCS, key: workspaceKey(target.id), value: doc, bumpRev: true }]);
     const spaceId = chosen.kind === "legacy" ? target.id : chosen.id;
     await writeMirror(doc.notes, doc.folders);
     // The pointer, set last so a rescue that stops halfway still leaves the chosen notebook readable.
@@ -397,7 +397,7 @@ export async function rescueRebuildIndex(): Promise<RescueRebuildResult> {
       const duplicate = doc !== null && Array.from(docs.values()).some((other) => sameNotebook(other, doc));
       if (doc !== null && !duplicate) {
         const id = newSpaceId();
-        await putRecords([{ store: DOCS, key: workspaceKey(id), value: doc }]);
+        await putRecords([{ store: DOCS, key: workspaceKey(id), value: doc, bumpRev: true }]);
         docs.set(id, doc);
         spaces.push({ id, name: LEGACY_NAME, created: earliest(doc.notes) });
       }

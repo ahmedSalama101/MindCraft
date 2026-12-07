@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { WORKSPACE_KEY, clearDocs, readDoc, updateDoc, workspaceKey, writeDoc } from "./store";
+import { DOCS, WORKSPACE_KEY, clearDocs, putRecords, readDoc, updateDoc, workspaceKey, writeDoc } from "./store";
 import { SPACES_SCHEMA_VERSION, flushMirror, forgetBases, loadSpace, newSpaceId, saveSpaceNotes, sameNotebook, writeSpaces } from "./spaces";
 import type { MirrorRecord } from "./spaces";
 import { conflictCopy, mergeNotebooks, reconcile, sameNote } from "./merge-notes";
@@ -249,5 +249,64 @@ describe("two tabs, one device", () => {
     await saveSpaceNotes(one.id, { notes: one.notes, folders: [] });
     expect(titles((await stored(twoId)).notes)).toEqual(["In two"]);
     expect(titles((await stored(one.id)).notes).sort()).toEqual(["Added elsewhere", "In one"]);
+  });
+});
+
+describe("a writer that replaces the record keeps the revision moving", () => {
+  it("putRecords with bumpRev moves the stored revision on, and a record with none starts at 1", async () => {
+    const id = newSpaceId();
+    await putRecords([{ store: DOCS, key: workspaceKey(id), value: { notes: [], folders: [] }, bumpRev: true }]);
+    expect((await stored(id)).rev).toBe(1);
+    await putRecords([{ store: DOCS, key: workspaceKey(id), value: { notes: [note("noteaaaa", "A")], folders: [] }, bumpRev: true }]);
+    expect((await stored(id)).rev).toBe(2);
+    expect(titles((await stored(id)).notes)).toEqual(["A"]);
+  });
+
+  it("a stale tab does not write over a record an import replaced: its save merges", async () => {
+    const { id, notes } = await openSpace([note("noteaaaa", "A")]);
+    await saveSpaceNotes(id, { notes, folders: [] }); // rev 1 on the device, this tab at 1
+    // Another tab imports: the record is replaced and the revision moves on.
+    await putRecords([{ store: DOCS, key: workspaceKey(id), value: { notes: [note("noteaaaa", "A"), note("noteimpo", "Imported")], folders: [] }, bumpRev: true }]);
+    const res = await saveSpaceNotes(id, { notes: [note("noteaaaa", "A", "typed here")], folders: [] }, 5);
+    expect(titles((await stored(id)).notes).sort()).toEqual(["A", "Imported"]);
+    expect(res.merged).toBe(true);
+  });
+
+  it("a stale tab does not write over an edit another tab made through the edit path (revision moved)", async () => {
+    const { id, notes } = await openSpace([note("noteaaaa", "A"), note("notebbbb", "B")]);
+    await otherTabWrites(id, (r) => ({ ...r, notes: r.notes.map((n) => (n.id === "noteaaaa" ? { ...n, content: "AI text", updated: 99 } : n)) }));
+    await saveSpaceNotes(id, { notes: [notes[0], { ...notes[1], content: "typed in B" }], folders: [] }, 5);
+    const rec = await stored(id);
+    expect(rec.notes.find((n) => n.id === "noteaaaa")!.content).toBe("AI text");
+    expect(rec.notes.find((n) => n.id === "notebbbb")!.content).toBe("typed in B");
+  });
+});
+
+describe("typing while a conflicting write is in flight", () => {
+  it("keeps the committed text as its own note, so the next save cannot write over it", () => {
+    const sent = [note("noteaaaa", "A", "tab text")];
+    const device = note("noteaaaa", "A", "other tab text", { updated: 50 });
+    const copy = conflictCopy(sent[0]);
+    const merged = [device, copy];
+    const current = [note("noteaaaa", "A", "tab text, and then more")];
+    const out = reconcile(current, sent, merged);
+    expect(out.find((n) => n.id === "noteaaaa")!.content).toBe("tab text, and then more");
+    const all = out.map((n) => n.content);
+    expect(all).toContain("other tab text");
+    expect(all).toContain("tab text");
+  });
+
+  it("the whole sequence through storage loses no text from either tab", async () => {
+    const { id, notes } = await openSpace([note("noteaaaa", "A", "start")]);
+    await otherTabWrites(id, (r) => ({ ...r, notes: [note("noteaaaa", "A", "other tab text", { updated: 50 })] }));
+    const sent = [{ ...notes[0], content: "tab text", updated: 40 }];
+    const saved = await saveSpaceNotes(id, { notes: sent, folders: [] }, 5);
+    const current = [{ ...sent[0], content: "tab text and more", updated: 60 }];
+    const onScreen = reconcile(current, sent, saved.notes);
+    await saveSpaceNotes(id, { notes: onScreen, folders: [] }, 5);
+    const texts = (await stored(id)).notes.map((n) => n.content);
+    expect(texts).toContain("other tab text");
+    expect(texts).toContain("tab text and more");
+    expect(texts).toContain("tab text");
   });
 });

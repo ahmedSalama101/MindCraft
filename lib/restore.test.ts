@@ -69,9 +69,9 @@ describe("a restore of a file that carries several spaces", () => {
     expect(outcome.status).toBe("restored");
     if (outcome.status !== "restored") return;
 
-    expect(await readDoc(workspaceKey(home.id))).toEqual({ notes: home.notes, folders: home.folders });
-    expect(await readDoc(workspaceKey(client.id))).toEqual({ notes: client.notes, folders: client.folders });
-    expect(await readDoc(workspaceKey(old.id))).toEqual({ notes: old.notes, folders: old.folders });
+    expect(await readDoc(workspaceKey(home.id))).toMatchObject({ notes: home.notes, folders: home.folders, rev: 1 }); // the revision is the one addition (SPACES_DATA_CONTRACT §11)
+    expect(await readDoc(workspaceKey(client.id))).toMatchObject({ notes: client.notes, folders: client.folders, rev: 1 }); // the revision is the one addition (SPACES_DATA_CONTRACT §11)
+    expect(await readDoc(workspaceKey(old.id))).toMatchObject({ notes: old.notes, folders: old.folders, rev: 1 }); // the revision is the one addition (SPACES_DATA_CONTRACT §11)
 
     const record = await readSpaces();
     if (record.status !== "ok") throw new Error("the index went missing");
@@ -178,7 +178,7 @@ describe("a version 4 file, which has no spaces in it", () => {
     expect(current?.notes.map((note) => note.title)).toEqual(["From an old file"]);
     expect(current?.folders).toEqual(["Old folder"]);
     // The other space was not touched by a file that never mentioned it.
-    expect(await readDoc(workspaceKey(client.id))).toEqual({ notes: client.notes, folders: client.folders });
+    expect(await readDoc(workspaceKey(client.id))).toMatchObject({ notes: client.notes, folders: client.folders, rev: 1 }); // the revision is the one addition (SPACES_DATA_CONTRACT §11)
   });
 
   it("can be pointed at a space other than the open one", async () => {
