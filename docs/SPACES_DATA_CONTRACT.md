@@ -376,9 +376,10 @@ another tab wrote a note erased that note on its next save. The record's shape d
 - **Every writer of a space record moves `rev` forward.** The save does; the AI edit (`applyEdit`) does; the
   backup import, `restoreSpacesBackup`, and the rescue writers (`rescueChoose`, the legacy adoption in
   `rescueRebuildIndex`) do through `putRecords(..., { bumpRev: true })`, which reads the stored `rev` and writes
-  the next one in the same transaction. A writer that left `rev` out would send the counter back to zero and a
-  stale tab at that number would write over the replacement. After an import this tab takes the record's
-  revision as its base.
+  the next one in the same transaction and reports it, so the writer records that revision as its base
+  (`adoptCommitted`). A writer that left `rev` out would send the counter back to zero, and a tab that read the
+  revision back afterwards would miss a write another tab made in between; either way a stale tab at that
+  number writes over the replacement without merging.
 - **The mirror** is written from the committed notebook, not from the one that was sent.
 - **Open, other direction:** an older build (before this change) writes the record without `rev`. The next save
   here then starts the counter again at 1, and a tab whose base was at 1 writes without merging. Nothing here

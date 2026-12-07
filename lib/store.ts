@@ -327,10 +327,16 @@ export async function readRecord<T>(storeName: string, key: string): Promise<T |
 /** Writes several records into different stores as one transaction, so a caller that has to change two
  *  documents together cannot leave one of them behind. An import is the case this exists for: the notes
  *  and the preferences a file carried land together or not at all. */
-export async function putRecords(entries: { store: string; key: string; value: unknown; bumpRev?: boolean }[]): Promise<void> {
-  await openDb().then(
+export async function putRecords(
+  entries: { store: string; key: string; value: unknown; bumpRev?: boolean }[],
+): Promise<Record<string, number>> {
+  return openDb().then(
     (db) =>
-      new Promise<void>((resolve, reject) => {
+      new Promise<Record<string, number>>((resolve, reject) => {
+        // The revision each `bumpRev` entry committed, keyed by the record's key. It is read and written
+        // inside this transaction, so a caller that has to remember where the record now stands gets the
+        // number that was actually written, not one it reads back after another tab may have written again.
+        const revs: Record<string, number> = {};
         const stores = Array.from(new Set(entries.map((e) => e.store)));
         let tx: IDBTransaction;
         try {
@@ -356,6 +362,7 @@ export async function putRecords(entries: { store: string; key: string; value: u
             const stored = (get.result as Doc | undefined)?.value as { rev?: unknown } | undefined;
             const rev = (typeof stored?.rev === "number" ? stored.rev : 0) + 1;
             try {
+              revs[e.key] = rev;
               const put = objects.put({ key: e.key, value: { ...(e.value as object), rev } });
               put.onerror = () => { failure = put.error; };
             } catch (err) {
@@ -364,7 +371,7 @@ export async function putRecords(entries: { store: string; key: string; value: u
             }
           };
         }
-        tx.oncomplete = () => (failure ? reject(failure) : resolve());
+        tx.oncomplete = () => (failure ? reject(failure) : resolve(revs));
         tx.onerror = () => reject(failure ?? tx.error ?? new Error("The write failed."));
         tx.onabort = () => reject(failure ?? tx.error ?? new Error("The write was aborted."));
       }),

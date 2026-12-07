@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DOCS, WORKSPACE_KEY, clearDocs, putRecords, readDoc, updateDoc, workspaceKey, writeDoc } from "./store";
-import { SPACES_SCHEMA_VERSION, flushMirror, forgetBases, loadSpace, newSpaceId, saveSpaceNotes, sameNotebook, writeSpaces } from "./spaces";
+import { SPACES_SCHEMA_VERSION, adoptCommitted, flushMirror, forgetBases, loadSpace, newSpaceId, saveSpaceNotes, sameNotebook, writeSpaces } from "./spaces";
 import type { MirrorRecord } from "./spaces";
 import { conflictCopy, mergeNotebooks, reconcile, sameNote } from "./merge-notes";
 import type { Note } from "./notes";
@@ -255,10 +255,13 @@ describe("two tabs, one device", () => {
 describe("a writer that replaces the record keeps the revision moving", () => {
   it("putRecords with bumpRev moves the stored revision on, and a record with none starts at 1", async () => {
     const id = newSpaceId();
-    await putRecords([{ store: DOCS, key: workspaceKey(id), value: { notes: [], folders: [] }, bumpRev: true }]);
+    const first = await putRecords([{ store: DOCS, key: workspaceKey(id), value: { notes: [], folders: [] }, bumpRev: true }]);
     expect((await stored(id)).rev).toBe(1);
-    await putRecords([{ store: DOCS, key: workspaceKey(id), value: { notes: [note("noteaaaa", "A")], folders: [] }, bumpRev: true }]);
+    // The revision is reported from inside the write, so a caller does not have to read it back.
+    expect(first[workspaceKey(id)]).toBe(1);
+    const second = await putRecords([{ store: DOCS, key: workspaceKey(id), value: { notes: [note("noteaaaa", "A")], folders: [] }, bumpRev: true }]);
     expect((await stored(id)).rev).toBe(2);
+    expect(second[workspaceKey(id)]).toBe(2);
     expect(titles((await stored(id)).notes)).toEqual(["A"]);
   });
 
@@ -269,6 +272,22 @@ describe("a writer that replaces the record keeps the revision moving", () => {
     await putRecords([{ store: DOCS, key: workspaceKey(id), value: { notes: [note("noteaaaa", "A"), note("noteimpo", "Imported")], folders: [] }, bumpRev: true }]);
     const res = await saveSpaceNotes(id, { notes: [note("noteaaaa", "A", "typed here")], folders: [] }, 5);
     expect(titles((await stored(id)).notes).sort()).toEqual(["A", "Imported"]);
+    expect(res.merged).toBe(true);
+  });
+
+  it("an import takes the revision it committed, so a note another tab wrote in the window survives", async () => {
+    const { id, notes } = await openSpace([note("noteaaaa", "A", "start")]);
+    await saveSpaceNotes(id, { notes, folders: [] }, 5); // the record is at revision 1, this tab at 1
+    const imported = { notes: [note("noteaaaa", "A", "imported")], folders: [] };
+    const revs = await putRecords([{ store: DOCS, key: workspaceKey(id), value: imported, bumpRev: true }]);
+    // Another tab writes in the window between the import and this tab's next save.
+    await otherTabWrites(id, (r) => ({ ...r, notes: [...r.notes, note("notebetw", "Written between")] }));
+    adoptCommitted(id, imported, revs[workspaceKey(id)]);
+    const res = await saveSpaceNotes(id, { notes: [...imported.notes, note("noteedt1", "Typed here")], folders: [] }, 5);
+    const after = titles((await stored(id)).notes);
+    expect(after).toContain("Written between");
+    expect(after).toContain("Typed here");
+    expect(after).toContain("A");
     expect(res.merged).toBe(true);
   });
 

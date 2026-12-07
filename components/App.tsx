@@ -43,7 +43,7 @@ import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, Not
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { BOOKMARKS_FOLDER, favouriteCount, favouriteGroups, isBookmark } from "@/lib/favourites";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
-import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, adoptRecordAsBase, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
+import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
 import { reconcile } from "@/lib/merge-notes";
 import { toggleFavourite } from "@/lib/commands/note-commands";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
@@ -484,7 +484,7 @@ export default function App() {
       const more = saved.conflicts.length > 1 ? ` (and ${saved.conflicts.length - 1} more)` : "";
       setToast(
         conflict.kind === "both-edited"
-          ? `"${conflict.title}" was changed in another tab as well. That version is kept, and what you wrote is saved next to it as "${conflict.title} (conflict from another tab)"${more}.`
+          ? `"${conflict.title}" was changed in another tab as well. Nothing was written over: both versions are kept, and the one that is not in the note is saved as "${conflict.title} (conflict from another tab)"${more}.`
           : conflict.kind === "deleted-here-edited-elsewhere"
             ? `"${conflict.title}" was changed in another tab after you deleted it, so it was kept${more}.`
             : `"${conflict.title}" was deleted in another tab after you changed it, so your version was kept${more}.`,
@@ -1330,21 +1330,26 @@ export default function App() {
       // The notes and the preferences the file carried land together: an import that half applied would
       // leave the interface of a file the person was told had not been imported.
       const importedPrefs: Settings = { ...parsed.settings, rev: prefs.rev + 1 };
+      let importedRev: number | undefined;
       try {
         // Through the queue as well as past the flag: an import is the longest write the app makes, and it
         // is the one an autosave or a purge is most likely to interleave with. The notes and the
         // preferences still land in one transaction, so the import cannot half apply.
-        await serial(() =>
-          putRecords([
+        importedRev = await serial(async () => {
+          const revs = await putRecords([
             { store: DOCS, key: workspaceKey(spaceId.current), value: { notes: nextNotes, folders: nextFolders }, bumpRev: true },
             { store: SETTINGS_STORE, key: SETTINGS_KEY, value: importedPrefs },
-          ]),
-        );
+          ]);
+          return revs[workspaceKey(spaceId.current)];
+        });
       } catch (err) {
         alert(`The notes could not be saved on this device, so nothing was imported. ${describeStorageError(err)}`);
         return;
       }
-      await adoptRecordAsBase(spaceId.current, { notes: nextNotes, folders: nextFolders });
+      // The revision this import committed, taken from inside its transaction. This tab is now at that
+      // record: reading the revision back here instead would miss a write another tab made in between, and
+      // the next save would take itself for uncontested and write over that note.
+      adoptCommitted(spaceId.current, { notes: nextNotes, folders: nextFolders }, importedRev);
       setNotes(nextNotes); setFolders(nextFolders);
       setPrefs(importedPrefs);
       setPrefsProblems(parsed.settingsProblems);
