@@ -22,8 +22,10 @@ import {
   readDoc,
   updateDoc,
   writeDoc,
+  writeIfRevision,
   workspaceKey,
 } from "./store";
+import { type MergeConflict, mergeNotebooks } from "./merge-notes";
 import type { Workspace } from "./store";
 import { type Note, type NoteRepairs, sanitizeFolders } from "./notes";
 import { loadStoredNotes } from "./startup";
@@ -145,7 +147,11 @@ function canonical(value: unknown): string {
   );
 }
 
-export const sameNotebook = (a: Workspace, b: Workspace) => canonical(a) === canonical(b);
+/** The notebook is its notes and its folders. A record also carries a revision (`rev`, written by the merge
+ *  that makes two tabs safe) and, for the mirror, a marker: neither is the user's data, and a copy that
+ *  differs only in them is the same notebook. */
+export const sameNotebook = (a: Workspace, b: Workspace) =>
+  canonical({ notes: a.notes, folders: a.folders }) === canonical({ notes: b.notes, folders: b.folders });
 
 const indexOf = (spaces: Space[]): SpacesIndex => ({ spaces, schemaVersion: SPACES_SCHEMA_VERSION });
 
@@ -515,10 +521,17 @@ const emptyLoad = (space: Space): LoadedSpace => ({
  *  starting on one cannot disagree about what the record says. A space whose record was never written is
  *  an empty notebook, not an error: a space is created before anything is in it. */
 async function loadRecord(space: Space): Promise<LoadedSpace> {
-  const record = await readDoc<{ notes?: unknown; folders?: unknown }>(workspaceKey(space.id));
-  if (record === null) return emptyLoad(space);
+  const record = await readDoc<{ notes?: unknown; folders?: unknown; rev?: unknown }>(workspaceKey(space.id));
+  if (record === null) {
+    rememberBase(space.id, { notes: [], folders: [] }, undefined);
+    return emptyLoad(space);
+  }
   const loaded = loadStoredNotes(record.notes);
-  return { space, notes: loaded.notes, folders: sanitizeFolders(record.folders), repairs: loaded.repairs };
+  const folders = sanitizeFolders(record.folders);
+  // What this tab now believes is on the device. The next write is merged against it, so another tab's
+  // change in the meantime is neither lost nor overwritten.
+  rememberBase(space.id, { notes: loaded.notes, folders }, typeof record.rev === "number" ? record.rev : undefined);
+  return { space, notes: loaded.notes, folders, repairs: loaded.repairs };
 }
 
 export async function loadSpace(id: string): Promise<LoadSpaceResult> {
@@ -687,13 +700,74 @@ export async function flushMirror(): Promise<boolean> {
  *  seconds after the last save, or immediately by `flushMirror` when the page is going away. Writing both
  *  on every save doubled the bytes of a notebook write, which at a few thousand notes is megabytes per
  *  keystroke burst for a view only an older build ever reads. */
+export type SavedNotes = {
+  /** What the device holds for this space now: this tab's notes with the other tabs' changes merged in. */
+  notes: Note[];
+  folders: string[];
+  /** True when the merge changed anything about what this tab sent. */
+  merged: boolean;
+  conflicts: MergeConflict[];
+};
+
+/** What this tab last read from, or committed to, each space's record. A write is merged against it. */
+type Base = { notes: Note[]; folders: string[]; rev: number | undefined };
+const bases = new Map<string, Base>();
+
+function rememberBase(spaceId: string, doc: { notes: Note[]; folders: string[] }, rev: number | undefined): void {
+  bases.set(spaceId, { notes: doc.notes, folders: doc.folders, rev });
+}
+
+/** Forgets what this tab knows about a space, so its next write is a plain write. Tests, and a purge. */
+export function forgetBases(): void {
+  bases.clear();
+}
+
+type SpaceRecord = Workspace & { rev?: number };
+
+/** One transaction: read the record as it is now, merge this tab's notebook into it, write the result.
+ *
+ *  The comparison and the write happen in the same transaction, so what is merged into is what is
+ *  overwritten: a note another tab wrote between this tab's read and this tab's write is in `device`, not
+ *  lost. The rule is in `lib/merge-notes.ts`. When the revision on the device is the one this tab committed
+ *  last, nobody else wrote and the tab's notebook is written as it is, which is what every save did before. */
 export async function saveSpaceNotes(
   spaceId: string,
   doc: { notes: Note[]; folders: string[] },
   delayMs: number = MIRROR_DELAY_MS,
-): Promise<void> {
-  await putRecords([{ store: DOCS, key: workspaceKey(spaceId), value: doc }]);
-  pendingMirror = { notes: doc.notes, folders: doc.folders };
+): Promise<SavedNotes> {
+  const base = bases.get(spaceId);
+  let merged = false;
+  let conflicts: MergeConflict[] = [];
+  // The ordinary save: nobody else wrote since this tab last did. It is queued in the same turn as before
+  // (the read and the write share one transaction, so a contested write is rolled back and not applied).
+  // A tab that cannot say what revision it is at has to merge, and so does one that was contested.
+  if (base && base.rev !== undefined) {
+    const direct: SpaceRecord = { notes: doc.notes, folders: doc.folders, rev: base.rev + 1 };
+    if ((await writeIfRevision(workspaceKey(spaceId), direct, base.rev)) === "written") {
+      rememberBase(spaceId, { notes: direct.notes, folders: direct.folders }, direct.rev);
+      scheduleMirror(direct.notes, direct.folders, delayMs);
+      return { notes: direct.notes, folders: direct.folders, merged: false, conflicts };
+    }
+  }
+  const written = await updateDoc<SpaceRecord>(workspaceKey(spaceId), (current) => {
+    const rev = (typeof current?.rev === "number" ? current.rev : 0) + 1;
+    // No record yet, or a tab that never read this space: nothing to merge against, so the write is the
+    // tab's notebook, as it always was.
+    if (current === null || !base) return { notes: doc.notes, folders: doc.folders, rev };
+    if (current.rev !== undefined && current.rev === base.rev) return { notes: doc.notes, folders: doc.folders, rev };
+    const device = { notes: loadStoredNotes(current.notes).notes, folders: sanitizeFolders(current.folders) };
+    const result = mergeNotebooks(base, doc, device);
+    conflicts = result.conflicts;
+    merged = result.notes.length !== doc.notes.length || result.notes.some((note, i) => note !== doc.notes[i]) || result.conflicts.length > 0 || result.folders.length !== doc.folders.length || result.folders.some((f, i) => f !== doc.folders[i]);
+    return { notes: result.notes, folders: result.folders, rev };
+  });
+  rememberBase(spaceId, { notes: written.notes, folders: written.folders }, written.rev);
+  scheduleMirror(written.notes, written.folders, delayMs);
+  return { notes: written.notes, folders: written.folders, merged, conflicts };
+}
+
+function scheduleMirror(notes: Note[], folders: string[], delayMs: number): void {
+  pendingMirror = { notes, folders };
   if (mirrorTimer !== null) clearTimeout(mirrorTimer);
   mirrorTimer = setTimeout(() => {
     mirrorTimer = null;

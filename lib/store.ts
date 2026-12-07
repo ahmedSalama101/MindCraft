@@ -211,9 +211,65 @@ export function updateDoc<T>(key: string, fn: (current: T | null) => T): Promise
             try { tx.abort(); } catch { /* already aborting */ }
             return;
           }
-          const put = store.put({ key, value: next } satisfies Doc);
-          put.onerror = () => { failure = put.error; };
+          try {
+            const put = store.put({ key, value: next } satisfies Doc);
+            put.onerror = () => { failure = put.error; };
+          } catch (err) {
+            // A put that throws (a full disk does, before any request exists) is a failed write with the
+            // device's own reason, not an exception that escapes this handler and leaves the page with
+            // "Uncaught exception in event handler" as the only thing to say.
+            failure = err;
+            try { tx.abort(); } catch { /* already aborting */ }
+          }
         };
+      }),
+  );
+}
+
+/** Writes a record only if its stored revision is still `expectedRev`, in one transaction, and tells the
+ *  caller when it is not. The read and the write are queued in the same turn, so a write that nobody
+ *  contested is issued exactly when a plain write would be, and a contested one is rolled back by the abort
+ *  and left to the caller to merge. `stale` is an answer, not a failure. */
+export function writeIfRevision(key: string, value: unknown, expectedRev: number): Promise<"written" | "stale"> {
+  try {
+    refuseWrite();
+  } catch (err) {
+    return Promise.reject(err);
+  }
+  return openDb().then(
+    (db) =>
+      new Promise<"written" | "stale">((resolve, reject) => {
+        let tx: IDBTransaction;
+        try {
+          tx = db.transaction(DOCS, "readwrite");
+        } catch (err) {
+          reject(err);
+          return;
+        }
+        const store = tx.objectStore(DOCS);
+        let stale = false;
+        let failure: unknown = null;
+        tx.oncomplete = () => resolve("written");
+        tx.onabort = () => (stale ? resolve("stale") : reject(failure ?? tx.error ?? new Error("The write was aborted.")));
+        tx.onerror = () => { if (!stale) failure = failure ?? tx.error; };
+        try {
+          const get = store.get(key) as IDBRequest<Doc | undefined>;
+          get.onsuccess = () => {
+            const rev = (get.result?.value as { rev?: unknown } | undefined)?.rev;
+            if (rev !== expectedRev) {
+              stale = true;
+              try { tx.abort(); } catch { /* already finished */ }
+            }
+          };
+          // The first reason wins: an abort fails every request still queued, and each of those errors is the
+          // abort talking, not the reason for it.
+          get.onerror = () => { failure = failure ?? get.error; };
+          const put = store.put({ key, value } satisfies Doc);
+          put.onerror = () => { failure = failure ?? put.error; };
+        } catch (err) {
+          failure = failure ?? err;
+          try { tx.abort(); } catch { /* already aborting */ }
+        }
       }),
   );
 }

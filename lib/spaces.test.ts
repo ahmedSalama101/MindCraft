@@ -785,7 +785,8 @@ describe("the mirror an older build reads", () => {
     const next = [noteIn("note0005", "Saved", "saved body")];
     await saveSpaceNotes(home.id, { notes: next, folders: ["Work"] }, 25);
 
-    expect(await readDoc<Workspace>(workspaceKey(home.id))).toEqual({ notes: next, folders: ["Work"] });
+    // The record gained a revision counter (docs/SPACES_DATA_CONTRACT.md section 11); its notes and folders are what this asserts.
+    expect(await readDoc<Workspace>(workspaceKey(home.id))).toMatchObject({ notes: next, folders: ["Work"] });
     expect(await readDoc<MirrorRecord>(WORKSPACE_KEY), "nothing is written to the mirror on the save itself").toBeNull();
 
     await wait(120);

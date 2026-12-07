@@ -342,3 +342,36 @@ rescueIndexState(): Promise<{ status: "ok" | "absent" | "invalid", problems: str
   so the person is never asked to choose by a repair.
 - After a choice or a rebuild, the legacy record is rewritten as the marked mirror (§7a), so the next
   start does not refuse.
+
+## 11. Two tabs, one space: the merge on write
+
+A save used to write the whole space record from the memory of the tab that saved, so a tab opened before
+another tab wrote a note erased that note on its next save. The record's shape did not change; the write did.
+
+- **The record** is still `workspace:<id>` = `{ notes, folders }`, plus one additive field, `rev`: a counter
+  that goes up by one on every committed save. A build that does not know it ignores it. `sameNotebook`
+  compares notes and folders only, so a revision (or the mirror marker) never makes two copies differ.
+- **A tab remembers a base** per space: what it last read or committed (`loadRecord`, and the result of its own
+  save). It is memory, not storage.
+- **`saveSpaceNotes(spaceId, doc)` is one transaction**: read the record as it is now, decide, write. When the
+  record's `rev` is the one this tab committed last, nobody else wrote and `doc` is written as it is (what
+  every save did before). Otherwise `mergeNotebooks(base, tab, device)` runs inside the same transaction, so
+  what is merged into is what is overwritten. It resolves to `{ notes, folders, merged, conflicts }`: the
+  committed notebook, whether it differs from what was sent, and what was in dispute. A tab that never read the
+  space has no base and writes its notebook, as before.
+- **The rule, per note, by who changed it since the base** (`lib/merge-notes.ts`): only this tab, this tab's
+  version (an edit, an addition or a deletion); only the other tab, the device's; both and equal, that one.
+  Both edited: the device copy stays in place and this tab's text is saved as a second note,
+  "<title> (conflict from another tab)" (no star, no import fingerprint; its id depends only on the note and
+  the text, so a retried save does not make another). This tab deleted what the other tab edited: the note
+  stays, and the conflict is reported. This tab edited what the other tab deleted: this tab's version stays,
+  and the conflict is reported. Folders are a set: this tab's additions and removals apply to the device's
+  list. No path drops text; the worst result is a duplicate a person can delete.
+- **The tab keeps what was typed while the write was in flight** (`reconcile`): a note changed on screen since
+  it was sent keeps the screen's version, everything else takes the committed one, a note the person deleted
+  in flight stays deleted, and the next save carries it.
+- **The mirror** is written from the committed notebook, not from the one that was sent.
+- **Not done here:** a tab does not hear that another tab wrote. It merges the next time it saves. Telling the
+  open note it is stale would need a channel between tabs (BroadcastChannel); `feat/cross-tab-writes` has one
+  and it is not used.
+
