@@ -336,6 +336,20 @@ body :focus-visible {
 .prose-md.read-blocks > h1 { contain-intrinsic-size: auto var(--read-h-h1, var(--read-block-h, 5em)); }
 .prose-md.read-blocks > h2 { contain-intrinsic-size: auto var(--read-h-h2, var(--read-block-h, 5em)); }
 .prose-md.read-blocks > h3 { contain-intrinsic-size: auto var(--read-h-h3, var(--read-block-h, 5em)); }
+/* The block in source is drawn inside the element its kind is drawn as, so it takes that element's metrics:
+   a heading stays the size and weight of a heading, a paragraph the size of a paragraph, and the height the
+   block measures is measured in the line the block is actually drawn with. A field's own font and the prose
+   font are different on purpose, so the field gives way here rather than the other way round. */
+.prose-md textarea[data-unit] { font: inherit; line-height: inherit; letter-spacing: inherit; color: inherit; }
+/* The metrics a block in source takes from the kind it is drawn as, kept next to the prose rules they mirror.
+   They are classes rather than the tag itself because the tag would change as the text does: typing the `#`
+   that makes a paragraph a heading would replace the field the character was typed into. */
+.prose-md .src-p { margin: .6rem 0; }
+.prose-md .src-h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -.02em; margin: 1.4rem 0 .6rem; }
+.prose-md .src-h2 { font-size: 1.22rem; font-weight: 650; letter-spacing: -.012em; margin: 1.2rem 0 .5rem; }
+.prose-md .src-h3 { font-size: 1.05rem; font-weight: 600; margin: 1rem 0 .4rem; }
+.prose-md .src-quote { border-inline-start: 3px solid rgb(var(--accent)); padding-inline-start: .9rem; color: rgb(var(--quote)); margin: .7rem 0; }
+.prose-md .src-pre { font-family: ui-monospace, Menlo, monospace; font-size: .9rem; background: rgb(var(--pre-bg)); padding: .8rem; border-radius: 8px; margin: .7rem 0; }
 .prose-md p { margin: .6rem 0; }
 .prose-md ul { list-style: disc; padding-inline-start: 1.4rem; margin: .5rem 0; }
 .prose-md ol { list-style: decimal; padding-inline-start: 1.4rem; margin: .5rem 0; }

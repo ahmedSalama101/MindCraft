@@ -697,6 +697,18 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   /** The one textarea in live mode: the unit the caret is in, holding exactly that unit's slice of the note.
    *  An edit splices it back and dispatches the same `text.edit` as source mode does, so there is one note,
    *  one command and one undo history. */
+  /** The element a block is drawn as, so the block in source is drawn as the same thing and takes its
+   *  typography from the same rules: a heading in source is the size and weight of the heading it replaces,
+   *  a paragraph the size of a paragraph, and a code block stays monospaced. Before this the source was always
+   *  a monospaced 15px field, so the text jumped size and face the moment a block was tapped, and its height
+   *  was measured in a line the block never uses. */
+  const blockClass = (text: string): string => {
+    if (/^```/.test(text)) return "src-pre";
+    if (/^>/.test(text)) return "src-quote";
+    const heading = /^(#{1,6})\s/.exec(text);
+    if (heading) return heading[1].length === 1 ? "src-h1" : heading[1].length === 2 ? "src-h2" : "src-h3";
+    return "src-p";
+  };
   const liveTextarea = (unit: Unit, index: number) => {
     // The last block owns the single line ending after it, so a caret left there by Enter is still this
     // block's caret: without that, Enter at the end of a paragraph puts the source in the unit that holds only
@@ -779,7 +791,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         onBlur={() => { setCaretAfterWrite(null); setActive(null); }}
         aria-label="Current block"
         placeholder="Start writing… link notes with [[double brackets]]"
-        className="block w-full resize-none bg-transparent font-mono text-[15px] leading-7 outline-none"
+        className="block w-full resize-none bg-transparent outline-none"
       />
     );
   };
@@ -1231,8 +1243,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           >
             {groups.map((g, gi) => {
               const Tag = g.tag;
+              // The block in source carries the metrics of the kind it is drawn as. The class changes with the
+              // text and the element does not: a field whose element changed as the text did would be replaced
+              // under the caret, and the keystroke that changed it would be the one that was lost.
+              const kind = blockClass(note.content.slice(g.items[0].unit.start, g.items[0].unit.end));
               return Tag === null ? (
-                <div key={`g${gi}`} data-unit={g.items[0].index}>
+                <div key={`g${gi}`} data-unit={g.items[0].index} className={kind}>
                   {g.items[0].index === shownActive
                     ? liveTextarea(g.items[0].unit, g.items[0].index)
                     : <Rendered index={g.items[0].index} notes={notes} text={note.content.slice(g.items[0].unit.start, g.items[0].unit.end)} />}
