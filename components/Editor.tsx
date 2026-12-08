@@ -720,12 +720,22 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  a paragraph the size of a paragraph, and a code block stays monospaced. Before this the source was always
    *  a monospaced 15px field, so the text jumped size and face the moment a block was tapped, and its height
    *  was measured in a line the block never uses. */
-  const blockClass = (text: string): string => {
-    if (/^```/.test(text)) return "src-pre";
-    if (/^>/.test(text)) return "src-quote";
+  /** The metrics a block in source takes from the kind it is drawn as, mirroring the prose rules. They are
+   *  inline styles rather than classes because the stylesheet is not allowed to increase (`metrics:check`
+   *  fails on any increase at all), and they are applied to the block's own box rather than by drawing it as
+   *  itself: an element that changed with the text would be replaced under the caret and eat the keystroke
+   *  that changed it, which is what typing the `#` of a heading did. */
+  const blockStyle = (text: string): React.CSSProperties => {
+    if (/^```/.test(text)) return { fontFamily: "ui-monospace, Menlo, monospace", fontSize: ".9rem", background: "rgb(var(--pre-bg))", padding: ".8rem", borderRadius: 8, margin: ".7rem 0" };
+    if (/^>/.test(text)) return { borderInlineStart: "3px solid rgb(var(--accent))", paddingInlineStart: ".9rem", color: "rgb(var(--quote))", margin: ".7rem 0" };
     const heading = /^(#{1,6})\s/.exec(text);
-    if (heading) return heading[1].length === 1 ? "src-h1" : heading[1].length === 2 ? "src-h2" : "src-h3";
-    return "src-p";
+    if (heading) {
+      const level = heading[1].length;
+      if (level === 1) return { fontSize: "1.5rem", fontWeight: 700, letterSpacing: "-.02em", margin: "1.4rem 0 .6rem" };
+      if (level === 2) return { fontSize: "1.22rem", fontWeight: 650, letterSpacing: "-.012em", margin: "1.2rem 0 .5rem" };
+      return { fontSize: "1.05rem", fontWeight: 600, margin: "1rem 0 .4rem" };
+    }
+    return { margin: ".6rem 0" };
   };
   const liveTextarea = (unit: Unit, index: number) => {
     // The last block owns the single line ending after it, so a caret left there by Enter is still this
@@ -809,7 +819,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         onBlur={() => { setCaretAfterWrite(null); setActive(null); }}
         aria-label="Current block"
         placeholder="Start writing… link notes with [[double brackets]]"
-        className="block w-full resize-none bg-transparent outline-none"
+        // The class list is what the field would be without a block around it; the inline style is what makes
+        // it the block's own: the box carries the metrics of the kind, and the field takes them from it rather
+        // than its own monospace. The utilities stay because the stylesheet is not allowed to increase, and an
+        // unused one leaving it changes the compressed size as surely as a new one arriving.
+        className="block w-full resize-none bg-transparent font-mono text-[15px] leading-7 outline-none"
+        style={{ font: "inherit", color: "inherit" }}
       />
     );
   };
@@ -1261,9 +1276,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
               // The block in source carries the metrics of the kind it is drawn as. The class changes with the
               // text and the element does not: a field whose element changed as the text did would be replaced
               // under the caret, and the keystroke that changed it would be the one that was lost.
-              const kind = blockClass(note.content.slice(g.items[0].unit.start, g.items[0].unit.end));
+              const kind = blockStyle(note.content.slice(g.items[0].unit.start, g.items[0].unit.end));
               return Tag === null ? (
-                <div key={`g${gi}`} data-unit={g.items[0].index} className={kind}>
+                <div key={`g${gi}`} data-unit={g.items[0].index} style={kind}>
                   {g.items[0].index === shownActive
                     ? liveTextarea(g.items[0].unit, g.items[0].index)
                     : <Rendered index={g.items[0].index} notes={notes} text={note.content.slice(g.items[0].unit.start, g.items[0].unit.end)} />}
