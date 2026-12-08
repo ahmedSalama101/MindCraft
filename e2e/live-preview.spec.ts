@@ -92,3 +92,27 @@ test("Ctrl+End goes to the end of the note, not the end of the block", async ({ 
     "the character typed at the start of the note, in the first block",
   );
 });
+
+/** C1: the block in source was as many rows tall as it had line endings, so a paragraph that wrapped to
+ *  nine lines was still a one-row box: the text scrolled inside it and the lines above the caret were
+ *  clipped, while the same paragraph rendered below showed all of it. The height is measured from the
+ *  content now, so the box follows the wrap and nothing is left to scroll inside it. */
+test("a wrapped paragraph fills its block instead of scrolling inside a one-row box", async ({ page }) => {
+  await openApp(page);
+  const paragraph =
+    "This paragraph is long enough that it wraps across several lines of the editor column, which is exactly the case where a one row tall box started scrolling inside itself and hid the text above the caret.";
+  await newNote(page, "Tall", paragraph + "\n");
+  await setMode(page, "live");
+  const box = page.locator('textarea[aria-label="Current block"]').first();
+  await box.click();
+  await expect(box).toHaveValue(paragraph);
+  const m = await box.evaluate((el: HTMLTextAreaElement) => ({
+    client: el.clientHeight,
+    scroll: el.scrollHeight,
+    line: parseFloat(getComputedStyle(el).lineHeight) || 0,
+  }));
+  // The text needs more than one line, so the box has to be more than one line tall...
+  expect(m.scroll).toBeGreaterThan(m.line * 2);
+  // ...and tall enough for all of it, with nothing left to scroll inside the box.
+  expect(m.client).toBeGreaterThanOrEqual(m.scroll - 1);
+});
