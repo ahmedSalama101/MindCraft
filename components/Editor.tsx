@@ -404,15 +404,46 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // front of each other, so the source follows the caret instead. A caret at a block's own end belongs to
   // that block: that is where typing appends. `unitAt` picks the block for a caret on a boundary, and the
   // last block for one past the end of the note.
+  /** The block a caret belongs to when the unit at it holds only line endings. A textarea holding a line
+   *  ending is a textarea nothing can be typed into, so a caret in one belongs to the nearest block with text
+   *  in it: the one after it, or the one before it when nothing follows. A tap and a keystroke have to agree on
+   *  this, or the same line takes two different blocks depending on how the caret got there. */
+  const textUnitIndex = (index: number, preferBack = false): number => {
+    if (units[index]?.kind !== SPACE) return index;
+    const forward = units.findIndex((u, i) => i > index && u.kind !== SPACE);
+    const back = units.map((u, i) => (u.kind !== SPACE && i < index ? i : -1)).filter((i) => i >= 0).pop();
+    if (preferBack && back !== undefined) return back;
+    if (forward >= 0) return forward;
+    return back ?? index;
+  };
+  // A tap on a blank line means the block after it; a caret left there by Enter means the block before it,
+  // which is the one the line break was typed into. Same line, two intents, so the direction is asked for.
+  const textUnitAt = (offset: number, preferBack = false): number => textUnitIndex(unitAt(units, offset), preferBack);
+  /** The note offset a block's textarea covers: its own text, plus the one line ending after it when it is the
+   *  last block of the note. Pressing Enter at the end of a note leaves the caret past that line ending, and
+   *  the block it belongs to has to reach it or the caret lands in a box of its own. */
+  /** The note offset a block's textarea covers: its own text, plus the one line ending that ends it. A
+   *  paragraph carries its own terminator whether or not another block follows. Without that, Enter leaves the
+   *  caret past the terminator, the block cannot reach it, and the box snaps back to the text before the
+   *  newline. One character only: a blank line is still not the block's, so a second Enter is left alone. */
+  const sourceEnd = (index: number | null): number => {
+    if (index === null) return -1;
+    const unit = units[index];
+    if (!unit) return -1;
+    const next = units[index + 1];
+    return next && next.kind === SPACE && next.end > next.start ? unit.end + 1 : unit.end;
+  };
   const holdsCaret = (i: number) =>
-    caretAfterWrite !== null && units[i] !== undefined && caretAfterWrite >= units[i].start && caretAfterWrite <= units[i].end;
-  const caretUnit = caretAfterWrite === null ? -1 : unitAt(units, caretAfterWrite);
+    caretAfterWrite !== null && units[i] !== undefined && caretAfterWrite >= units[i].start && caretAfterWrite <= sourceEnd(i);
+  const caretUnit = caretAfterWrite === null ? -1 : textUnitAt(caretAfterWrite, true);
   // An empty note is always in source: there is nothing to render, and a note with no textarea in it cannot
   // be typed into at all.
   const shownActive = active === null
     ? (note.content.length === 0 ? 0 : null)
     : caretAfterWrite === null || holdsCaret(active) || caretUnit < 0 ? active : caretUnit;
   const activeUnit: Unit | null = shownActive !== null ? units[shownActive] ?? null : null;
+  /** Where the block in source stops covering the note: past its own text when it owns the line ending after it. */
+  const activeEnd = sourceEnd(shownActive);
   const refused = split.blocks.length === 1 && split.blocks[0].kind === UNSPLIT;
   /** The reading container, which is what a heading link scrolls and what a task click edits through. */
   const readRef = useRef<HTMLDivElement>(null);
@@ -552,12 +583,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     // An offset that belongs to another block must not be applied to this one: the browser clamps it to
     // this block's edge, and the caret lands at the end of the wrong line - which is a picture inserted
     // at the end of a line being typed in front of. It waits for the block it was armed for.
-    if (mode === "live" && activeUnit && (pending.start < activeUnit.start || pending.start > activeUnit.end)) return;
+    if (mode === "live" && activeUnit && (pending.start < activeUnit.start || pending.start > activeEnd)) return;
     pendingSelection.current = null;
     ta.current.focus();
     ta.current.setSelectionRange(pending.start - base, pending.end - base);
     setSel(pending.start);
-  }, [note.content, mode, activeUnit]);
+  }, [note.content, mode, activeUnit, activeEnd]);
 
   /** The block on screen is as tall as the text in it.
    *
@@ -576,9 +607,14 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     const measure = () => {
       if (!el.scrollHeight) return;
       el.style.height = "auto";
-      const next = Math.min(el.scrollHeight, cap);
+      // The block's own terminator is not a line it draws: the rendered paragraph ends at its last character.
+      // The exception is the line the caret is on right after Enter, which has to be inside the box or the caret
+      // sits on a line the box does not show.
+      const onTail = el.selectionStart === el.value.length;
+      const drawn = el.scrollHeight - (!onTail && el.value.endsWith("\n") ? lineHeight : 0);
+      const next = Math.min(Math.max(drawn, lineHeight), cap);
       el.style.height = `${next}px`;
-      el.style.overflowY = el.scrollHeight > cap ? "auto" : "hidden";
+      el.style.overflowY = drawn > cap ? "auto" : "hidden";
     };
     measure();
     const host = el.parentElement;
@@ -662,7 +698,13 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  An edit splices it back and dispatches the same `text.edit` as source mode does, so there is one note,
    *  one command and one undo history. */
   const liveTextarea = (unit: Unit, index: number) => {
-    const value = note.content.slice(unit.start, unit.end);
+    // The last block owns the single line ending after it, so a caret left there by Enter is still this
+    // block's caret: without that, Enter at the end of a paragraph puts the source in the unit that holds only
+    // the line ending, a box nothing can be typed into, and the first keystroke re-splits the note and throws
+    // that box away under the caret. One line ending only: a blank line is a paragraph break, and a block that
+    // another block follows owns nothing after it.
+    const end = sourceEnd(index);
+    const value = note.content.slice(unit.start, end);
     return (
       <textarea
         key={`a${index}`} data-unit={index}
@@ -672,8 +714,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         rows={1}
         onChange={(e) => {
           const v = e.target.value;
-          onChange({ content: note.content.slice(0, unit.start) + v + note.content.slice(unit.end) });
-          syncTitleFromHeading(note.content.slice(0, unit.start) + v + note.content.slice(unit.end));
+          onChange({ content: note.content.slice(0, unit.start) + v + note.content.slice(end) });
+          syncTitleFromHeading(note.content.slice(0, unit.start) + v + note.content.slice(end));
           const caret = unit.start + e.target.selectionStart;
           setCaretAfterWrite(caret);
           // The write moves the caret, and the block that ends up in source may not be the one it was typed
@@ -722,10 +764,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             pendingSelection.current = { start: at, end: at };
             return;
           }
-          if (e.key === "Delete" && from === value.length && to === value.length && unit.end < note.content.length) {
+          if (e.key === "Delete" && from === value.length && to === value.length && end < note.content.length) {
             e.preventDefault();
-            onChange({ content: note.content.slice(0, unit.end) + note.content.slice(unit.end + 1) });
-            pendingSelection.current = { start: unit.end, end: unit.end };
+            onChange({ content: note.content.slice(0, end) + note.content.slice(end + 1) });
+            pendingSelection.current = { start: end, end };
             return;
           }
           onBodyKeyDown(e);
@@ -747,12 +789,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     let index = Number(el.getAttribute("data-unit"));
     if (!Number.isFinite(index) || index === shownActive) return;
     // The line endings between two blocks are units of their own. A tap on one means the nearest block with
-    // text in it, because a textarea holding a line ending is a textarea nothing can be typed into.
-    if (units[index]?.kind === SPACE) {
-      const forward = units.findIndex((u, i) => i >= index && u.kind !== SPACE);
-      const back = units.map((u, i) => (u.kind !== SPACE && i < index ? i : -1)).filter((i) => i >= 0).pop();
-      index = forward >= 0 ? forward : back ?? index;
-    }
+    // text in it, the same block a caret left there by Enter types into.
+    index = textUnitIndex(index);
     e.preventDefault();
     activate(index, e.clientX, e.clientY);
   };

@@ -105,7 +105,8 @@ test("a wrapped paragraph fills its block instead of scrolling inside a one-row 
   await setMode(page, "live");
   const box = page.locator('textarea[aria-label="Current block"]').first();
   await box.click();
-  await expect(box).toHaveValue(paragraph);
+  // The block may own the line ending after it, so the value starts with the paragraph and no more.
+  expect((await box.inputValue()).startsWith(paragraph)).toBe(true);
   const m = await box.evaluate((el: HTMLTextAreaElement) => ({
     client: el.clientHeight,
     scroll: el.scrollHeight,
@@ -113,6 +114,41 @@ test("a wrapped paragraph fills its block instead of scrolling inside a one-row 
   }));
   // The text needs more than one line, so the box has to be more than one line tall...
   expect(m.scroll).toBeGreaterThan(m.line * 2);
-  // ...and tall enough for all of it, with nothing left to scroll inside the box.
-  expect(m.client).toBeGreaterThanOrEqual(m.scroll - 1);
+  // ...and tall enough for all of it. The one line it may be short is the block's own terminator, which it
+  // owns but does not draw; anything more than that would be text scrolling inside the box again.
+  expect(m.client).toBeGreaterThan(m.line);
+  expect(m.client).toBeGreaterThanOrEqual(m.scroll - m.line - 1);
+});
+
+/** C2: Enter at the end of the last paragraph left the caret in the unit that holds only the line ending,
+ *  which drew as an empty box several lines tall; the first keystroke then re-split the note, threw that box
+ *  away and put the character in the paragraph above. The last block owns that line ending now, so the caret
+ *  stays in the box it was typed in and the character lands where the person is looking. */
+test("Enter at the end of the last paragraph keeps the caret in that block", async ({ page }) => {
+  await openApp(page);
+  await newNote(page, "Tail", "Only paragraph\n");
+  await setMode(page, "live");
+  const box = page.locator('textarea[aria-label="Current block"]').first();
+  await box.click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  // One box, not two: the blank block the caret used to land in is gone.
+  await expect(page.locator('textarea[aria-label="Current block"]')).toHaveCount(1);
+  // And it is one empty line taller, not five: the box is the paragraph plus the line it owns.
+  const afterEnter = await box.evaluate((el: HTMLTextAreaElement) => ({
+    client: el.clientHeight,
+    scroll: el.scrollHeight,
+    line: parseFloat(getComputedStyle(el).lineHeight) || 0,
+  }));
+  expect(afterEnter.client).toBeLessThanOrEqual(afterEnter.line * 3);
+  expect(afterEnter.client).toBeGreaterThanOrEqual(afterEnter.scroll - 1);
+  // The keystroke lands in this block, in the box the caret is in.
+  await page.keyboard.type("X");
+  const typed = await box.inputValue();
+  expect(typed.replace(/\n$/, "")).toBe("Only paragraph\nX");
+  // The store debounces, so the saved text is polled rather than read once.
+  await expect.poll(async () => {
+    const saved = await readWorkspace(page);
+    return saved.notes.find((n) => n.title === "Tail")?.content.replace(/\n+$/, "");
+  }).toBe("Only paragraph\nX");
 });
