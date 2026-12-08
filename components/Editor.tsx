@@ -442,8 +442,26 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     ? (note.content.length === 0 ? 0 : null)
     : caretAfterWrite === null || holdsCaret(active) || caretUnit < 0 ? active : caretUnit;
   const activeUnit: Unit | null = shownActive !== null ? units[shownActive] ?? null : null;
+  /** A caret a tap owes the block it opened: where in the note it goes, and which block owes it. Applied by the
+   *  layout effect below, in the same commit that draws the field, so nothing the person types next can arrive
+   *  before it. */
+  const tapCaret = useRef<{ index: number; at: number } | null>(null);
   /** Where the block in source stops covering the note: past its own text when it owns the line ending after it. */
   const activeEnd = sourceEnd(shownActive);
+  // The caret a tap owes, applied as the field that holds it is committed: synchronously with the click, so a
+  // key pressed straight afterwards lands where the person tapped instead of racing the placement.
+  useLayoutEffect(() => {
+    const owed = tapCaret.current;
+    if (!owed || owed.index !== shownActive) return;
+    tapCaret.current = null;
+    const field = ta.current;
+    const unit = units[owed.index];
+    if (!field || !unit) return;
+    field.focus();
+    const local = Math.max(0, Math.min(unit.end - unit.start, owed.at - unit.start));
+    field.setSelectionRange(local, local);
+    setSel(unit.start + local);
+  }, [shownActive, units]);
   const refused = split.blocks.length === 1 && split.blocks[0].kind === UNSPLIT;
   /** The reading container, which is what a heading link scrolls and what a task click edits through. */
   const readRef = useRef<HTMLDivElement>(null);
@@ -1047,15 +1065,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     const unit = units[index];
     if (!unit) return;
     setCaretAfterWrite(null);
+    // The caret is placed when the block's field has been drawn, not on the next frame. A frame later, a key
+    // the person pressed in the meantime has already been handled: Backspace at the start of the block it just
+    // moved into was pressed before the caret arrived, so it did nothing, and the frame then put the caret
+    // back where the tap was. The placement is owed to the render that shows the field, so it is done there.
+    tapCaret.current = { index, at: caretIn(unit, el, x, y) };
     setActive(index);
-    const at = caretIn(unit, el, x, y);
-    requestAnimationFrame(() => {
-      if (!ta.current) return;
-      ta.current.focus();
-      const local = Math.max(0, Math.min(unit.end - unit.start, at - unit.start));
-      ta.current.setSelectionRange(local, local);
-      setSel(unit.start + local);
-    });
   };
 
   // The clearance under the note belongs to whichever element is last in the column: the textarea when
