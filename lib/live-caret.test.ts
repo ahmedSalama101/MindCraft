@@ -187,9 +187,13 @@ describe("the caret in the live editor", () => {
     await mount();
     const ta = await open("Two blocks");
     ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
+    // The end of the paragraph's text, not the end of the textarea: since 1bbc297 the block owns the line
+    // ending that ends it, so the value runs one character past the text and its end is the blank line.
+    const textEnd = ta.value.endsWith("\n") ? ta.value.length - 1 : ta.value.length;
+    ta.setSelectionRange(textEnd, textEnd);
     await type(ta, "X");
-    expect(ta.value, "the character goes where the caret was, in the same block").toBe("firstX");
+    // The block owns its terminator, so the value is the text plus that one character.
+    expect(ta.value, "the character goes where the caret was, in the same block").toBe("firstX\n");
     expect(ta.dataset.unit, "and the source does not move to the block after it").toBe("0");
     expect(await until((c) => c === "firstX\n\nsecond")).toBe("firstX\n\nsecond");
   });
@@ -218,13 +222,15 @@ describe("the caret in the live editor", () => {
     await writeDoc(WORKSPACE_KEY, { notes: [note("Two blocks", "first\n\nsecond")], folders: [] });
     await mount();
     const first = await open("Two blocks");
-    expect(first.value).toBe("first");
+    // A block owns the line ending that ends it (1bbc297), so a value carries its terminator.
+    expect(first.value).toBe("first\n");
     first.focus();
     first.setSelectionRange(0, 0);
     await key(first, "End", { ctrlKey: true });
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     const last = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Current block"]');
     if (!last) throw new Error("Ctrl+End put no block in source");
+    // The note ends at "second" with no line ending after it, so this block owns none.
     expect(last.value, "Ctrl+End moves the source to the last block with text").toBe("second");
     expect(last.selectionStart).toBe(6);
     await type(last, "!");

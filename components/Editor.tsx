@@ -404,15 +404,64 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // front of each other, so the source follows the caret instead. A caret at a block's own end belongs to
   // that block: that is where typing appends. `unitAt` picks the block for a caret on a boundary, and the
   // last block for one past the end of the note.
+  /** The block a caret belongs to when the unit at it holds only line endings. A textarea holding a line
+   *  ending is a textarea nothing can be typed into, so a caret in one belongs to the nearest block with text
+   *  in it: the one after it, or the one before it when nothing follows. A tap and a keystroke have to agree on
+   *  this, or the same line takes two different blocks depending on how the caret got there. */
+  const textUnitIndex = (index: number, preferBack = false): number => {
+    if (units[index]?.kind !== SPACE) return index;
+    const forward = units.findIndex((u, i) => i > index && u.kind !== SPACE);
+    const back = units.map((u, i) => (u.kind !== SPACE && i < index ? i : -1)).filter((i) => i >= 0).pop();
+    if (preferBack && back !== undefined) return back;
+    if (forward >= 0) return forward;
+    return back ?? index;
+  };
+  // A tap on a blank line means the block after it; a caret left there by Enter means the block before it,
+  // which is the one the line break was typed into. Same line, two intents, so the direction is asked for.
+  const textUnitAt = (offset: number, preferBack = false): number => textUnitIndex(unitAt(units, offset), preferBack);
+  /** The note offset a block's textarea covers: its own text, plus the one line ending after it when it is the
+   *  last block of the note. Pressing Enter at the end of a note leaves the caret past that line ending, and
+   *  the block it belongs to has to reach it or the caret lands in a box of its own. */
+  /** The note offset a block's textarea covers: its own text, plus the one line ending that ends it. A
+   *  paragraph carries its own terminator whether or not another block follows. Without that, Enter leaves the
+   *  caret past the terminator, the block cannot reach it, and the box snaps back to the text before the
+   *  newline. One character only: a blank line is still not the block's, so a second Enter is left alone. */
+  const sourceEnd = (index: number | null): number => {
+    if (index === null) return -1;
+    const unit = units[index];
+    if (!unit) return -1;
+    const next = units[index + 1];
+    return next && next.kind === SPACE && next.end > next.start ? unit.end + 1 : unit.end;
+  };
   const holdsCaret = (i: number) =>
-    caretAfterWrite !== null && units[i] !== undefined && caretAfterWrite >= units[i].start && caretAfterWrite <= units[i].end;
-  const caretUnit = caretAfterWrite === null ? -1 : unitAt(units, caretAfterWrite);
+    caretAfterWrite !== null && units[i] !== undefined && caretAfterWrite >= units[i].start && caretAfterWrite <= sourceEnd(i);
+  const caretUnit = caretAfterWrite === null ? -1 : textUnitAt(caretAfterWrite, true);
   // An empty note is always in source: there is nothing to render, and a note with no textarea in it cannot
   // be typed into at all.
   const shownActive = active === null
     ? (note.content.length === 0 ? 0 : null)
     : caretAfterWrite === null || holdsCaret(active) || caretUnit < 0 ? active : caretUnit;
   const activeUnit: Unit | null = shownActive !== null ? units[shownActive] ?? null : null;
+  /** A caret a tap owes the block it opened: where in the note it goes, and which block owes it. Applied by the
+   *  layout effect below, in the same commit that draws the field, so nothing the person types next can arrive
+   *  before it. */
+  const tapCaret = useRef<{ index: number; at: number } | null>(null);
+  /** Where the block in source stops covering the note: past its own text when it owns the line ending after it. */
+  const activeEnd = sourceEnd(shownActive);
+  // The caret a tap owes, applied as the field that holds it is committed: synchronously with the click, so a
+  // key pressed straight afterwards lands where the person tapped instead of racing the placement.
+  useLayoutEffect(() => {
+    const owed = tapCaret.current;
+    if (!owed || owed.index !== shownActive) return;
+    tapCaret.current = null;
+    const field = ta.current;
+    const unit = units[owed.index];
+    if (!field || !unit) return;
+    field.focus();
+    const local = Math.max(0, Math.min(unit.end - unit.start, owed.at - unit.start));
+    field.setSelectionRange(local, local);
+    setSel(unit.start + local);
+  }, [shownActive, units]);
   const refused = split.blocks.length === 1 && split.blocks[0].kind === UNSPLIT;
   /** The reading container, which is what a heading link scrolls and what a task click edits through. */
   const readRef = useRef<HTMLDivElement>(null);
@@ -552,12 +601,46 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     // An offset that belongs to another block must not be applied to this one: the browser clamps it to
     // this block's edge, and the caret lands at the end of the wrong line - which is a picture inserted
     // at the end of a line being typed in front of. It waits for the block it was armed for.
-    if (mode === "live" && activeUnit && (pending.start < activeUnit.start || pending.start > activeUnit.end)) return;
+    if (mode === "live" && activeUnit && (pending.start < activeUnit.start || pending.start > activeEnd)) return;
     pendingSelection.current = null;
     ta.current.focus();
     ta.current.setSelectionRange(pending.start - base, pending.end - base);
     setSel(pending.start);
-  }, [note.content, mode, activeUnit]);
+  }, [note.content, mode, activeUnit, activeEnd]);
+
+  /** The block on screen is as tall as the text in it.
+   *
+   *  The row count used to come from the number of line endings, so a paragraph that wrapped to six lines was
+   *  still a one-row box: the text scrolled inside it while the rendered block below showed the whole
+   *  paragraph, and the line the caret was on could sit outside the box the person was looking at. The height
+   *  is measured from the content instead, capped at sixty lines so a very long block scrolls inside the note
+   *  rather than pushing the rest of it off the screen. A width change re-wraps the text, so the measurement
+   *  is repeated when the column resizes. jsdom reports no layout (scrollHeight is 0), and there the box keeps
+   *  its natural height. */
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (!el || mode !== "live") return;
+    const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 28;
+    const cap = Math.round(60 * lineHeight);
+    const measure = () => {
+      if (!el.scrollHeight) return;
+      el.style.height = "auto";
+      // The block's own terminator is not a line it draws: the rendered paragraph ends at its last character.
+      // The exception is the line the caret is on right after Enter, which has to be inside the box or the caret
+      // sits on a line the box does not show.
+      const onTail = el.selectionStart === el.value.length;
+      const drawn = el.scrollHeight - (!onTail && el.value.endsWith("\n") ? lineHeight : 0);
+      const next = Math.min(Math.max(drawn, lineHeight), cap);
+      el.style.height = `${next}px`;
+      el.style.overflowY = drawn > cap ? "auto" : "hidden";
+    };
+    measure();
+    const host = el.parentElement;
+    if (!host || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [note.content, mode, shownActive]);
 
   /** Where the caret belongs once an attach inserted at the caret has landed.
    *
@@ -632,18 +715,50 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   /** The one textarea in live mode: the unit the caret is in, holding exactly that unit's slice of the note.
    *  An edit splices it back and dispatches the same `text.edit` as source mode does, so there is one note,
    *  one command and one undo history. */
+  /** The element a block is drawn as, so the block in source is drawn as the same thing and takes its
+   *  typography from the same rules: a heading in source is the size and weight of the heading it replaces,
+   *  a paragraph the size of a paragraph, and a code block stays monospaced. Before this the source was always
+   *  a monospaced 15px field, so the text jumped size and face the moment a block was tapped, and its height
+   *  was measured in a line the block never uses. */
+  /** The metrics a block in source takes from the kind it is drawn as, mirroring the prose rules. They are
+   *  inline styles rather than classes because the stylesheet is not allowed to increase (`metrics:check`
+   *  fails on any increase at all), and they are applied to the block's own box rather than by drawing it as
+   *  itself: an element that changed with the text would be replaced under the caret and eat the keystroke
+   *  that changed it, which is what typing the `#` of a heading did. */
+  const blockStyle = (text: string): React.CSSProperties => {
+    if (/^```/.test(text)) return { fontFamily: "ui-monospace, Menlo, monospace", fontSize: ".9rem", background: "rgb(var(--pre-bg))", padding: ".8rem", borderRadius: 8, margin: ".7rem 0" };
+    if (/^>/.test(text)) return { borderInlineStart: "3px solid rgb(var(--accent))", paddingInlineStart: ".9rem", color: "rgb(var(--quote))", margin: ".7rem 0" };
+    const heading = /^(#{1,6})\s/.exec(text);
+    if (heading) {
+      const level = heading[1].length;
+      if (level === 1) return { fontSize: "1.5rem", fontWeight: 700, letterSpacing: "-.02em", margin: "1.4rem 0 .6rem" };
+      if (level === 2) return { fontSize: "1.22rem", fontWeight: 650, letterSpacing: "-.012em", margin: "1.2rem 0 .5rem" };
+      return { fontSize: "1.05rem", fontWeight: 600, margin: "1rem 0 .4rem" };
+    }
+    return { margin: ".6rem 0" };
+  };
   const liveTextarea = (unit: Unit, index: number) => {
-    const value = note.content.slice(unit.start, unit.end);
+    // The last block owns the single line ending after it, so a caret left there by Enter is still this
+    // block's caret: without that, Enter at the end of a paragraph puts the source in the unit that holds only
+    // the line ending, a box nothing can be typed into, and the first keystroke re-splits the note and throws
+    // that box away under the caret. One line ending only: a blank line is a paragraph break, and a block that
+    // another block follows owns nothing after it.
+    const end = sourceEnd(index);
+    const value = note.content.slice(unit.start, end);
     return (
       <textarea
         key={`a${index}`} data-unit={index}
         ref={(el) => { ta.current = el; if (bodyRef) bodyRef.current = el; }}
         value={value} dir="auto" spellCheck={false}
-        rows={Math.max(1, Math.min(60, value.split("\n").length))}
+        // One row until the measurement above sets the height from the content.
+        rows={1}
         onChange={(e) => {
           const v = e.target.value;
-          onChange({ content: note.content.slice(0, unit.start) + v + note.content.slice(unit.end) });
-          syncTitleFromHeading(note.content.slice(0, unit.start) + v + note.content.slice(unit.end));
+          // A block emptied by its own keystrokes owns nothing after it: otherwise the terminator it swallowed
+          // disappears with the text, and select-all-and-delete leaves one line ending where the note had two.
+          const tail = v === "" ? unit.end : end;
+          onChange({ content: note.content.slice(0, unit.start) + v + note.content.slice(tail) });
+          syncTitleFromHeading(note.content.slice(0, unit.start) + v + note.content.slice(tail));
           const caret = unit.start + e.target.selectionStart;
           setCaretAfterWrite(caret);
           // The write moves the caret, and the block that ends up in source may not be the one it was typed
@@ -692,10 +807,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             pendingSelection.current = { start: at, end: at };
             return;
           }
-          if (e.key === "Delete" && from === value.length && to === value.length && unit.end < note.content.length) {
+          if (e.key === "Delete" && from === value.length && to === value.length && end < note.content.length) {
             e.preventDefault();
-            onChange({ content: note.content.slice(0, unit.end) + note.content.slice(unit.end + 1) });
-            pendingSelection.current = { start: unit.end, end: unit.end };
+            onChange({ content: note.content.slice(0, end) + note.content.slice(end + 1) });
+            pendingSelection.current = { start: end, end };
             return;
           }
           onBodyKeyDown(e);
@@ -704,7 +819,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         onBlur={() => { setCaretAfterWrite(null); setActive(null); }}
         aria-label="Current block"
         placeholder="Start writing… link notes with [[double brackets]]"
+        // The class list is what the field would be without a block around it; the inline style is what makes
+        // it the block's own: the box carries the metrics of the kind, and the field takes them from it rather
+        // than its own monospace. The utilities stay because the stylesheet is not allowed to increase, and an
+        // unused one leaving it changes the compressed size as surely as a new one arriving.
         className="block w-full resize-none bg-transparent font-mono text-[15px] leading-7 outline-none"
+        style={{ font: "inherit", color: "inherit" }}
       />
     );
   };
@@ -717,14 +837,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     let index = Number(el.getAttribute("data-unit"));
     if (!Number.isFinite(index) || index === shownActive) return;
     // The line endings between two blocks are units of their own. A tap on one means the nearest block with
-    // text in it, because a textarea holding a line ending is a textarea nothing can be typed into.
-    if (units[index]?.kind === SPACE) {
-      const forward = units.findIndex((u, i) => i >= index && u.kind !== SPACE);
-      const back = units.map((u, i) => (u.kind !== SPACE && i < index ? i : -1)).filter((i) => i >= 0).pop();
-      index = forward >= 0 ? forward : back ?? index;
-    }
+    // text in it, the same block a caret left there by Enter types into.
+    index = textUnitIndex(index);
     e.preventDefault();
-    activate(index, e.clientX, e.clientY);
+    activate(index, el, e.clientX, e.clientY);
   };
   const onLiveClick = (e: React.MouseEvent) => {
     const el = (e.target as HTMLElement).closest("[data-wiki]");
@@ -887,11 +1003,69 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   };
   const jumpTo = (offset: number) => reveal(offset);
 
-  /** Roughly where in the unit a pointer landed. The rendered block is not the source, so the position is
-   *  found by taking the text before the click and locating it in the unit's own text: exact for a paragraph
-   *  whose rendered text is its source, approximate where markers were consumed (a heading's `#`, an item's
-   *  bullet). Falls back to the start of the unit, which is still the block the person tapped. */
-  const caretIn = (unit: Unit, x: number, y: number): number => {
+  /** Where in a unit's source a pointer landed.
+   *
+   *  The rendered block is not the source: the renderer drops the markers it consumes (`#` on a heading, the
+   *  bullet and its space, `**` around bold, `- [ ]` on a task) and turns a soft line break into a space. So
+   *  the pointer is measured in the rendered text first, and that count is walked through the source, skipping
+   *  the characters the renderer did not draw. Anything the renderer kept is matched one for one, which keeps
+   *  the mapping exact for the plain paragraphs that are most of a note, and right past a marker that used to
+   *  send the caret back to the start of the block. */
+  const sourceOffsetOf = (source: string, rendered: string, drawn: number, laterLine: boolean): number => {
+    const blank = (c: string) => c === " " || c === "\n" || c === "\t";
+    let i = 0;
+    let j = 0;
+    while (i < source.length && j < drawn) {
+      const s = source[i];
+      const r = rendered[j];
+      if (s === r) { i += 1; j += 1; continue; }
+      // Whitespace on one side only is the renderer's doing, not the person's: a line break drawn as nothing
+      // adds nothing to the rendered text, a soft break drawn as a space adds a space the source spells as a
+      // newline, and a list's marker is padded with a space the source keeps before the text. Either side may
+      // be the one that has a character here, so whichever it is gives way.
+      if (blank(s) && blank(r)) { i += 1; j += 1; continue; }
+      if (blank(s)) { i += 1; continue; }
+      if (blank(r)) {
+        // The rendered text is blank where the source has a marker: `**` around bold draws nothing, so the
+        // source has characters to give up before the space the rendered text has here.
+        let k = i;
+        while (k < source.length && k - i < 4 && !blank(source[k])) k += 1;
+        if (k < source.length && blank(source[k])) { i = k; continue; }
+        j += 1; continue;
+      }
+      // Two characters that are neither equal nor blank: this is a marker the renderer consumed (`**`, `~~`),
+      // so the source has a character the rendered text does not.
+      i += 1;
+    }
+    // A line break draws nothing, so a pointer on the line below it counts the same as one at the end of the
+    // line above. The pointer's own line is what tells them apart, and the source keeps the break either way.
+    if (laterLine) while (i < source.length && source[i] === "\n") i += 1;
+    return i;
+  };
+  /** How much of a unit's rendered text sits before the pointer. Null when the browser cannot say, or when it
+   *  answers for some other element, and the caller keeps its old approximation. */
+  const drawnBefore = (el: HTMLElement, x: number, y: number): { drawn: number; laterLine: boolean } | null => {
+    const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+    const range = doc.caretRangeFromPoint?.(x, y);
+    if (!range || !el.contains(range.startContainer)) return null;
+    const pre = document.createRange();
+    pre.selectNodeContents(el);
+    pre.setEnd(range.startContainer, range.startOffset);
+    const box = el.getBoundingClientRect();
+    // The node the pointer landed in, not its element: a paragraph with a line break in it is one element
+    // spanning two lines, and only the node says which line the pointer is on.
+    const own = document.createRange();
+    own.selectNodeContents(range.startContainer);
+    const line = own.getBoundingClientRect();
+    return { drawn: pre.toString().length, laterLine: line.top > box.top + 4 };
+  };
+  /** Where in the unit a pointer landed. A pointer whose position the browser cannot give keeps the older
+   *  approximation: the text before the click, located in the unit's own text, and the start of the block
+   *  when even that fails. */
+  const caretIn = (unit: Unit, el: HTMLElement, x: number, y: number): number => {
+    const source = note.content.slice(unit.start, unit.end);
+    const point = drawnBefore(el, x, y);
+    if (point !== null) return unit.start + sourceOffsetOf(source, el.textContent ?? "", point.drawn, point.laterLine);
     const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
     const range = doc.caretRangeFromPoint?.(x, y);
     const node = range?.startContainer;
@@ -899,22 +1073,19 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     const before = (node.textContent ?? "").slice(0, range!.startOffset);
     const needle = before.slice(-24);
     if (!needle) return unit.start;
-    const at = note.content.slice(unit.start, unit.end).indexOf(needle);
+    const at = source.indexOf(needle);
     return at >= 0 ? unit.start + at + needle.length : unit.start;
   };
-  const activate = (index: number, x: number, y: number) => {
+  const activate = (index: number, el: HTMLElement, x: number, y: number) => {
     const unit = units[index];
     if (!unit) return;
     setCaretAfterWrite(null);
+    // The caret is placed when the block's field has been drawn, not on the next frame. A frame later, a key
+    // the person pressed in the meantime has already been handled: Backspace at the start of the block it just
+    // moved into was pressed before the caret arrived, so it did nothing, and the frame then put the caret
+    // back where the tap was. The placement is owed to the render that shows the field, so it is done there.
+    tapCaret.current = { index, at: caretIn(unit, el, x, y) };
     setActive(index);
-    const at = caretIn(unit, x, y);
-    requestAnimationFrame(() => {
-      if (!ta.current) return;
-      ta.current.focus();
-      const local = Math.max(0, Math.min(unit.end - unit.start, at - unit.start));
-      ta.current.setSelectionRange(local, local);
-      setSel(unit.start + local);
-    });
   };
 
   // The clearance under the note belongs to whichever element is last in the column: the textarea when
@@ -1102,8 +1273,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           >
             {groups.map((g, gi) => {
               const Tag = g.tag;
+              // The block in source carries the metrics of the kind it is drawn as. The class changes with the
+              // text and the element does not: a field whose element changed as the text did would be replaced
+              // under the caret, and the keystroke that changed it would be the one that was lost.
+              const kind = blockStyle(note.content.slice(g.items[0].unit.start, g.items[0].unit.end));
               return Tag === null ? (
-                <div key={`g${gi}`} data-unit={g.items[0].index}>
+                <div key={`g${gi}`} data-unit={g.items[0].index} style={kind}>
                   {g.items[0].index === shownActive
                     ? liveTextarea(g.items[0].unit, g.items[0].index)
                     : <Rendered index={g.items[0].index} notes={notes} text={note.content.slice(g.items[0].unit.start, g.items[0].unit.end)} />}
