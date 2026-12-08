@@ -85,6 +85,49 @@ test.describe("importing a plain markdown file", () => {
       })
       .toBe(true);
   });
+  test("the page stays responsive while a file larger than a note can hold comes in", async ({ page }, testInfo) => {
+    // The import used to do the whole job in one task, so the page stopped answering for the length of it:
+    // 19 s of blocked main thread for a 2 MB file, measured on this suite's own build. The claim here is not
+    // that the note arrives - the test above covers that - but that the page keeps working while it does.
+    // A single task over RESPONSIVE_MS is the app freezing in the person's hand.
+    const RESPONSIVE_MS = 1_500;
+    await page.addInitScript(() => {
+      const w = window as unknown as { __longest?: number };
+      w.__longest = 0;
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) {
+          w.__longest = Math.max(w.__longest ?? 0, Math.round(e.duration));
+        }
+      }).observe({ entryTypes: ["longtask"] });
+    });
+    scriptDialogs(page);
+    await openApp(page);
+
+    const title = uniqueTitle("Responsive import");
+    const path = testInfo.outputPath(`${title}.md`);
+    await writeFile(path, `# ${title}\n` + "x".repeat(2_000_000), "utf8");
+
+    await goToSection(page, "More");
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Import backup or .md file" }).click();
+    (await chooserPromise).setFiles(path);
+
+    // The page has to answer while the import runs, not after it: the device is polled through the whole
+    // thing, and a frozen page cannot answer a poll at all.
+    const polls: number[] = [];
+    let landed = false;
+    for (let i = 0; i < 60 && !landed; i++) {
+      const started = Date.now();
+      landed = (await readWorkspaceSummary(page)).some((n) => n.title === title);
+      polls.push(Date.now() - started);
+      if (!landed) await page.waitForTimeout(200);
+    }
+    expect(landed, "the oversized note reached the device").toBe(true);
+    expect(Math.max(...polls), `the page answered every poll during the import (polls ${JSON.stringify(polls)})`).toBeLessThan(2_000);
+    const longest = await page.evaluate(() => (window as unknown as { __longest?: number }).__longest ?? 0);
+    expect(longest, `the longest single task during the import, in ms`).toBeLessThan(RESPONSIVE_MS);
+  });
+
   test("the imported note is on the device before it is shown in the list", async ({ page }, testInfo) => {
     await page.addInitScript(() => {
       const w = window as unknown as { __writes?: { at: number; titles: string[] }[]; __shownAt?: number | null };

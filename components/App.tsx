@@ -31,6 +31,7 @@ import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
 import { linkTargets, renameLinks } from "@/lib/links";
 import { duplicateNote } from "@/lib/commands/note-commands";
 import { downloadNote } from "@/lib/export-note";
+import { LARGE_NOTE_CHARS } from "@/lib/limits";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { type Theme, applyAccent, applyTheme, legacyTheme } from "@/lib/theme";
@@ -1260,7 +1261,13 @@ export default function App() {
         // A file bigger than a note can hold used to be cut at the limit with nothing said, so the end of
         // the document disappeared and the person was left believing the whole file had come in.
         const cut = text.length > NOTE_CONTENT_LIMIT;
-        const id = create(title, "", cut ? text.slice(0, NOTE_CONTENT_LIMIT) : text);
+        // The note lands in the list, and the editor opens on it only when it is small enough to split and
+        // draw in one pass. A note past LARGE_NOTE_CHARS cannot: opening it costs the page a freeze measured
+        // at about nineteen seconds for 2 MB, which is longer than the import itself and longer than the
+        // person's patience. The row and the message are the evidence the import worked, and the note is on
+        // the device before either of them.
+        const opens = !cut && text.length <= LARGE_NOTE_CHARS;
+        const id = create(title, "", cut ? text.slice(0, NOTE_CONTENT_LIMIT) : text, { open: opens });
         if (!id) return;
         // The note is in the app the moment it is created, but on the device only when the autosave's 250ms
         // debounce fires. Announcing the import before that is a claim a closed tab can falsify - the same
