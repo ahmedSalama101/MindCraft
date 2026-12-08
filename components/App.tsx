@@ -31,6 +31,7 @@ import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
 import { linkTargets, renameLinks } from "@/lib/links";
 import { duplicateNote } from "@/lib/commands/note-commands";
 import { downloadNote } from "@/lib/export-note";
+import { LARGE_NOTE_CHARS } from "@/lib/limits";
 import { tagCounts, hasTag } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { type Theme, applyAccent, applyTheme, legacyTheme } from "@/lib/theme";
@@ -421,7 +422,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshSpaces]);
 
   // The downgrade mirror is written on idle by the data layer; these are the two ways a page leaves before
   // that idle arrives. Installed once, and removed when the app unmounts.
@@ -874,18 +875,18 @@ export default function App() {
   const openTitle = (t: string) => { const f = findByTitle(live, t); f ? openNote(f.id) : create(t); };
   /** The note a heading link opened, so it mounts on its reading surface and the jump has something to land
    *  on. It is one note, not a mode for the session: any other note still opens the way it always did. */
-  const [openRead, setOpenRead] = useState<{ id: string } | null>(null);
+  /** The note a heading link asked to open on its reading surface. Stored as the id, and compared with the
+   *  open note below: the request is spent the moment another note is open, so a stale value is never read
+   *  and no effect has to clear it. */
+  const [openReadId, setOpenReadId] = useState<string | null>(null);
   const [pendingHeading, setPendingHeading] = useState<{ title: string; heading: string } | null>(null);
   const openTitleInRead = (t: string, heading: string) => {
     const f = findByTitle(live, t);
     if (!f) { create(t); return; }
     setPendingHeading({ title: f.title, heading });
-    setOpenRead({ id: f.id });
+    setOpenReadId(f.id);
     openNote(f.id);
   };
-  useEffect(() => {
-    if (openRead && active?.id !== openRead.id) setOpenRead(null);
-  }, [active?.id, openRead]);
   const newFolder = () => {
     const name = prompt("Folder name (use / for nested, e.g. Work/Ideas)")?.trim().replace(/^\/+|\/+$/g, "");
     if (name && !folders.includes(name)) session.run(createFolder({ name }));
@@ -1260,7 +1261,13 @@ export default function App() {
         // A file bigger than a note can hold used to be cut at the limit with nothing said, so the end of
         // the document disappeared and the person was left believing the whole file had come in.
         const cut = text.length > NOTE_CONTENT_LIMIT;
-        const id = create(title, "", cut ? text.slice(0, NOTE_CONTENT_LIMIT) : text);
+        // The note lands in the list, and the editor opens on it only when it is small enough to split and
+        // draw in one pass. A note past LARGE_NOTE_CHARS cannot: opening it costs the page a freeze measured
+        // at about nineteen seconds for 2 MB, which is longer than the import itself and longer than the
+        // person's patience. The row and the message are the evidence the import worked, and the note is on
+        // the device before either of them.
+        const opens = !cut && text.length <= LARGE_NOTE_CHARS;
+        const id = create(title, "", cut ? text.slice(0, NOTE_CONTENT_LIMIT) : text, { open: opens });
         if (!id) return;
         // The note is in the app the moment it is created, but on the device only when the autosave's 250ms
         // debounce fires. Announcing the import before that is a claim a closed tab can falsify - the same
@@ -1930,7 +1937,7 @@ export default function App() {
         ) : tab === "settings" ? settingsPane : trashOpen ? (
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
-          <Editor key={active.id} initialMode={openRead?.id === active.id ? "read" : "edit"} onOpenHeadingTitle={openTitleInRead} pendingHeading={pendingHeading} onHeadingDone={() => setPendingHeading(null)} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
+          <Editor key={active.id} initialMode={openReadId === active.id ? "read" : "edit"} onOpenHeadingTitle={openTitleInRead} pendingHeading={pendingHeading} onHeadingDone={() => setPendingHeading(null)} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}

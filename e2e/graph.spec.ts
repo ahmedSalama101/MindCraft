@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, newNote, openApp, uniqueTitle, waitForWorkspace } from "./helpers";
+import { goToSection, newNote, openApp, readWorkspace, uniqueTitle, waitForWorkspace } from "./helpers";
 
 /**
  * The graph's node list is derived from every note's content, and it is only built while the graph tab
@@ -14,23 +14,9 @@ import { goToSection, newNote, openApp, uniqueTitle, waitForWorkspace } from "./
 test("the graph still draws every note after switching away and back", async ({ page }) => {
   await openApp(page);
   await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
-  const seeded = await page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("mindcraft");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      const value = await new Promise<{ notes: unknown[] } | undefined>((resolve, reject) => {
-        const get = db.transaction("docs", "readonly").objectStore("docs").get("workspace");
-        get.onsuccess = () => resolve((get.result as { value?: { notes: unknown[] } } | undefined)?.value);
-        get.onerror = () => reject(get.error);
-      });
-      return value?.notes.length ?? 0;
-    } finally {
-      db.close();
-    }
-  });
+  // The notebook the app opens on, read the same way the rest of the suite reads it: the open space's own
+  // record, not the legacy `workspace` key, which after the spaces migration only holds a mirror.
+  const seeded = (await readWorkspace(page)).notes.length;
 
   const countLine = page.getByText(/\d+ of \d+ notes/);
 

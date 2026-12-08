@@ -32,8 +32,7 @@ for (const size of SIZES) {
         expect(box!.width).toBeGreaterThanOrEqual(40);
         expect(box!.height).toBeGreaterThanOrEqual(40);
 
-        await page.screenshot({ path: `/downloads/proof/${screen.toLowerCase()}-${size.name}.png` });
-        void info;
+        await page.screenshot({ path: info.outputPath(`${screen.toLowerCase()}-${size.name}.png`) });
 
         // Keyboard: it is the first focusable thing on the screen, and Enter activates it.
         await back.focus();

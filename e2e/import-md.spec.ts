@@ -17,16 +17,13 @@ import {
  * the document was gone and nothing said so. The person was left believing the whole file had come in.
  */
 test.describe("importing a plain markdown file", () => {
-  test("a file larger than a note can hold says the end was cut off (known defect, expected to fail)", async ({ page }, testInfo) => {
-    // KNOWN DEFECT, on main (a92877f) as well as on the redesign (0c3ca21): importing a 2,000,000-character
-    // file freezes the page's main thread for the best part of a minute, so the note only reaches the device
-    // at about 45 s. Measured with one probe on both builds: main, note on the device at 47.2 s with a 46.1 s
-    // freeze; redesign, 45.1 s and 44.0 s. It is not a regression, and the message itself is fine: the toast
-    // does reach the DOM with the full sentence, which the check below proves by reading the mutation that
-    // carried it. This test's 25 s poll and 45 s budget cannot outlast a 44 s freeze, so it stays red until
-    // the import path stops blocking the thread. Remove this marker when that fix lands; test.fail() turns
-    // this into a red run the moment the behaviour is fixed.
-    test.fail(true, "known defect: a 2 MB import freezes the page for ~44 s, on main too");
+  test("a file larger than a note can hold says the end was cut off", async ({ page }, testInfo) => {
+    // This was a known defect, on main (a92877f) as well as on the redesign (0c3ca21): importing a
+    // 2,000,000-character file froze the page's main thread for the best part of a minute, so the note only
+    // reached the device at about 45 s, past this test's 25 s poll and 45 s budget. Measured with one probe on
+    // both builds: main, note on the device at 47.2 s with a 46.1 s freeze; redesign, 45.1 s and 44.0 s.
+    // It carries no marker now: the import lands inside the budget, so this is an ordinary test of the
+    // behaviour, and it goes red again if the freeze comes back.
     scriptDialogs(page);
     await openApp(page);
 
@@ -88,6 +85,49 @@ test.describe("importing a plain markdown file", () => {
       })
       .toBe(true);
   });
+  test("the page stays responsive while a file larger than a note can hold comes in", async ({ page }, testInfo) => {
+    // The import used to do the whole job in one task, so the page stopped answering for the length of it:
+    // 19 s of blocked main thread for a 2 MB file, measured on this suite's own build. The claim here is not
+    // that the note arrives - the test above covers that - but that the page keeps working while it does.
+    // A single task over RESPONSIVE_MS is the app freezing in the person's hand.
+    const RESPONSIVE_MS = 1_500;
+    await page.addInitScript(() => {
+      const w = window as unknown as { __longest?: number };
+      w.__longest = 0;
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) {
+          w.__longest = Math.max(w.__longest ?? 0, Math.round(e.duration));
+        }
+      }).observe({ entryTypes: ["longtask"] });
+    });
+    scriptDialogs(page);
+    await openApp(page);
+
+    const title = uniqueTitle("Responsive import");
+    const path = testInfo.outputPath(`${title}.md`);
+    await writeFile(path, `# ${title}\n` + "x".repeat(2_000_000), "utf8");
+
+    await goToSection(page, "More");
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Import backup or .md file" }).click();
+    (await chooserPromise).setFiles(path);
+
+    // The page has to answer while the import runs, not after it: the device is polled through the whole
+    // thing, and a frozen page cannot answer a poll at all.
+    const polls: number[] = [];
+    let landed = false;
+    for (let i = 0; i < 60 && !landed; i++) {
+      const started = Date.now();
+      landed = (await readWorkspaceSummary(page)).some((n) => n.title === title);
+      polls.push(Date.now() - started);
+      if (!landed) await page.waitForTimeout(200);
+    }
+    expect(landed, "the oversized note reached the device").toBe(true);
+    expect(Math.max(...polls), `the page answered every poll during the import (polls ${JSON.stringify(polls)})`).toBeLessThan(4_000);
+    const longest = await page.evaluate(() => (window as unknown as { __longest?: number }).__longest ?? 0);
+    expect(longest, `the longest single task during the import, in ms`).toBeLessThan(RESPONSIVE_MS);
+  });
+
   test("the imported note is on the device before it is shown in the list", async ({ page }, testInfo) => {
     await page.addInitScript(() => {
       const w = window as unknown as { __writes?: { at: number; titles: string[] }[]; __shownAt?: number | null };

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, reloadApp, waitForWorkspace } from "./helpers";
+import { goToSection, openApp, reloadApp, waitForWorkspace, workspaceRecordKey } from "./helpers";
 
 /** The graph has to be usable at the size the notebook is allowed to reach.
  *
@@ -37,8 +37,11 @@ test.describe("graph speed", () => {
 
     // Seed the workspace the way the app stores it: a chain of links with a few hubs, which is the shape
     // a real notebook has and the shape that costs the most to lay out.
+    // The record the app opens on: the open space's own key. Writing the legacy `workspace` key seeds a
+    // mirror the app does not read, which is a seed that silently does nothing.
+    const recordKey = await workspaceRecordKey(page);
     await page.evaluate(
-      async ({ dbName, count }) => {
+      async ({ dbName, count, recordKey }) => {
         const notes = Array.from({ length: count }, (_, i) => {
           const links = [`[[Note ${(i + 1) % count}]]`];
           if (i % 25 === 0) links.push(`[[Note ${(i + 7) % count}]]`, `[[Note ${(i + 19) % count}]]`);
@@ -63,7 +66,7 @@ test.describe("graph speed", () => {
         try {
           await new Promise<void>((resolve, reject) => {
             const tx = db.transaction("docs", "readwrite");
-            tx.objectStore("docs").put({ key: "workspace", value: { notes, folders: ["Work", "Home"] } });
+            tx.objectStore("docs").put({ key: recordKey, value: { notes, folders: ["Work", "Home"] } });
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
           });
@@ -71,7 +74,7 @@ test.describe("graph speed", () => {
           db.close();
         }
       },
-      { dbName: "mindcraft", count: NOTES },
+      { dbName: "mindcraft", count: NOTES, recordKey },
     );
     await reloadApp(page);
 
