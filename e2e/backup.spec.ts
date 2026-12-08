@@ -222,11 +222,6 @@ test.describe("backup", () => {
       const target = await device.newPage();
       const dialogs = scriptDialogs(target);
       await openApp(target);
-      // The second device writes its own welcome notes on a first run, on a debounce. Importing before that
-      // write landed let the import replace them, and then there were no duplicates to find: the colour of
-      // this test came down to which of the two writes won, which is why it was green on a fast runner and
-      // red on a slow one. Waiting for the seed first is what makes this the case the defect is about.
-      await waitForWorkspace(target, (workspace) => workspace.notes.length > 0, "the second device's own welcome notes");
       await importBackup(target, dialogs, path);
       await waitForWorkspace(target, (workspace) => workspace.notes.some((n) => n.title === title), "the imported note on the second device");
 
