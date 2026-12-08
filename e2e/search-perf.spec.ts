@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, reloadApp, waitForWorkspace } from "./helpers";
+import { goToSection, openApp, reloadApp, waitForWorkspace, workspaceRecordKey } from "./helpers";
 
 /** Search is fast enough to feel live while he types.
  *
@@ -34,8 +34,11 @@ test.describe("search speed", () => {
     await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the app's own first workspace");
 
     // Seed the workspace the way the app stores it, then reload so the app reads it as its own.
+    // The record the app opens on: the open space's own key. Writing the legacy `workspace` key seeds a
+    // mirror the app does not read, which is a seed that silently does nothing.
+    const recordKey = await workspaceRecordKey(page);
     await page.evaluate(
-      async ({ dbName, count }) => {
+      async ({ dbName, count, recordKey }) => {
         const para = "the meeting agenda and minutes for the sprint, follow-up on 2026-12-05, tagged v1.2. ";
         const notes = Array.from({ length: count }, (_, i) => ({
           id: `perf${String(i).padStart(5, "0")}`,
@@ -59,7 +62,7 @@ test.describe("search speed", () => {
         try {
           await new Promise<void>((resolve, reject) => {
             const tx = db.transaction("docs", "readwrite");
-            tx.objectStore("docs").put({ key: "workspace", value: { notes, folders: ["Work", "Home"] } });
+            tx.objectStore("docs").put({ key: recordKey, value: { notes, folders: ["Work", "Home"] } });
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
           });
@@ -67,7 +70,7 @@ test.describe("search speed", () => {
           db.close();
         }
       },
-      { dbName: "mindcraft", count: NOTES },
+      { dbName: "mindcraft", count: NOTES, recordKey },
     );
     await reloadApp(page);
     // The search box lives in the Search section, not in the note list.

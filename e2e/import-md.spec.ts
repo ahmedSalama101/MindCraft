@@ -17,16 +17,13 @@ import {
  * the document was gone and nothing said so. The person was left believing the whole file had come in.
  */
 test.describe("importing a plain markdown file", () => {
-  test("a file larger than a note can hold says the end was cut off (known defect, expected to fail)", async ({ page }, testInfo) => {
-    // KNOWN DEFECT, on main (a92877f) as well as on the redesign (0c3ca21): importing a 2,000,000-character
-    // file freezes the page's main thread for the best part of a minute, so the note only reaches the device
-    // at about 45 s. Measured with one probe on both builds: main, note on the device at 47.2 s with a 46.1 s
-    // freeze; redesign, 45.1 s and 44.0 s. It is not a regression, and the message itself is fine: the toast
-    // does reach the DOM with the full sentence, which the check below proves by reading the mutation that
-    // carried it. This test's 25 s poll and 45 s budget cannot outlast a 44 s freeze, so it stays red until
-    // the import path stops blocking the thread. Remove this marker when that fix lands; test.fail() turns
-    // this into a red run the moment the behaviour is fixed.
-    test.fail(true, "known defect: a 2 MB import freezes the page for ~44 s, on main too");
+  test("a file larger than a note can hold says the end was cut off", async ({ page }, testInfo) => {
+    // This was a known defect, on main (a92877f) as well as on the redesign (0c3ca21): importing a
+    // 2,000,000-character file froze the page's main thread for the best part of a minute, so the note only
+    // reached the device at about 45 s, past this test's 25 s poll and 45 s budget. Measured with one probe on
+    // both builds: main, note on the device at 47.2 s with a 46.1 s freeze; redesign, 45.1 s and 44.0 s.
+    // It carries no marker now: the import lands inside the budget, so this is an ordinary test of the
+    // behaviour, and it goes red again if the freeze comes back.
     scriptDialogs(page);
     await openApp(page);
 
