@@ -559,6 +559,35 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     setSel(pending.start);
   }, [note.content, mode, activeUnit]);
 
+  /** The block on screen is as tall as the text in it.
+   *
+   *  The row count used to come from the number of line endings, so a paragraph that wrapped to six lines was
+   *  still a one-row box: the text scrolled inside it while the rendered block below showed the whole
+   *  paragraph, and the line the caret was on could sit outside the box the person was looking at. The height
+   *  is measured from the content instead, capped at sixty lines so a very long block scrolls inside the note
+   *  rather than pushing the rest of it off the screen. A width change re-wraps the text, so the measurement
+   *  is repeated when the column resizes. jsdom reports no layout (scrollHeight is 0), and there the box keeps
+   *  its natural height. */
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (!el || mode !== "live") return;
+    const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 28;
+    const cap = Math.round(60 * lineHeight);
+    const measure = () => {
+      if (!el.scrollHeight) return;
+      el.style.height = "auto";
+      const next = Math.min(el.scrollHeight, cap);
+      el.style.height = `${next}px`;
+      el.style.overflowY = el.scrollHeight > cap ? "auto" : "hidden";
+    };
+    measure();
+    const host = el.parentElement;
+    if (!host || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [note.content, mode, shownActive]);
+
   /** Where the caret belongs once an attach inserted at the caret has landed.
    *
    *  The content has to arrive before the caret moves: setting the selection first clamps it to the old,
@@ -639,7 +668,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         key={`a${index}`} data-unit={index}
         ref={(el) => { ta.current = el; if (bodyRef) bodyRef.current = el; }}
         value={value} dir="auto" spellCheck={false}
-        rows={Math.max(1, Math.min(60, value.split("\n").length))}
+        // One row until the measurement above sets the height from the content.
+        rows={1}
         onChange={(e) => {
           const v = e.target.value;
           onChange({ content: note.content.slice(0, unit.start) + v + note.content.slice(unit.end) });
