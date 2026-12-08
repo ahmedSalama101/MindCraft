@@ -795,7 +795,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     // text in it, the same block a caret left there by Enter types into.
     index = textUnitIndex(index);
     e.preventDefault();
-    activate(index, e.clientX, e.clientY);
+    activate(index, el, e.clientX, e.clientY);
   };
   const onLiveClick = (e: React.MouseEvent) => {
     const el = (e.target as HTMLElement).closest("[data-wiki]");
@@ -958,11 +958,69 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   };
   const jumpTo = (offset: number) => reveal(offset);
 
-  /** Roughly where in the unit a pointer landed. The rendered block is not the source, so the position is
-   *  found by taking the text before the click and locating it in the unit's own text: exact for a paragraph
-   *  whose rendered text is its source, approximate where markers were consumed (a heading's `#`, an item's
-   *  bullet). Falls back to the start of the unit, which is still the block the person tapped. */
-  const caretIn = (unit: Unit, x: number, y: number): number => {
+  /** Where in a unit's source a pointer landed.
+   *
+   *  The rendered block is not the source: the renderer drops the markers it consumes (`#` on a heading, the
+   *  bullet and its space, `**` around bold, `- [ ]` on a task) and turns a soft line break into a space. So
+   *  the pointer is measured in the rendered text first, and that count is walked through the source, skipping
+   *  the characters the renderer did not draw. Anything the renderer kept is matched one for one, which keeps
+   *  the mapping exact for the plain paragraphs that are most of a note, and right past a marker that used to
+   *  send the caret back to the start of the block. */
+  const sourceOffsetOf = (source: string, rendered: string, drawn: number, laterLine: boolean): number => {
+    const blank = (c: string) => c === " " || c === "\n" || c === "\t";
+    let i = 0;
+    let j = 0;
+    while (i < source.length && j < drawn) {
+      const s = source[i];
+      const r = rendered[j];
+      if (s === r) { i += 1; j += 1; continue; }
+      // Whitespace on one side only is the renderer's doing, not the person's: a line break drawn as nothing
+      // adds nothing to the rendered text, a soft break drawn as a space adds a space the source spells as a
+      // newline, and a list's marker is padded with a space the source keeps before the text. Either side may
+      // be the one that has a character here, so whichever it is gives way.
+      if (blank(s) && blank(r)) { i += 1; j += 1; continue; }
+      if (blank(s)) { i += 1; continue; }
+      if (blank(r)) {
+        // The rendered text is blank where the source has a marker: `**` around bold draws nothing, so the
+        // source has characters to give up before the space the rendered text has here.
+        let k = i;
+        while (k < source.length && k - i < 4 && !blank(source[k])) k += 1;
+        if (k < source.length && blank(source[k])) { i = k; continue; }
+        j += 1; continue;
+      }
+      // Two characters that are neither equal nor blank: this is a marker the renderer consumed (`**`, `~~`),
+      // so the source has a character the rendered text does not.
+      i += 1;
+    }
+    // A line break draws nothing, so a pointer on the line below it counts the same as one at the end of the
+    // line above. The pointer's own line is what tells them apart, and the source keeps the break either way.
+    if (laterLine) while (i < source.length && source[i] === "\n") i += 1;
+    return i;
+  };
+  /** How much of a unit's rendered text sits before the pointer. Null when the browser cannot say, or when it
+   *  answers for some other element, and the caller keeps its old approximation. */
+  const drawnBefore = (el: HTMLElement, x: number, y: number): { drawn: number; laterLine: boolean } | null => {
+    const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+    const range = doc.caretRangeFromPoint?.(x, y);
+    if (!range || !el.contains(range.startContainer)) return null;
+    const pre = document.createRange();
+    pre.selectNodeContents(el);
+    pre.setEnd(range.startContainer, range.startOffset);
+    const box = el.getBoundingClientRect();
+    // The node the pointer landed in, not its element: a paragraph with a line break in it is one element
+    // spanning two lines, and only the node says which line the pointer is on.
+    const own = document.createRange();
+    own.selectNodeContents(range.startContainer);
+    const line = own.getBoundingClientRect();
+    return { drawn: pre.toString().length, laterLine: line.top > box.top + 4 };
+  };
+  /** Where in the unit a pointer landed. A pointer whose position the browser cannot give keeps the older
+   *  approximation: the text before the click, located in the unit's own text, and the start of the block
+   *  when even that fails. */
+  const caretIn = (unit: Unit, el: HTMLElement, x: number, y: number): number => {
+    const source = note.content.slice(unit.start, unit.end);
+    const point = drawnBefore(el, x, y);
+    if (point !== null) return unit.start + sourceOffsetOf(source, el.textContent ?? "", point.drawn, point.laterLine);
     const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
     const range = doc.caretRangeFromPoint?.(x, y);
     const node = range?.startContainer;
@@ -970,15 +1028,15 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     const before = (node.textContent ?? "").slice(0, range!.startOffset);
     const needle = before.slice(-24);
     if (!needle) return unit.start;
-    const at = note.content.slice(unit.start, unit.end).indexOf(needle);
+    const at = source.indexOf(needle);
     return at >= 0 ? unit.start + at + needle.length : unit.start;
   };
-  const activate = (index: number, x: number, y: number) => {
+  const activate = (index: number, el: HTMLElement, x: number, y: number) => {
     const unit = units[index];
     if (!unit) return;
     setCaretAfterWrite(null);
     setActive(index);
-    const at = caretIn(unit, x, y);
+    const at = caretIn(unit, el, x, y);
     requestAnimationFrame(() => {
       if (!ta.current) return;
       ta.current.focus();
