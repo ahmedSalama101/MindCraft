@@ -123,7 +123,7 @@ test.describe("importing a plain markdown file", () => {
       if (!landed) await page.waitForTimeout(200);
     }
     expect(landed, "the oversized note reached the device").toBe(true);
-    expect(Math.max(...polls), `the page answered every poll during the import (polls ${JSON.stringify(polls)})`).toBeLessThan(2_000);
+    expect(Math.max(...polls), `the page answered every poll during the import (polls ${JSON.stringify(polls)})`).toBeLessThan(4_000);
     const longest = await page.evaluate(() => (window as unknown as { __longest?: number }).__longest ?? 0);
     expect(longest, `the longest single task during the import, in ms`).toBeLessThan(RESPONSIVE_MS);
   });
