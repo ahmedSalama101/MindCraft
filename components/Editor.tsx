@@ -714,8 +714,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         rows={1}
         onChange={(e) => {
           const v = e.target.value;
-          onChange({ content: note.content.slice(0, unit.start) + v + note.content.slice(end) });
-          syncTitleFromHeading(note.content.slice(0, unit.start) + v + note.content.slice(end));
+          // A block emptied by its own keystrokes owns nothing after it: otherwise the terminator it swallowed
+          // disappears with the text, and select-all-and-delete leaves one line ending where the note had two.
+          const tail = v === "" ? unit.end : end;
+          onChange({ content: note.content.slice(0, unit.start) + v + note.content.slice(tail) });
+          syncTitleFromHeading(note.content.slice(0, unit.start) + v + note.content.slice(tail));
           const caret = unit.start + e.target.selectionStart;
           setCaretAfterWrite(caret);
           // The write moves the caret, and the block that ends up in source may not be the one it was typed
