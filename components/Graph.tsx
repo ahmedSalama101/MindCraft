@@ -351,7 +351,7 @@ export default function Graph({
       canvas.removeEventListener("pointercancel", onUp);
       canvas.removeEventListener("wheel", onWheel);
     };
-  }, [model, labelled, onOpen, full, applyView]);
+  }, [model, labelled, onOpen, full, applyView, notes, folderHues]);
 
   const zoomBy = (factor: number) => applyView(zoomAt(viewRef.current, factor, { x: 0, y: 0 }));
 

@@ -302,7 +302,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  because a textarea's own select events report the caret of the block that is on screen, and after a
    *  write that block can be one the caret has already left. Only a write sets it, and anything that moves
    *  the source on purpose clears it. */
-  const caretAfterWrite = useRef<number | null>(null);
+  const [caretAfterWrite, setCaretAfterWrite] = useState<number | null>(null);
   /** Which row of the `/` menu is under the arrow keys, and the query Escape closed it for. Keyed by where
    *  the slash is and what has been typed after it, so another line's `/`, or one more character, opens the
    *  menu again: Escape dismisses this command, not the feature. */
@@ -405,13 +405,13 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // that block: that is where typing appends. `unitAt` picks the block for a caret on a boundary, and the
   // last block for one past the end of the note.
   const holdsCaret = (i: number) =>
-    caretAfterWrite.current !== null && units[i] !== undefined && caretAfterWrite.current >= units[i].start && caretAfterWrite.current <= units[i].end;
-  const caretUnit = caretAfterWrite.current === null ? -1 : unitAt(units, caretAfterWrite.current);
+    caretAfterWrite !== null && units[i] !== undefined && caretAfterWrite >= units[i].start && caretAfterWrite <= units[i].end;
+  const caretUnit = caretAfterWrite === null ? -1 : unitAt(units, caretAfterWrite);
   // An empty note is always in source: there is nothing to render, and a note with no textarea in it cannot
   // be typed into at all.
   const shownActive = active === null
     ? (note.content.length === 0 ? 0 : null)
-    : caretAfterWrite.current === null || holdsCaret(active) || caretUnit < 0 ? active : caretUnit;
+    : caretAfterWrite === null || holdsCaret(active) || caretUnit < 0 ? active : caretUnit;
   const activeUnit: Unit | null = shownActive !== null ? units[shownActive] ?? null : null;
   const refused = split.blocks.length === 1 && split.blocks[0].kind === UNSPLIT;
   /** The reading container, which is what a heading link scrolls and what a task click edits through. */
@@ -580,10 +580,6 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       const unit = units[index];
       const local = Math.min(Math.max(target - unit.start, 0), unit.end - unit.start);
       const at = unit.start + local;
-      // The block on screen follows caretAfterWrite, not `active`: leaving it on the offset the caret came
-      // from drags the source back to that line, which is a picture inserted at the end of a line being
-      // typed in front of. It moves with the caret, and the block follows on the next render.
-      caretAfterWrite.current = at;
       if (index === shownActive && ta.current) {
         ta.current.focus();
         ta.current.setSelectionRange(local, local);
@@ -649,7 +645,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           onChange({ content: note.content.slice(0, unit.start) + v + note.content.slice(unit.end) });
           syncTitleFromHeading(note.content.slice(0, unit.start) + v + note.content.slice(unit.end));
           const caret = unit.start + e.target.selectionStart;
-          caretAfterWrite.current = caret;
+          setCaretAfterWrite(caret);
           // The write moves the caret, and the block that ends up in source may not be the one it was typed
           // into, so the caret is put back where the write left it once the new block is on screen.
           pendingSelection.current = { start: caret, end: caret };
@@ -674,7 +670,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             const edge = units[target];
             if (!edge) return;
             const at = e.key === "End" ? edge.end : edge.start;
-            caretAfterWrite.current = null;
+            setCaretAfterWrite(null);
             setActive(target);
             // The target is often the block already in source, and then setActive changes nothing, so the
             // layout effect that applies a pending selection never runs: the ref stays armed and the next
@@ -705,7 +701,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           onBodyKeyDown(e);
         }}
         onPaste={onBodyPaste} onDrop={onBodyDrop} onDragOver={onBodyDragOver}
-        onBlur={() => { caretAfterWrite.current = null; setActive(null); }}
+        onBlur={() => { setCaretAfterWrite(null); setActive(null); }}
         aria-label="Current block"
         placeholder="Start writing… link notes with [[double brackets]]"
         className="block w-full resize-none bg-transparent font-mono text-[15px] leading-7 outline-none"
@@ -880,7 +876,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     if (mode === "read") setMode("live");
     const index = unitAt(units, start);
     const unit = units[index];
-    caretAfterWrite.current = null;
+    setCaretAfterWrite(null);
     setActive(index >= 0 ? index : null);
     requestAnimationFrame(() => {
       ta.current?.focus();
@@ -909,7 +905,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const activate = (index: number, x: number, y: number) => {
     const unit = units[index];
     if (!unit) return;
-    caretAfterWrite.current = null;
+    setCaretAfterWrite(null);
     setActive(index);
     const at = caretIn(unit, x, y);
     requestAnimationFrame(() => {
@@ -1385,7 +1381,15 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // The picture went in where the caret was, so the caret goes after it and the next thing typed
             // is written after the picture rather than in front of it. An append (drop, paste, the menu's
             // Attach item) leaves the caret where the person left it.
-            if (at !== null && typeof inserted === "number") setCaretAfterAttach({ target: at + inserted, length: note.content.length + inserted });
+            if (at !== null && typeof inserted === "number") {
+              const target = at + inserted;
+              setCaretAfterAttach({ target, length: note.content.length + inserted });
+              // The block on screen follows the caret the attach leaves behind, not `active`: leaving it on
+              // the offset the caret came from drags the source back to that line, which is a picture
+              // inserted at the end of a line being typed in front of. The offset is known here, so the
+              // block is named here rather than by an effect once the content lands.
+              setCaretAfterWrite(target);
+            }
           }} />
         </div>
       </div>

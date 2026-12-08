@@ -421,7 +421,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshSpaces]);
 
   // The downgrade mirror is written on idle by the data layer; these are the two ways a page leaves before
   // that idle arrives. Installed once, and removed when the app unmounts.
@@ -874,18 +874,18 @@ export default function App() {
   const openTitle = (t: string) => { const f = findByTitle(live, t); f ? openNote(f.id) : create(t); };
   /** The note a heading link opened, so it mounts on its reading surface and the jump has something to land
    *  on. It is one note, not a mode for the session: any other note still opens the way it always did. */
-  const [openRead, setOpenRead] = useState<{ id: string } | null>(null);
+  /** The note a heading link asked to open on its reading surface. Stored as the id, and compared with the
+   *  open note below: the request is spent the moment another note is open, so a stale value is never read
+   *  and no effect has to clear it. */
+  const [openReadId, setOpenReadId] = useState<string | null>(null);
   const [pendingHeading, setPendingHeading] = useState<{ title: string; heading: string } | null>(null);
   const openTitleInRead = (t: string, heading: string) => {
     const f = findByTitle(live, t);
     if (!f) { create(t); return; }
     setPendingHeading({ title: f.title, heading });
-    setOpenRead({ id: f.id });
+    setOpenReadId(f.id);
     openNote(f.id);
   };
-  useEffect(() => {
-    if (openRead && active?.id !== openRead.id) setOpenRead(null);
-  }, [active?.id, openRead]);
   const newFolder = () => {
     const name = prompt("Folder name (use / for nested, e.g. Work/Ideas)")?.trim().replace(/^\/+|\/+$/g, "");
     if (name && !folders.includes(name)) session.run(createFolder({ name }));
@@ -1930,7 +1930,7 @@ export default function App() {
         ) : tab === "settings" ? settingsPane : trashOpen ? (
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
-          <Editor key={active.id} initialMode={openRead?.id === active.id ? "read" : "edit"} onOpenHeadingTitle={openTitleInRead} pendingHeading={pendingHeading} onHeadingDone={() => setPendingHeading(null)} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
+          <Editor key={active.id} initialMode={openReadId === active.id ? "read" : "edit"} onOpenHeadingTitle={openTitleInRead} pendingHeading={pendingHeading} onHeadingDone={() => setPendingHeading(null)} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}

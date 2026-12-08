@@ -113,10 +113,7 @@ export default function SpaceMenu({ live, deleted, currentId, trigger, onClose, 
     },
   ];
 
-  let index = -1;
-  const draw = (row: Row) => {
-    index += 1;
-    const at = index;
+  const draw = (row: Row, at: number) => {
     return (
       <div key={row.id}>
         {row.danger && <div role="separator" className="mx-1.5 my-1.5 border-t border-line" />}
@@ -147,13 +144,16 @@ export default function SpaceMenu({ live, deleted, currentId, trigger, onClose, 
       className="note-menu fixed z-40 overflow-auto p-1.5"
     >
       <div className="px-3 py-1.5 text-xs text-dim">Spaces</div>
-      {rowsFor.map(draw)}
+      {rowsFor.map((row, at) => draw(row, at))}
       {deleted.length > 0 && (
         <>
           <div role="separator" className="mx-1.5 my-1.5 border-t border-line" />
           <div className="px-3 py-1.5 text-xs text-dim">Deleted ({plural(deleted.length, "space", "spaces")})</div>
-          {deleted.map((space) =>
-            draw({ id: `restore:${space.id}`, label: `Restore “${space.name}”`, onSelect: () => onRestore(space.id) }),
+          {deleted.map((space, i) =>
+            draw(
+              { id: `restore:${space.id}`, label: `Restore “${space.name}”`, onSelect: () => onRestore(space.id) },
+              rowsFor.length + i,
+            ),
           )}
         </>
       )}
