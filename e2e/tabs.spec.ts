@@ -22,17 +22,12 @@ import {
  *
  * It fails on a build where the second tab's save drops the first tab's note.
  *
- * KNOWN DEFECT, MARKED test.fail (added 2026-12-05). Cause, in one line: every save writes the whole
- * workspace from the memory of the tab that saves, so a tab whose picture predates another tab's write
- * overwrites it. Measured on main 19b3f4d and on PR #23 at 8c55482: the note written in tab A is gone
- * from IndexedDB after tab B saves, and both tabs show the same list after a reload.
- *
- * The obligation is on the fix, not on memory: the commit that lands the two-tab fix must delete the
- * test.fail() call below, in the same commit. Until then this test is expected to fail, and the run
- * only goes red if it passes, which means the fix landed without the marker coming off.
+ * FIXED. Cause, in one line: every save wrote the whole space record from the memory of the tab that
+ * saves, so a tab whose picture predates another tab's write overwrote it. The save is now one
+ * transaction that merges this tab's notebook into the record as it is on the device, note by note
+ * (lib/merge-notes.ts), so the note written in tab A is still there after tab B saves.
  */
 test("a note written in one tab is not lost when another tab saves", async ({ page, context }) => {
-  test.fail(true, "known defect: a save from one tab overwrites a note another tab wrote; delete this marker in the fix commit");
   scriptDialogs(page);
   await openApp(page);
   await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");

@@ -211,9 +211,65 @@ export function updateDoc<T>(key: string, fn: (current: T | null) => T): Promise
             try { tx.abort(); } catch { /* already aborting */ }
             return;
           }
-          const put = store.put({ key, value: next } satisfies Doc);
-          put.onerror = () => { failure = put.error; };
+          try {
+            const put = store.put({ key, value: next } satisfies Doc);
+            put.onerror = () => { failure = put.error; };
+          } catch (err) {
+            // A put that throws (a full disk does, before any request exists) is a failed write with the
+            // device's own reason, not an exception that escapes this handler and leaves the page with
+            // "Uncaught exception in event handler" as the only thing to say.
+            failure = err;
+            try { tx.abort(); } catch { /* already aborting */ }
+          }
         };
+      }),
+  );
+}
+
+/** Writes a record only if its stored revision is still `expectedRev`, in one transaction, and tells the
+ *  caller when it is not. The read and the write are queued in the same turn, so a write that nobody
+ *  contested is issued exactly when a plain write would be, and a contested one is rolled back by the abort
+ *  and left to the caller to merge. `stale` is an answer, not a failure. */
+export function writeIfRevision(key: string, value: unknown, expectedRev: number): Promise<"written" | "stale"> {
+  try {
+    refuseWrite();
+  } catch (err) {
+    return Promise.reject(err);
+  }
+  return openDb().then(
+    (db) =>
+      new Promise<"written" | "stale">((resolve, reject) => {
+        let tx: IDBTransaction;
+        try {
+          tx = db.transaction(DOCS, "readwrite");
+        } catch (err) {
+          reject(err);
+          return;
+        }
+        const store = tx.objectStore(DOCS);
+        let stale = false;
+        let failure: unknown = null;
+        tx.oncomplete = () => resolve("written");
+        tx.onabort = () => (stale ? resolve("stale") : reject(failure ?? tx.error ?? new Error("The write was aborted.")));
+        tx.onerror = () => { if (!stale) failure = failure ?? tx.error; };
+        try {
+          const get = store.get(key) as IDBRequest<Doc | undefined>;
+          get.onsuccess = () => {
+            const rev = (get.result?.value as { rev?: unknown } | undefined)?.rev;
+            if (rev !== expectedRev) {
+              stale = true;
+              try { tx.abort(); } catch { /* already finished */ }
+            }
+          };
+          // The first reason wins: an abort fails every request still queued, and each of those errors is the
+          // abort talking, not the reason for it.
+          get.onerror = () => { failure = failure ?? get.error; };
+          const put = store.put({ key, value } satisfies Doc);
+          put.onerror = () => { failure = failure ?? put.error; };
+        } catch (err) {
+          failure = failure ?? err;
+          try { tx.abort(); } catch { /* already aborting */ }
+        }
       }),
   );
 }
@@ -271,10 +327,16 @@ export async function readRecord<T>(storeName: string, key: string): Promise<T |
 /** Writes several records into different stores as one transaction, so a caller that has to change two
  *  documents together cannot leave one of them behind. An import is the case this exists for: the notes
  *  and the preferences a file carried land together or not at all. */
-export async function putRecords(entries: { store: string; key: string; value: unknown }[]): Promise<void> {
-  await openDb().then(
+export async function putRecords(
+  entries: { store: string; key: string; value: unknown; bumpRev?: boolean }[],
+): Promise<Record<string, number>> {
+  return openDb().then(
     (db) =>
-      new Promise<void>((resolve, reject) => {
+      new Promise<Record<string, number>>((resolve, reject) => {
+        // The revision each `bumpRev` entry committed, keyed by the record's key. It is read and written
+        // inside this transaction, so a caller that has to remember where the record now stands gets the
+        // number that was actually written, not one it reads back after another tab may have written again.
+        const revs: Record<string, number> = {};
         const stores = Array.from(new Set(entries.map((e) => e.store)));
         let tx: IDBTransaction;
         try {
@@ -285,10 +347,31 @@ export async function putRecords(entries: { store: string; key: string; value: u
         }
         let failure: unknown = null;
         for (const e of entries) {
-          const put = tx.objectStore(e.store).put({ key: e.key, value: e.value });
-          put.onerror = () => { failure = put.error; };
+          const objects = tx.objectStore(e.store);
+          if (!e.bumpRev) {
+            const put = objects.put({ key: e.key, value: e.value });
+            put.onerror = () => { failure = put.error; };
+            continue;
+          }
+          // A space record carries a revision that other tabs compare against. A writer that replaces the
+          // record has to move it forward from what is stored now, in this transaction, or a tab holding the
+          // old number would write over the replacement without merging.
+          const get = objects.get(e.key);
+          get.onerror = () => { failure = get.error; };
+          get.onsuccess = () => {
+            const stored = (get.result as Doc | undefined)?.value as { rev?: unknown } | undefined;
+            const rev = (typeof stored?.rev === "number" ? stored.rev : 0) + 1;
+            try {
+              revs[e.key] = rev;
+              const put = objects.put({ key: e.key, value: { ...(e.value as object), rev } });
+              put.onerror = () => { failure = put.error; };
+            } catch (err) {
+              failure = err;
+              try { tx.abort(); } catch { /* already aborting */ }
+            }
+          };
         }
-        tx.oncomplete = () => (failure ? reject(failure) : resolve());
+        tx.oncomplete = () => (failure ? reject(failure) : resolve(revs));
         tx.onerror = () => reject(failure ?? tx.error ?? new Error("The write failed."));
         tx.onabort = () => reject(failure ?? tx.error ?? new Error("The write was aborted."));
       }),

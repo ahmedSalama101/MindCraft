@@ -201,7 +201,7 @@ export async function restoreSpacesBackup(
     }
   }
 
-  const writes = new Map<string, { store: string; key: string; value: unknown }>();
+  const writes = new Map<string, { store: string; key: string; value: unknown; bumpRev?: boolean }>();
   const reports: RestoredSpaceReport[] = [];
   const addedIds = new Map<string, string[]>();
 
@@ -225,7 +225,7 @@ export async function restoreSpacesBackup(
     // The same space listed twice in one file would otherwise be written twice, and the second write would
     // start from the record read before the first. The adoption above already folded both into one record
     // only when the ids matched; a repeated id is rejected at parse time, so this is a guard, not a case.
-    writes.set(`${DOCS}:${workspaceKey(entry.id)}`, { store: DOCS, key: workspaceKey(entry.id), value: next });
+    writes.set(`${DOCS}:${workspaceKey(entry.id)}`, { store: DOCS, key: workspaceKey(entry.id), value: next, bumpRev: true });
     addedIds.set(entry.id, adoption.added.map((note) => note.id));
     reports.push({
       id: entry.id,

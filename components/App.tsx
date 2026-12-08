@@ -43,7 +43,8 @@ import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, Not
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { BOOKMARKS_FOLDER, favouriteCount, favouriteGroups, isBookmark } from "@/lib/favourites";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
-import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, switchSpace, workspaceKey, type Space } from "@/lib/spaces";
+import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
+import { reconcile } from "@/lib/merge-notes";
 import { toggleFavourite } from "@/lib/commands/note-commands";
 import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions, recordRevision, revisionToNote } from "@/lib/revisions";
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
@@ -470,16 +471,36 @@ export default function App() {
    *  until the start has opened one, and a write with no space is refused rather than landing on the legacy
    *  key by accident. */
   const spaceId = useRef("");
+  /** What this tab does with a committed save. The write merged this tab's notebook into what the device
+   *  held, so another tab's notes can have come in and a conflicting edit can have been kept as a second
+   *  note. The tab takes those in without replacing what the person has typed since the write began, and
+   *  says so when two tabs edited the same note: that is the one case a person has to be told about. */
+  const adoptSaved = useCallback((sent: Workspace, saved: SavedNotes) => {
+    if (!saved.merged) return;
+    setNotes((cur) => reconcile(cur, sent.notes, saved.notes));
+    setFolders((cur) => (cur.length === sent.folders.length && cur.every((f, i) => f === sent.folders[i]) ? saved.folders : cur));
+    const conflict = saved.conflicts[0];
+    if (conflict) {
+      const more = saved.conflicts.length > 1 ? ` (and ${saved.conflicts.length - 1} more)` : "";
+      setToast(
+        conflict.kind === "both-edited"
+          ? `"${conflict.title}" was changed in another tab as well. Nothing was written over: both versions are kept, and the one that is not in the note is saved as "${conflict.title} (conflict from another tab)"${more}.`
+          : conflict.kind === "deleted-here-edited-elsewhere"
+            ? `"${conflict.title}" was changed in another tab after you deleted it, so it was kept${more}.`
+            : `"${conflict.title}" was deleted in another tab after you changed it, so your version was kept${more}.`,
+      );
+    }
+  }, []);
   const persist = useCallback(async (data: Workspace) => {
     if (purging.current) return;
     setSave({ state: "saving" });
     try {
-      await writeWorkspace(data);
+      adoptSaved(data, await writeWorkspace(data));
       setSave({ state: "saved", at: Date.now() });
     } catch (err) {
       setSave({ state: "error", error: describeStorageError(err) });
     }
-  }, [writeWorkspace]);
+  }, [writeWorkspace, adoptSaved]);
 
   useEffect(() => {
     // nothing persists until the first read succeeded or the store was confirmed empty
@@ -831,8 +852,15 @@ export default function App() {
       // Through the queue: this is a compare-and-set, and it must not land between an autosave and the
       // purge, or after a purge it started before.
       const next = await serial(() =>
-        updateDoc<Workspace>(workspaceKey(spaceId.current), (cur) => editIfUnchanged(cur ?? { notes, folders }, id, seen, change)),
+        updateDoc<Workspace & { rev?: number }>(workspaceKey(spaceId.current), (cur) => ({
+          ...editIfUnchanged(cur ?? { notes, folders }, id, seen, change),
+          // The revision moves with every write to the record. Without it a tab holding the old number
+          // would take the next save for an uncontested one and write over this edit.
+          rev: (typeof cur?.rev === "number" ? cur.rev : 0) + 1,
+        })),
       );
+      // This tab takes the whole committed record in below, so that record is what it now knows.
+      adoptCommitted(spaceId.current, { notes: next.notes, folders: next.folders }, next.rev);
       setNotes(next.notes);
       setSave({ state: "saved", at: Date.now() });
       return { ok: true as const };
@@ -1239,7 +1267,8 @@ export default function App() {
         // window the backup path closed by awaiting its own write - so this waits for the device too.
         try {
           // Through the queue, so an import cannot land in the middle of a purge or overtake an autosave.
-          await serial(() => saveSpaceNotes(spaceId.current, { notes: workspace.current.notes, folders: workspace.current.folders }));
+          const sent = { notes: workspace.current.notes, folders: workspace.current.folders };
+          adoptSaved(sent, await serial(() => saveSpaceNotes(spaceId.current, sent)));
         } catch (err) {
           // The note never reached the device, so it must not stay in the app pretending it did.
           session.undo();
@@ -1301,20 +1330,26 @@ export default function App() {
       // The notes and the preferences the file carried land together: an import that half applied would
       // leave the interface of a file the person was told had not been imported.
       const importedPrefs: Settings = { ...parsed.settings, rev: prefs.rev + 1 };
+      let importedRev: number | undefined;
       try {
         // Through the queue as well as past the flag: an import is the longest write the app makes, and it
         // is the one an autosave or a purge is most likely to interleave with. The notes and the
         // preferences still land in one transaction, so the import cannot half apply.
-        await serial(() =>
-          putRecords([
-            { store: DOCS, key: workspaceKey(spaceId.current), value: { notes: nextNotes, folders: nextFolders } },
+        importedRev = await serial(async () => {
+          const revs = await putRecords([
+            { store: DOCS, key: workspaceKey(spaceId.current), value: { notes: nextNotes, folders: nextFolders }, bumpRev: true },
             { store: SETTINGS_STORE, key: SETTINGS_KEY, value: importedPrefs },
-          ]),
-        );
+          ]);
+          return revs[workspaceKey(spaceId.current)];
+        });
       } catch (err) {
         alert(`The notes could not be saved on this device, so nothing was imported. ${describeStorageError(err)}`);
         return;
       }
+      // The revision this import committed, taken from inside its transaction. This tab is now at that
+      // record: reading the revision back here instead would miss a write another tab made in between, and
+      // the next save would take itself for uncontested and write over that note.
+      adoptCommitted(spaceId.current, { notes: nextNotes, folders: nextFolders }, importedRev);
       setNotes(nextNotes); setFolders(nextFolders);
       setPrefs(importedPrefs);
       setPrefsProblems(parsed.settingsProblems);
