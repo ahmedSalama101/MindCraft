@@ -45,6 +45,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon, StarIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { BOOKMARKS_FOLDER, favouriteCount, favouriteGroups, isBookmark } from "@/lib/favourites";
+import { LIST_SORTS, readListSort, sortNotes, writeListSort, type ListSort } from "@/lib/list-sort";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
 import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
 import { reconcile } from "@/lib/merge-notes";
@@ -224,6 +225,45 @@ async function loadPreferences(): Promise<{ settings: Settings; problems: Settin
 const NO_NOTES: Note[] = [];
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
+/** How the list is ordered, as a menu in the list's own header. The name of the current order is the
+ *  button, so the list says how it is sorted without being opened. */
+function SortMenu({ mode, onPick }: { mode: ListSort; onPick: (mode: ListSort) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const label = LIST_SORTS.find((s) => s.mode === mode)?.label ?? "Title";
+  // Closing on a press outside is the same rule every other menu in the app follows.
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", h);
+    return () => document.removeEventListener("pointerdown", h);
+  }, [open]);
+  return (
+    <div ref={ref} className="relative shrink-0">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Sort notes by ${label}`}
+        className="rounded-md px-1.5 py-1 text-[10px] uppercase tracking-[0.09em] text-dim active:bg-line"
+      >{label}</button>
+      {open && (
+        <div role="menu" aria-label="Sort notes" className="absolute end-0 top-full z-30 w-40 rounded-xl border border-line bg-panel p-1 shadow-[var(--shadow-island)]">
+          {LIST_SORTS.map((s) => (
+            <button
+              key={s.mode}
+              role="menuitemradio"
+              aria-checked={s.mode === mode}
+              onClick={() => { setOpen(false); onPick(s.mode); }}
+              className={`block w-full rounded px-2 py-2 text-start text-sm ${s.mode === mode ? "bg-line text-ink" : "text-dim"}`}
+            >{s.label}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** One bookmark: the link it holds and the site it points at. Both the Bookmarks pane and the favourites
  *  list draw this row, so a bookmark looks the same wherever it is listed. Opening it opens the note; the
  *  arrow opens the link in a new tab. */
@@ -270,6 +310,10 @@ export default function App() {
   const [installEvt, setInstallEvt] = useState<any>(null);
   const [cfg, setCfg] = useState<AIConfig>(emptyConfig());
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  /** How the notes list is ordered. Read from the device after mount: the page is static HTML, so the first
+   *  paint cannot know what this browser last chose. */
+  const [sortBy, setSortBy] = useState<ListSort>("title");
+  useEffect(() => { setSortBy(readListSort()); }, []);
   const [palette, setPalette] = useState(false);
   // The flag lives in the URL, which only the browser has, so read it through a store instead of state set from
   // an effect: the server render and the first client render both say no.
@@ -1564,11 +1608,19 @@ export default function App() {
     );
   })();
 
+  /** The folders the notes tree draws. Bookmarks is a place of its own with its own list, so its folder is
+   *  not repeated here: one item kind, one list (the split Ahmed asked for). */
+  const treeFolders = allFolders.filter((f) => f !== BOOKMARKS_FOLDER && !f.startsWith(`${BOOKMARKS_FOLDER}/`));
+
   const tree = () => (
     <div className="flex-1 overflow-auto px-2 pb-4">
+      <div className="flex items-center justify-between px-3 pb-1 pt-2">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">Notes</span>
+        <SortMenu mode={sortBy} onPick={(m) => { setSortBy(m); writeListSort(m); }} />
+      </div>
       {favouritesSection}
       {(() => {
-        const loose = live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title));
+        const loose = sortNotes(live.filter((n) => !n.folder && !isBookmark(n)), sortBy);
         if (loose.length === 0) return null;
         return (
           <div>
@@ -1583,11 +1635,11 @@ export default function App() {
           </div>
         );
       })()}
-      {allFolders.map((f) => {
+      {treeFolders.map((f) => {
         const depth = f.split("/").length - 1;
         const hidden = [...collapsed].some((c) => f.startsWith(c + "/"));
         if (hidden) return null;
-        const items = live.filter((n) => n.folder === f).sort((a, b) => a.title.localeCompare(b.title));
+        const items = sortNotes(live.filter((n) => n.folder === f), sortBy);
         const isC = collapsed.has(f);
         return (
           <div key={f} style={{ paddingInlineStart: depth * 12 }}>
@@ -1653,8 +1705,13 @@ export default function App() {
   /** Bookmarks is a place, not a filter: the notes in the Bookmarks folder, each holding a link. Cheap on
    *  purpose - the folder convention and the row, not a fetch, a favicon or a tag. */
   const bookmarkNotes = live.filter(isBookmark);
+  // The tag filter belongs to the notebook, not to one list: a tag picked in Notes filters the bookmarks
+  // too, which is what "the filter applies to every list" means.
+  const shownBookmarks = tagFilter ? bookmarkNotes.filter((n) => hasTag(n, tagFilter)) : bookmarkNotes;
   const bookmarksPane = (
+    <div className="flex min-h-0 flex-1 flex-col">
     <div className="min-h-0 flex-1 overflow-auto px-2 pb-4">
+      {tagFilter && <p className="px-3 py-2 text-xs text-dim">{shownBookmarks.length} bookmark{shownBookmarks.length === 1 ? "" : "s"} tagged #{tagFilter}</p>}
       {bookmarkNotes.length === 0 ? (
         <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
           <BookmarksIcon size={22} className="text-line-strong" />
@@ -1662,9 +1719,13 @@ export default function App() {
           <p className="max-w-[13rem] text-xs text-dim">Paste a link into any note, or save one here to read later.</p>
           <button onClick={() => setBookmarkOpen(true)} className="mt-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[rgb(var(--on-accent))]">Save a link</button>
         </div>
+      ) : shownBookmarks.length === 0 ? (
+        <p className="p-4 text-sm text-dim">No bookmarks tagged #{tagFilter}.</p>
       ) : (
-        bookmarkNotes.map((n) => <BookmarkRow key={n.id} note={n} onOpen={openNote} />)
+        shownBookmarks.map((n) => <BookmarkRow key={n.id} note={n} onOpen={openNote} />)
       )}
+    </div>
+    {tagsPane}
     </div>
   );
 
