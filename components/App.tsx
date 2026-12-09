@@ -1632,7 +1632,7 @@ export default function App() {
       </div>
       {favouritesSection}
       {(() => {
-        const loose = sortNotes(live.filter((n) => !n.folder && !isBookmark(n)), sortBy);
+        const loose = sortNotes(live.filter((n) => !n.folder && !isBookmark(n)), sortBy, (n) => noteTags(n));
         if (loose.length === 0) return null;
         return (
           <div>
@@ -1651,7 +1651,7 @@ export default function App() {
         const depth = f.split("/").length - 1;
         const hidden = [...collapsed].some((c) => f.startsWith(c + "/"));
         if (hidden) return null;
-        const items = sortNotes(live.filter((n) => n.folder === f), sortBy);
+        const items = sortNotes(live.filter((n) => n.folder === f), sortBy, (n) => noteTags(n));
         const isC = collapsed.has(f);
         return (
           <div key={f} style={{ paddingInlineStart: depth * 12 }}>

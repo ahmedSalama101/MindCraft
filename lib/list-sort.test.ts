@@ -21,6 +21,12 @@ describe("sortNotes", () => {
     expect(sortNotes(notes, "created").map((n) => n.title)).toEqual(["Beta", "Gamma", "alpha"]);
   });
 
+  it("orders by the note's first tag, with the untagged notes together at the end", () => {
+    const tagged = [note("zeta", 1, 1), note("alpha", 1, 1), note("mid", 1, 1), note("none-b", 1, 1), note("none-a", 1, 1)];
+    const tags: Record<string, string[]> = { zeta: ["work"], alpha: ["ideas"], mid: ["work", "ideas"], "none-b": [], "none-a": [] };
+    expect(sortNotes(tagged, "tag", (n) => tags[n.title] ?? []).map((n) => n.title)).toEqual(["alpha", "mid", "zeta", "none-a", "none-b"]);
+  });
+
   it("breaks a tie by title, so two notes cannot swap between renders", () => {
     const tied = [note("two", 1, 5), note("one", 1, 5)];
     expect(sortNotes(tied, "updated").map((n) => n.title)).toEqual(["one", "two"]);
