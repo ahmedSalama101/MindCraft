@@ -85,6 +85,7 @@ import SpaceMenu from "./SpaceMenu";
 import BookmarkDialog, { type BookmarkDraft } from "./BookmarkDialog";
 import { DAMAGED_LIST, indexIsDamaged } from "@/lib/rescue-view";
 import type { CommandCall } from "@/lib/commands/types";
+import { IS_PREVIEW, keepPreviewFresh } from "@/lib/preview-freshness";
 
 /** Direct writers that are not commands: the known bypasses of the command layer.
  *
@@ -429,7 +430,11 @@ export default function App() {
       loadAllUrls();
       setReady(true);
       navigator.storage?.persist?.();
-      if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
+      // A preview keeps no offline copy and follows the build that is live (lib/preview-freshness.ts): the
+      // installed app is the only thing that should ever answer from a cache, because it is the only thing
+      // whose staleness nobody can see.
+      if (IS_PREVIEW) void keepPreviewFresh(base);
+      else if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
     })();
     return () => {
       cancelled = true;

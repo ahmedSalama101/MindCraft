@@ -27,6 +27,9 @@ import type { CommandCall } from "@/lib/commands/types";
 import { useEditorSurface } from "@/lib/editor/flag";
 import { marksAt } from "@/lib/editor/marks";
 import { commandCaret } from "@/lib/editor/caret";
+import { fieldsOf, removeField, setField } from "@/lib/properties";
+import type { Field, PropertyType } from "@/lib/properties";
+import PropertiesPanel, { type PanelTab } from "./PropertiesPanel";
 import CodeMirrorSurface, { type SurfaceHandle } from "./CodeMirrorSurface";
 
 type Props = {
@@ -345,7 +348,27 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const [linkDismissed, setLinkDismissed] = useState<string | null>(null);
   const linkRowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
-  const [outline, setOutline] = useState(false);
+  // The note panel: properties and outline, two tabs of one panel. `null` is closed.
+  const [panel, setPanel] = useState<PanelTab | null>(null);
+  /** Types the person chose, by property name. Remembered here rather than in the note: a plain markdown file
+   *  has nowhere to keep a type, and Obsidian keeps them per vault for the same reason. */
+  const [propertyTypes, setPropertyTypes] = useState<Record<string, PropertyType>>({});
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("mindcraft:property-types");
+      if (raw) setPropertyTypes(JSON.parse(raw) as Record<string, PropertyType>);
+    } catch { /* a broken or blocked store is not worth a note that will not open */ }
+  }, []);
+  const rememberType = (key: string, type: PropertyType) => {
+    setPropertyTypes((prev) => {
+      const next = { ...prev, [key]: type };
+      try { window.localStorage.setItem("mindcraft:property-types", JSON.stringify(next)); } catch { /* see above */ }
+      return next;
+    });
+    // Changing a type changes the shape of the value too, so the note is written with the new type at once.
+    const field = fieldsOf(note.content, propertyTypes).find((f) => f.key === key);
+    if (field) setContent(setField(note.content, { ...field, type }));
+  };
   const [find, setFind] = useState(false);
   const [title, setTitle] = useState(editableTitle(note.title, note.content));
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -1031,7 +1054,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  unit the range is in first: the textarea does not exist until that unit is the active one, so setting a
    *  selection before it mounts is a selection on nothing. */
   const reveal = (start: number, end: number = start) => {
-    setOutline(false);
+    setPanel(null);
     // One surface holds the whole note, so revealing a match is putting the selection in it.
     if (cmSurface) { cmSelect(start, end); return; }
     if (mode === "edit") {
@@ -1299,14 +1322,20 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         </div>
       )}
 
-      {outline && (
-        <div className="max-h-48 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
-          <div className="mb-1 text-xs uppercase tracking-wide text-dim">Outline</div>
-          {headings.length === 0 && <div className="text-dim">No headings yet. Start a line with # to add one.</div>}
-          {headings.map((h, i) => (
-            <button key={i} onClick={() => jumpTo(h.offset)} className="block w-full truncate py-1 text-start text-ink active:bg-line" style={{ paddingInlineStart: (h.level - 1) * 12 }} dir="auto">{h.text}</button>
-          ))}
-        </div>
+      {panel && (
+        <PropertiesPanel
+          content={note.content}
+          headings={headings}
+          tab={panel}
+          onTab={setPanel}
+          onClose={() => setPanel(null)}
+          onSetField={(field: Field) => setContent(setField(note.content, field))}
+          onRemoveField={(key: string) => setContent(removeField(note.content, key))}
+          types={propertyTypes}
+          onType={rememberType}
+          onJump={jumpTo}
+          currentOffset={sel}
+        />
       )}
 
       {find && (
@@ -1585,7 +1614,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             {mode !== "read" && (onUndo
               ? <button onClick={() => { if (cmSurface && cmRef.current) cmRef.current.undo(); else onUndo(); }} aria-label="Undo last change" className={NAVBTN}>↶</button>
               : <span aria-hidden="true" className="h-11 w-11 shrink-0" />)}
-            <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`${NAVBTN} ${outline ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
+            <button onClick={() => setPanel(panel ? null : "properties")} aria-label="Outline" aria-pressed={panel !== null} className={`${NAVBTN} ${panel ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
             <button onClick={() => setAi(true)} aria-label="AI assist" className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
             {/* The one mode control on the bar: it switches between reading and writing, and its name is
                 what it switches to. Source is the third surface and it lives in the more menu, because it is
