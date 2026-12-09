@@ -5,8 +5,9 @@
  *  overlapping. `decorationsFor` takes a `Text` and the active lines, so a test can drive it without a view.
  */
 import { type EditorState, type Text } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { preview, type MarkerKind } from "./marker-ranges";
+import { StateField } from "@codemirror/state";
 import { parseFrontmatter } from "../frontmatter";
 
 const marks: Partial<Record<Exclude<MarkerKind, "heading">, Decoration>> = {
@@ -53,8 +54,13 @@ export function decorationsFor(doc: Text, active: ReadonlySet<number>, caretInPr
     // note opens with the caret at 0, and 0 is where the block starts, so every note would show its dashes
     // forever. A caret the person moved into the block reveals it, and the panel is the way to edit it.
     if (!caretInProperties) {
-      ranges.push(Decoration.replace({}).range(0, front.raw.length - 1));
-      ranges.push(Decoration.widget({ widget: propertiesChip(front.properties.length), side: 1 }).range(0));
+      // One block replacement, drawn as the chip: a fold that spans lines has to be a block decoration, and
+      // CodeMirror refuses a line-break replacement from a plugin at all, so this whole layer is provided by a
+      // state field (below) rather than a view plugin. A note with properties used to throw here, and the app's
+      // error boundary took the page.
+      ranges.push(
+        Decoration.replace({ block: true, widget: propertiesChip(front.properties.length) }).range(0, front.raw.length - 1),
+      );
     }
   }
   for (const heading of headings) {
@@ -85,22 +91,20 @@ const propertiesChip = (count: number) =>
     }
   })();
 
-const plugin = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet;
-    constructor(view: EditorView) {
-      this.decorations = decorationsFor(view.state.doc, activeLines(view.state.doc, view.state.selection.ranges), caretInside(view.state));
-    }
-    update(update: ViewUpdate) {
-      if (!update.docChanged && !update.selectionSet && !update.viewportChanged) return;
-      this.decorations = decorationsFor(update.state.doc, activeLines(update.state.doc, update.state.selection.ranges), caretInside(update.state));
-    }
-  },
-  { decorations: (value) => value.decorations },
-);
-
-/** The extension a view mounts. */
-export const livePreview = plugin;
+/** The extension a view mounts.
+ *
+ *  A state field, not a view plugin: this layer folds a note's properties, and a fold that spans lines is a
+ *  replacement of a line break, which CodeMirror allows only from a state field. A plugin threw "Decorations
+ *  that replace line breaks may not be specified via plugins" on every note that had properties.
+ */
+export const livePreview = StateField.define<DecorationSet>({
+  create: (state) => decorationsFor(state.doc, activeLines(state.doc, state.selection.ranges), caretInside(state)),
+  update: (value, tr) =>
+    tr.docChanged || tr.selection
+      ? decorationsFor(tr.state.doc, activeLines(tr.state.doc, tr.state.selection.ranges), caretInside(tr.state))
+      : value,
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 /** Whether the caret is inside the note's frontmatter block, which is the one place it is drawn as text. */
 function caretInside(state: EditorState): boolean {
