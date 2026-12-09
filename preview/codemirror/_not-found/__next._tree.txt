@@ -1,4 +1,4 @@
-:HL["/MindCraft/preview/codemirror/_next/static/chunks/20vqeev6uw5lx.css","style"]
+:HL["/MindCraft/preview/codemirror/_next/static/chunks/10j_0_cu9cl77.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"/_not-found","h":96,"c":"$Q2"}]]
-0:{"b":"-2xToOGB4_qfP55aip08N","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"ciNlQ8q2kHvAjhhcApst0","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
