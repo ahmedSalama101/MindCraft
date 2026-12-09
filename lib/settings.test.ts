@@ -313,9 +313,11 @@ describe("stored shortcuts that parse but are not allowed", () => {
     expect(problemFields(problems)).toEqual(["hotkeys.find.open"]);
   });
 
-  it("drops an override for a command that has no handler, and leaves an id this build does not know", () => {
-    const { settings, problems } = validateSettings({ hotkeys: { "save.flush": "Mod+J", "future.command": "Mod+Alt+J" } });
+  it("drops an override for a command that cannot be rebound, and leaves an id this build does not know", () => {
+    // Escape has to keep closing things, so a stored override for it is dropped; an id this build has never
+    // heard of is left alone, because a build that does know it may read the record next.
+    const { settings, problems } = validateSettings({ hotkeys: { "panel.close": "Mod+J", "future.command": "Mod+Alt+J" } });
     expect(settings.hotkeys).toEqual({ "future.command": "Mod+Alt+J" });
-    expect(problemFields(problems)).toEqual(["hotkeys.save.flush"]);
+    expect(problemFields(problems)).toEqual(["hotkeys.panel.close"]);
   });
 });

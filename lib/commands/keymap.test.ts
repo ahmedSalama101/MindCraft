@@ -28,10 +28,10 @@ describe("BINDINGS", () => {
     }
   });
 
-  it("covers the ten shortcuts Phase 1B starts with", () => {
+  it("covers the shortcuts Phase 1B starts with, and no key that does nothing", () => {
     expect(BINDINGS.map((b) => b.command)).toEqual([
-      "palette.toggle", "edit.undo", "edit.redo", "edit.redo", "format.bold",
-      "format.italic", "find.open", "find.replaceAll", "save.flush", "panel.close",
+      "palette.toggle", "edit.undo", "edit.redo", "edit.redo",
+      "find.open", "find.replaceAll", "panel.close",
     ]);
   });
 });
@@ -267,9 +267,12 @@ describe("rebinding: the table in force", () => {
 
 describe("naming the command that holds a key", () => {
   it("uses the real title for every table binding, never the raw id", () => {
-    expect(bindingProblem("find.open", { key: "s", mod: true })).toBe('Cmd/Ctrl S already does "Save". Change that one first.');
-    expect(bindingProblem("find.open", { key: "b", mod: true })).toMatch(/"Bold"/);
-    expect(bindingProblem("find.open", { key: "i", mod: true })).toMatch(/"Italic"/);
+    expect(bindingProblem("find.open", { key: "k", mod: true })).toMatch(/already does "Command palette"\. Change that one first\./);
+    expect(bindingProblem("find.open", { key: "z", mod: true })).toMatch(/"Undo"/);
+    // Bold, italic and save are no longer in the table, so their keys are free to rebind.
+    for (const key of ["b", "i", "s"]) {
+      expect(bindingProblem("find.open", { key, mod: true })).toBeNull();
+    }
     for (const b of BINDINGS) {
       expect(commandTitle(b.command), b.command).not.toMatch(/\./);
     }

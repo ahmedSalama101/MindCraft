@@ -4,15 +4,25 @@
  *  The document is the stored markdown, character for character: no parse on the way in, no serialise on the
  *  way out. Every change is handed up whole, so the note is saved by the same path the block editor uses.
  *
- *  A change that comes from outside the editor - the app's own undo, a find-and-replace, an AI edit - is
- *  applied as a replacement that is deliberately kept out of CodeMirror's history: the app's history is what
- *  undoes those, and two histories over the same text would take turns undoing each other's work.
+ *  A change that comes from outside the editor - a find-and-replace, an AI apply, a version restore, an insert
+ *  from the island - lands as one CodeMirror transaction labelled as a replace, so it is one undo step in this
+ *  surface's history and one Ctrl+Z puts the note back as it was before the command. CodeMirror owns the
+ *  history of the note body; the app's own stack keeps everything outside it (docs/adr/0028).
  */
-import { useEffect, useRef } from "react";
-import { EditorState, Transaction } from "@codemirror/state";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { redo, undo } from "@codemirror/commands";
 import { editorExtensions } from "@/lib/editor/codemirror-setup";
 import "./codemirror.css";
+
+/** What the editor can ask the surface to do without owning its state. */
+export type SurfaceHandle = {
+  /** The surface's own undo, for the island's Undo control: the body's history is the surface's. */
+  undo: () => void;
+  redo: () => void;
+  focus: () => void;
+};
 
 export type Props = {
   /** The stored body. Read when the surface mounts; later changes from outside arrive as `value`. */
@@ -21,21 +31,41 @@ export type Props = {
   /** The caret, in the note's own offsets, whenever it moves. The app's own commands (a heading, a wrap in
    *  bold, an insert) work from a caret, so they need the surface's, not a textarea's. */
   onSelection?: (range: { start: number; end: number }) => void;
+  /** A caret the app asks for: an insert that leaves the caret after itself, a find that reveals a match, an
+   *  attach that lands at the offset it was picked from. `seq` makes two requests for the same place distinct. */
+  caret?: { at: number; end: number; seq: number };
+  /** Files pasted with (or without) text. The app inserts the text and attaches the files, as the block
+   *  editor does, so a clipboard carrying both keeps both. */
+  onPasteFiles?: (files: File[], text: string) => void;
+  onDropFiles?: (files: File[]) => void;
   ariaLabel?: string;
   className?: string;
 };
 
-export default function CodeMirrorSurface({ value, onChange, onSelection, ariaLabel = "Note body", className }: Props) {
+const CodeMirrorSurface = forwardRef<SurfaceHandle, Props>(function CodeMirrorSurface(
+  { value, onChange, onSelection, caret, onPasteFiles, onDropFiles, ariaLabel = "Note body", className },
+  ref,
+) {
   const host = useRef<HTMLDivElement | null>(null);
   const view = useRef<EditorView | null>(null);
   const change = useRef(onChange);
   const selection = useRef(onSelection);
+  const paste = useRef(onPasteFiles);
+  const drop = useRef(onDropFiles);
   const first = useRef(value);
 
   useEffect(() => {
     change.current = onChange;
     selection.current = onSelection;
-  }, [onChange, onSelection]);
+    paste.current = onPasteFiles;
+    drop.current = onDropFiles;
+  }, [onChange, onSelection, onPasteFiles, onDropFiles]);
+
+  useImperativeHandle(ref, () => ({
+    undo: () => { if (view.current) undo(view.current); },
+    redo: () => { if (view.current) redo(view.current); },
+    focus: () => view.current?.focus(),
+  }), []);
 
   useEffect(() => {
     const parent = host.current;
@@ -58,6 +88,39 @@ export default function CodeMirrorSurface({ value, onChange, onSelection, ariaLa
     };
   }, [ariaLabel]);
 
+  // Files are the app's to store, not the document's to draw: a paste or a drop that carries one is taken over
+  // here and handed up, and the text that came with it is inserted by the app through the same command the
+  // block editor uses. A paste of plain text is left to CodeMirror, which is what makes its own undo work.
+  useEffect(() => {
+    const parent = host.current;
+    if (!parent) return;
+    const onPaste = (event: ClipboardEvent) => {
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (!files.length) return;
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      event.preventDefault();
+      paste.current?.(files, text);
+    };
+    const onDrop = (event: DragEvent) => {
+      const files = Array.from(event.dataTransfer?.files ?? []);
+      if (!files.length) return;
+      // Without this the browser opens the dropped file and the note is left behind.
+      event.preventDefault();
+      drop.current?.(files);
+    };
+    const onDragOver = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    parent.addEventListener("paste", onPaste);
+    parent.addEventListener("drop", onDrop);
+    parent.addEventListener("dragover", onDragOver);
+    return () => {
+      parent.removeEventListener("paste", onPaste);
+      parent.removeEventListener("drop", onDrop);
+      parent.removeEventListener("dragover", onDragOver);
+    };
+  }, []);
+
   useEffect(() => {
     const instance = view.current;
     if (!instance) return;
@@ -75,9 +138,22 @@ export default function CodeMirrorSurface({ value, onChange, onSelection, ariaLa
     ) tail++;
     instance.dispatch({
       changes: { from: head, to: before.length - tail, insert: value.slice(head, value.length - tail) },
-      annotations: Transaction.addToHistory.of(false),
+      // In the history, and labelled: a command wrote this text, and one undo should take the whole of it back.
+      userEvent: "input.replace",
     });
   }, [value]);
 
+  useEffect(() => {
+    const instance = view.current;
+    if (!instance || !caret) return;
+    const last = instance.state.doc.length;
+    const at = Math.min(Math.max(caret.at, 0), last);
+    const head = Math.min(Math.max(caret.end, at), last);
+    instance.dispatch({ selection: { anchor: at, head }, scrollIntoView: true });
+    instance.focus();
+  }, [caret]);
+
   return <div className={className ? `cm-surface ${className}` : "cm-surface"} ref={host} />;
-}
+});
+
+export default CodeMirrorSurface;

@@ -1,34 +1,39 @@
 {
   "css": {
-    "raw": 61760,
-    "gzip": 12677,
-    "files": 1
+    "raw": 64208,
+    "gzip": 13563,
+    "files": 2
   },
   "js": {
-    "raw": 1052996,
-    "gzip": 334722,
-    "files": 9
+    "raw": 1623911,
+    "gzip": 530995,
+    "files": 13
   },
   "routes": {
     "/404": {
       "raw": 611541,
-      "gzip": 191043,
+      "gzip": 191102,
       "files": 7
     },
     "/404/": {
       "raw": 611541,
-      "gzip": 191043,
+      "gzip": 191102,
       "files": 7
     },
     "/_not-found/": {
       "raw": 611541,
-      "gzip": 191043,
+      "gzip": 191102,
       "files": 7
     },
     "/": {
-      "raw": 1052996,
-      "gzip": 334722,
-      "files": 9
+      "raw": 1620739,
+      "gzip": 529643,
+      "files": 12
+    },
+    "/proto/codemirror/": {
+      "raw": 1216755,
+      "gzip": 398956,
+      "files": 10
     }
   }
 }

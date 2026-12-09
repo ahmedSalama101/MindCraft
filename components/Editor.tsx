@@ -25,7 +25,7 @@ import { AIMark, AttachIcon, BackIcon, LinkIcon, MoreIcon, OutlineIcon, StarIcon
 import { BINDINGS, type Binding, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
 import { useEditorSurface } from "@/lib/editor/flag";
-import CodeMirrorSurface from "./CodeMirrorSurface";
+import CodeMirrorSurface, { type SurfaceHandle } from "./CodeMirrorSurface";
 
 type Props = {
   /** The shortcut table in force, with the person's own choices applied. Defaults when not given. */
@@ -301,6 +301,13 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  commands (a heading, bold, an insert) act on the caret the person can see, exactly as they do with a
    *  textarea's. */
   const [cmCaret, setCmCaret] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
+  /** The surface itself, so the island's Undo and Redo can act on the history that owns the note body. */
+  const cmRef = useRef<SurfaceHandle | null>(null);
+  /** A caret the app asks the surface for: after an insert, a find that revealed a match, an attach that
+   *  landed at the offset it was picked from. `seq` makes two requests for one place distinct. */
+  const [cmRequest, setCmRequest] = useState<{ at: number; end: number; seq: number } | null>(null);
+  const cmSeq = useRef(0);
+  const cmSelect = (at: number, end: number = at) => setCmRequest({ at, end, seq: ++cmSeq.current });
   const [menu, setMenu] = useState(false);
   /** The Heading control's menu. One control, six levels: the bar has room for a menu but not for three
    *  more buttons on a 390 screen. */
@@ -563,7 +570,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // expects. The query key carries the caret, because the same text earlier in the note is a different
   // menu.
   const linkKey = m ? `${sel}:${m[1]}` : null;
-  const linkOpen = m !== null && linkKey !== linkDismissed && suggestions.length > 0;
+  const linkOpen = !cmSurface && m !== null && linkKey !== linkDismissed && suggestions.length > 0;
   // A new query is a new menu, so the cursor goes back to the top. Adjusted during render rather than in an
   // effect: the row the cursor is on is part of what this render shows, and an effect would paint the old
   // row selected for a frame first.
@@ -588,7 +595,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // The `/` menu: only while editing, only at the start of the caret's line, and never once Escape has
   // closed it for the query that is there now. Typing another character opens it again, which is what a
   // person who dismissed it by accident expects.
-  const typed = mode !== "read" ? slashAt(note.content, sel) : null;
+  // The slash menu and the `[[` autocomplete are still the block editor's: they are driven from its textarea's
+  // own keys, so on the new surface they would open and then ignore the arrows. Off until they are wired to the
+  // surface's selection (the inventory's stage 3).
+  const typed = mode !== "read" && !cmSurface ? slashAt(note.content, sel) : null;
   const typedKey = typed ? `${typed.start}:${typed.query}` : null;
   const slash = typed && typedKey !== slashDismissed ? typed : null;
   const slashList = slash ? slashItems(slash.query) : [];
@@ -717,7 +727,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const setContent = (content: string, caret?: number, caretEnd?: number) => {
     onChange({ content });
     syncTitleFromHeading(content);
-    if (caret !== undefined) pendingSelection.current = { start: caret, end: caretEnd ?? caret };
+    if (caret === undefined) return;
+    // Whichever surface is writing gets the caret: the textarea through a ref that the next commit fills, the
+    // CodeMirror surface through a request it applies itself.
+    if (cmSurface) cmSelect(caret, caretEnd ?? caret);
+    else pendingSelection.current = { start: caret, end: caretEnd ?? caret };
   };
   // Copying the note as Markdown lives in the More menu, which is the one place a note's own actions
   // live: a second button for it on the row offered the same two things the menu already had.
@@ -995,6 +1009,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  selection before it mounts is a selection on nothing. */
   const reveal = (start: number, end: number = start) => {
     setOutline(false);
+    // One surface holds the whole note, so revealing a match is putting the selection in it.
+    if (cmSurface) { cmSelect(start, end); return; }
     if (mode === "edit") {
       requestAnimationFrame(() => {
         ta.current?.focus();
@@ -1287,10 +1303,14 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           dir="auto"
         >
           <CodeMirrorSurface
+            ref={cmRef}
             value={note.content}
+            caret={cmRequest ?? undefined}
             ariaLabel="Note body"
             onChange={(content) => { onChange({ content }); syncTitleFromHeading(content); }}
             onSelection={(range) => { setCmCaret(range); setSel(range.start); }}
+            onPasteFiles={(files, text) => { if (text) insert(text); void onAttach(files); }}
+            onDropFiles={(files) => { void onAttach(files); }}
           />
         </div>
       ) : mode === "live" && !refused ? (
@@ -1528,7 +1548,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 slots on the reading row are the reading set, and nine controls in one row is what
                 pushed Read off the edge of a 390 screen. */}
             {mode !== "read" && (onUndo
-              ? <button onClick={onUndo} aria-label="Undo last change" className={NAVBTN}>↶</button>
+              ? <button onClick={() => { if (cmSurface && cmRef.current) cmRef.current.undo(); else onUndo(); }} aria-label="Undo last change" className={NAVBTN}>↶</button>
               : <span aria-hidden="true" className="h-11 w-11 shrink-0" />)}
             <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`${NAVBTN} ${outline ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
             <button onClick={() => setAi(true)} aria-label="AI assist" className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
@@ -1554,7 +1574,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                       <div className={MENUDIV} />
                       {/* The third surface: the whole note in one textarea, for a selection that spans
                           blocks. Its name is what it switches to, like the primary button's. */}
-                      <button onClick={() => { setMode(mode === "edit" ? "live" : "edit"); setMenu(false); }} className={MENUITEM}>{mode === "edit" ? "Live preview" : "Source"}</button>
+                      {/* One surface writes the note with the flag on, so a Live/Source switch would be a
+                          control that changes nothing. */}
+                      {!cmSurface && (
+                        <button onClick={() => { setMode(mode === "edit" ? "live" : "edit"); setMenu(false); }} className={MENUITEM}>{mode === "edit" ? "Live preview" : "Source"}</button>
+                      )}
                       <div className={MENUDIV} />
                     </>
                   )}
@@ -1586,7 +1610,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // Attach item) leaves the caret where the person left it.
             if (at !== null && typeof inserted === "number") {
               const target = at + inserted;
-              setCaretAfterAttach({ target, length: note.content.length + inserted });
+              // The surface puts the caret after the reference itself, in the same commit the new text lands
+              // in: it has no re-rendered textarea to wait for.
+              if (cmSurface) cmSelect(target);
+              else setCaretAfterAttach({ target, length: note.content.length + inserted });
               // The block on screen follows the caret the attach leaves behind, not `active`: leaving it on
               // the offset the caret came from drags the source back to that line, which is a picture
               // inserted at the end of a line being typed in front of. The offset is known here, so the

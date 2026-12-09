@@ -242,6 +242,40 @@ export async function waitForReady(page: Page): Promise<void> {
   await expect(page.getByRole("main", { includeHidden: true })).toBeAttached();
 }
 
+/** The note body's field, whichever surface is writing it.
+ *
+ *  Two surfaces can hold the whole note: the block editor's Source textarea, which is what a visitor gets, and
+ *  the CodeMirror surface behind `?editor=codemirror`. A spec that is about the note rather than about one
+ *  block asks for this, so the same test can run on either. A selector rather than a locator so a test that
+ *  dispatches a real event can find the element itself. */
+export const BODY_FIELD = 'textarea[placeholder^="Start writing"], [contenteditable="true"][aria-label="Note body"]';
+
+export function bodyField(page: Page): Locator {
+  return page.locator(BODY_FIELD).first();
+}
+
+/** What the body currently says, on either surface. */
+export async function bodyText(page: Page): Promise<string> {
+  const body = bodyField(page);
+  const tag = await body.evaluate((el) => el.tagName);
+  return tag === "TEXTAREA" ? body.inputValue() : (await body.innerText());
+}
+
+/** Replaces the body's whole text on either surface. A textarea takes a fill; a contenteditable surface takes
+ *  select-all and one insert, which is also what a person pressing keys does. */
+export async function fillBody(page: Page, text: string): Promise<void> {
+  const body = bodyField(page);
+  const tag = await body.evaluate((el) => el.tagName);
+  if (tag === "TEXTAREA") {
+    await body.fill(text);
+    return;
+  }
+  await body.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  if (text) await page.keyboard.insertText(text);
+}
+
 /** Picks one of the three surfaces the way a person does: the note's own bar. The primary button switches
  *  between reading and writing and is named for the surface it switches to; Source is the third surface and
  *  it lives in the more menu, named the same way. */
@@ -357,8 +391,7 @@ export async function newNote(
   // that fills or reads the whole body afterwards is looking at the note and not at one block.
   // e2e/live-preview.spec.ts is the spec that drives Live, and each of its tests says so.
   await setMode(page, "edit");
-  const body = page.getByPlaceholder(/Start writing/);
-  await body.fill("");
+  await fillBody(page, "");
   await waitForWorkspace(page, (w) => w.notes.some((n) => n.content === ""), "empty fixture before explicit Rename");
   const stored = (await readWorkspace(page)).notes.find((n) => n.content === "")!;
   await page.getByRole("button", { name: "Back to notes", exact: true }).click();
@@ -370,7 +403,7 @@ export async function newNote(
   }
   if (options.expectRow !== false) await expect(noteRow(page, title)).toBeVisible();
   await noteRow(page, title).click();
-  await body.fill(content);
+  await fillBody(page, content);
   await waitForWorkspace(page, (workspace) => workspace.notes.some((note) => note.title === title && note.content === content), `fixture "${title}" with its exact body`);
 
 }
@@ -530,12 +563,11 @@ export async function attachFile(
   await page.getByRole("button", { name: "Attach file", exact: true }).click();
   const chooser = await chooserPromise;
   await chooser.setFiles(file);
-  const body = page.getByPlaceholder(/Start writing/);
   let id = "";
   await expect
     .poll(
       async () => {
-        const match = /attach:([a-z0-9]+)/i.exec(await body.inputValue());
+        const match = /attach:([a-z0-9]+)/i.exec(await bodyText(page));
         id = match?.[1] ?? "";
         return id;
       },

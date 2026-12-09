@@ -39,8 +39,14 @@ export type KeyEventLike = {
   isComposing?: boolean;
 };
 
-/** The set Phase 1B starts with. Every one of these maps to a command that exists or lands with the
- *  editor; none of them carries a handler of its own. */
+/** The set Phase 1B starts with. Every one of these maps to a command that exists; none of them carries a
+ *  handler of its own.
+ *
+ *  Bold, italic and save used to sit here with no handler behind them, so the keys did nothing. A shortcut
+ *  that does nothing is worse than a free key: it looks like the app heard and ignored the person. They are
+ *  gone from the table. Bold and italic are now the CodeMirror surface's own keys (Mod-b, Mod-i in
+ *  lib/editor/codemirror-setup.ts), which act on the selection where the text actually is, and Cmd+S was
+ *  never needed: the note saves itself. */
 export const BINDINGS: Binding[] = [
   { command: "palette.toggle", stroke: { key: "k", mod: true }, context: "always", label: "Cmd/Ctrl K" },
   // Undo and redo are `notTextField`, not `always`: inside a text field Ctrl/⌘+Z belongs to the browser's
@@ -49,11 +55,8 @@ export const BINDINGS: Binding[] = [
   { command: "edit.undo", stroke: { key: "z", mod: true }, context: "notTextField", label: "Cmd/Ctrl Z" },
   { command: "edit.redo", stroke: { key: "z", mod: true, shift: true }, context: "notTextField", label: "Shift Cmd/Ctrl Z" },
   { command: "edit.redo", stroke: { key: "y", mod: true }, context: "notTextField", label: "Ctrl Y" },
-  { command: "format.bold", stroke: { key: "b", mod: true }, context: "always", label: "Cmd/Ctrl B" },
-  { command: "format.italic", stroke: { key: "i", mod: true }, context: "always", label: "Cmd/Ctrl I" },
   { command: "find.open", stroke: { key: "f", mod: true }, context: "always", label: "Cmd/Ctrl F" },
   { command: "find.replaceAll", stroke: { key: "f", mod: true, shift: true }, context: "always", label: "Shift Cmd/Ctrl F" },
-  { command: "save.flush", stroke: { key: "s", mod: true }, context: "always", label: "Cmd/Ctrl S" },
   { command: "panel.close", stroke: { key: "escape" }, context: "always", label: "Esc" },
 ];
 
@@ -105,9 +108,8 @@ export function labelFor(command: string, bindings: Binding[] = BINDINGS): strin
  *  it replaces. Everything below is pure, so every rule can be tested without a DOM.
  */
 
-/** The commands a person may rebind: exactly the ones that have a handler today. A binding in the table
- *  with no handler (bold, italic, save) is not offered, because a control that changes a shortcut which does
- *  nothing is a stub. Escape (`panel.close`) is not offered either: it has to keep closing things. */
+/** The commands a person may rebind: exactly the ones that have a handler today. Escape (`panel.close`) is
+ *  not offered: it has to keep closing things. */
 export const REBINDABLE: { command: string; title: string }[] = [
   { command: "palette.toggle", title: "Command palette" },
   { command: "find.open", title: "Find in note" },
@@ -117,11 +119,8 @@ export const REBINDABLE: { command: string; title: string }[] = [
 ];
 
 /** The name a person knows each command by, for every command in the table, rebindable or not. A message
- *  about a clash names the command that holds the key, and that may be Save or Bold, which cannot be rebound. */
+ *  about a clash names the command that holds the key, and that may be Escape, which cannot be rebound. */
 const TITLES: Record<string, string> = {
-  "save.flush": "Save",
-  "format.bold": "Bold",
-  "format.italic": "Italic",
   "panel.close": "Close panels",
 };
 export function commandTitle(command: string): string {

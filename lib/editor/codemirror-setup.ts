@@ -14,6 +14,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { markdown } from "@codemirror/lang-markdown";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { livePreview } from "./live-preview";
+import { wrapMark } from "./format";
 
 export type Setup = {
   /** Called with the whole document on every change, ready to store as it is. */
@@ -25,6 +26,25 @@ export type Setup = {
   ariaLabel?: string;
 };
 
+/** Mod-b and Mod-i, the two marks people already press for. One transaction each, so one undo takes the
+ *  mark off again, and the caret stays on the words it was on. */
+function wrapIn(view: EditorView, mark: string): boolean {
+  const { from, to } = view.state.selection.main;
+  const next = wrapMark(view.state.doc.toString(), from, to, mark);
+  view.dispatch({
+    changes: { from: next.from, to: next.to, insert: next.text.slice(next.from, next.to) },
+    selection: { anchor: next.start, head: next.end },
+    userEvent: "input.format",
+    scrollIntoView: true,
+  });
+  return true;
+}
+
+const formatKeymap = keymap.of([
+  { key: "Mod-b", run: (view) => wrapIn(view, "**") },
+  { key: "Mod-i", run: (view) => wrapIn(view, "*") },
+]);
+
 export function editorExtensions({ onChange, onSelection, readOnly = false, ariaLabel = "Note body" }: Setup = {}): Extension[] {
   const extensions: Extension[] = [
     history(),
@@ -33,6 +53,7 @@ export function editorExtensions({ onChange, onSelection, readOnly = false, aria
     EditorView.lineWrapping,
     markdown(),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    formatKeymap,
     keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
     // `dir="auto"` on the content, and `unicode-bidi: plaintext` per line in components/codemirror.css: an
     // Arabic line and an English line in the same note each read the right way round.
