@@ -30,7 +30,9 @@ export type Props = {
   /** A type the person picked for this name, remembered by the app rather than written into the note. */
   types: Readonly<Record<string, PropertyType>>;
   onType: (key: string, type: PropertyType) => void;
-  onJump: (offset: number) => void;
+  /** Jump to a heading. `occurrence` says which of the headings that read alike this row is, so two sections
+   *  with the same name are two places rather than one. */
+  onJump: (heading: Heading, occurrence: number) => void;
   /** The heading the caret is under, so the outline can show where the person is. */
   currentOffset?: number | null;
 };
@@ -206,7 +208,7 @@ export default function PropertiesPanel({ content, headings, tab, onTab, onClose
             <button
               key={`${h.offset}-${i}`}
               role="listitem"
-              onClick={() => onJump(h.offset)}
+              onClick={() => onJump(h, headings.slice(0, i).filter((p) => p.level === h.level && p.text === h.text).length)}
               aria-current={i === current ? "location" : undefined}
               className={`flex w-full items-center gap-2 rounded-md py-1 text-start active:bg-line ${i === current ? "text-accent" : "text-ink"}`}
               style={{ paddingInlineStart: (h.level - 1) * 12 }}

@@ -1,0 +1,31 @@
+import { chromium } from '@playwright/test';
+const URL = process.argv[2];
+const browser = await chromium.launch({ channel: 'chrome' });
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+const page = await ctx.newPage();
+const logs = [];
+page.on('console', (m) => { if (m.type() === 'error') logs.push(m.text().slice(0, 200)); });
+page.on('pageerror', (e) => logs.push('pageerror: ' + String(e).slice(0, 200)));
+const res = await page.goto(URL, { waitUntil: 'load', timeout: 45000 });
+await page.waitForTimeout(3000);
+const shell = await page.locator('main').count();
+await page.getByText('Welcome to MindCraft').first().click({ timeout: 15000 }).catch(() => {});
+await page.waitForTimeout(1500);
+const hasSurface = await page.locator('.cm-content').count();
+if (hasSurface) {
+  const line = page.locator('.cm-line').nth(2);
+  const box = await line.boundingBox();
+  await page.touchscreen.tap(box.x + 40, box.y + box.height / 2);
+  await page.waitForTimeout(300);
+  await page.keyboard.type('PREVIEW-CHECK');
+  await page.waitForTimeout(2200);
+}
+await page.screenshot({ path: '/downloads/proto-codemirror/preview-phone-typing.png' });
+await page.reload({ waitUntil: 'load' });
+await page.waitForTimeout(3000);
+await page.getByText('Welcome to MindCraft').first().click({ timeout: 15000 }).catch(() => {});
+await page.waitForTimeout(1200);
+const survived = (await page.locator('.cm-content').innerText().catch(() => '')).includes('PREVIEW-CHECK');
+await page.screenshot({ path: '/downloads/proto-codemirror/preview-phone-reload.png' });
+console.log(JSON.stringify({ status: res?.status(), shell, hasSurface, survived, logs: logs.slice(0, 6) }, null, 1));
+await browser.close();

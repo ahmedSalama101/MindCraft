@@ -1,0 +1,7 @@
+CSS  2 file(s)  raw 63416 B  gzip 13314 B
+JS   11 file(s)  raw 1061657 B  gzip 338395 B
+  /404  7 chunk(s)  gzip 191043 B
+  /404/  7 chunk(s)  gzip 191043 B
+  /_not-found/  7 chunk(s)  gzip 191043 B
+  /  10 chunk(s)  gzip 336980 B
+  /proto/codemirror/  9 chunk(s)  gzip 209023 B

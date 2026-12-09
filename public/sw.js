@@ -8,7 +8,12 @@ self.addEventListener("activate", (e) => {
 });
 self.addEventListener("fetch", (e) => {
   const req = e.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== location.origin) return;
+  // The preview lives under this worker's scope, so this worker sees its requests too. It is not ours to
+  // cache: the preview cleans its own copy up, and an app cache full of preview chunks is weight the app
+  // carries offline for nothing. Let those requests go straight to the network.
+  if (url.pathname.includes("/preview/")) return;
   const isNav = req.mode === "navigate";
   e.respondWith(
     // A navigation is asked for with no cache in the way: the point of network-first is the network, and

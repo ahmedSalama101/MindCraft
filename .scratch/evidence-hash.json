@@ -1,0 +1,288 @@
+{
+  "label": "hash-allowed",
+  "base": "http://127.0.0.1:4322",
+  "roundtrip": {
+    "notes": 14,
+    "identical": 14,
+    "rows": [
+      {
+        "title": "Welcome to MindCraft",
+        "bytes": 589,
+        "openedTitle": "Welcome to MindCraft",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "Ideas",
+        "bytes": 112,
+        "openedTitle": "Ideas",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "Reading list",
+        "bytes": 53,
+        "openedTitle": "Reading list",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "ملاحظة عربية",
+        "bytes": 87,
+        "openedTitle": "ملاحظة عربية",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "Mixing directions",
+        "bytes": 64,
+        "openedTitle": "Mixing directions",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "Table",
+        "bytes": 30,
+        "openedTitle": "Table",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "Fence",
+        "bytes": 27,
+        "openedTitle": "Fence",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "Wikilinks",
+        "bytes": 37,
+        "openedTitle": "Wikilinks",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "No trailing newline",
+        "bytes": 35,
+        "openedTitle": "No trailing newline",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "CRLF",
+        "bytes": 20,
+        "openedTitle": "CRLF",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "Unicode",
+        "bytes": 25,
+        "openedTitle": "Unicode",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "Long line",
+        "bytes": 1508,
+        "openedTitle": "Long line",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "Blank lines",
+        "bytes": 3,
+        "openedTitle": "Blank lines",
+        "openedRight": true,
+        "identical": true
+      },
+      {
+        "title": "Tasks and nesting",
+        "bytes": 33,
+        "openedTitle": "Tasks and nesting",
+        "openedRight": true,
+        "identical": true
+      }
+    ]
+  },
+  "desktop": {
+    "lines": [
+      {
+        "i": 0,
+        "shown": "# Welcome to MindCraft",
+        "classes": "cm-line cm-activeLine cm-proto-heading cm-proto-h1"
+      },
+      {
+        "i": 1,
+        "shown": "",
+        "classes": "cm-line"
+      },
+      {
+        "i": 2,
+        "shown": "Your notes live on this device. They work offline and nothin",
+        "classes": "cm-line"
+      },
+      {
+        "i": 3,
+        "shown": "",
+        "classes": "cm-line"
+      },
+      {
+        "i": 4,
+        "shown": "Try it",
+        "classes": "cm-line cm-proto-heading cm-proto-h2"
+      },
+      {
+        "i": 5,
+        "shown": "- Tap Edit to write, Read to preview",
+        "classes": "cm-line"
+      },
+      {
+        "i": 6,
+        "shown": "- Link notes with double brackets: Ideas or an alias",
+        "classes": "cm-line"
+      },
+      {
+        "i": 7,
+        "shown": "- Open a note's Links panel to see backlinks",
+        "classes": "cm-line"
+      },
+      {
+        "i": 8,
+        "shown": "- Check the Graph tab to see how your notes connect",
+        "classes": "cm-line"
+      },
+      {
+        "i": 9,
+        "shown": "- Use the search field to find anything",
+        "classes": "cm-line"
+      },
+      {
+        "i": 10,
+        "shown": "",
+        "classes": "cm-line"
+      },
+      {
+        "i": 11,
+        "shown": "Markdown",
+        "classes": "cm-line cm-proto-heading cm-proto-h2"
+      }
+    ],
+    "caretAfterClick": {
+      "line": 6,
+      "offset": 6
+    },
+    "typing": {
+      "at": 166,
+      "removed": "",
+      "inserted": "Z",
+      "landedOnLine": 6,
+      "expectedLine": 6,
+      "caretLine": 6
+    },
+    "arrowKeys": {
+      "at": 102,
+      "removed": "",
+      "inserted": "Q",
+      "landedOnLine": 2
+    },
+    "heading": {
+      "line0": "# Welcome to MindCraft"
+    },
+    "headingWithCaret": "# Welcome to MindCraft",
+    "arabic": {
+      "dirs": [
+        {
+          "text": "# ملاحظة عربية",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        },
+        {
+          "text": "",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        },
+        {
+          "text": "ده نص عريض وده مائل، وفيه فكرة كمان.",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        },
+        {
+          "text": "",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        },
+        {
+          "text": "- عنصر أول",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        },
+        {
+          "text": "- عنصر تاني",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        }
+      ],
+      "editorDir": "auto"
+    },
+    "arabicTyping": {
+      "before": " [[فكرة]] كمان.\n\n- عنصر أول\n- عنصر تاني\n",
+      "after": "، وفيه [[فكرة]] كمان.\n\n- عنصر أول\n- عنصر تاني\n جديد\nسطر تاني",
+      "grew": 14
+    },
+    "mixed": [
+      {
+        "text": "# Mixing",
+        "direction": "ltr"
+      },
+      {
+        "text": "",
+        "direction": "ltr"
+      },
+      {
+        "text": "Arabic في نص English في نفس السطر، وده bold كمان.",
+        "direction": "ltr"
+      },
+      {
+        "text": "",
+        "direction": "ltr"
+      }
+    ]
+  },
+  "mobile": {
+    "caretAfterTap": {
+      "line": 6,
+      "offset": 7
+    },
+    "typing": {
+      "at": 216,
+      "removed": "",
+      "inserted": "M",
+      "landedOnLine": 6,
+      "expectedLine": 6
+    },
+    "enterMid": {
+      "at": 279,
+      "removed": "",
+      "inserted": "\n- ",
+      "landedOnLine": 8
+    },
+    "enterAtEnd": {
+      "tail": "Add to Home screen**.\ntail\nnew last line"
+    },
+    "selection": "",
+    "selectAndDelete": {
+      "removed": 0,
+      "tail": "Add to Home screen**.\ntail\nnew last line"
+    }
+  },
+  "textarea": "# a\nb\n",
+  "console": [],
+  "styles": {
+    "whiteSpace": "break-spaces",
+    "lineHeight": "27.04px",
+    "fontFamily": "monospace",
+    "styleTags": 1,
+    "editorHeight": 447.875
+  }
+}

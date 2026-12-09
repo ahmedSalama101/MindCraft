@@ -1,0 +1,18 @@
+import { chromium } from '@playwright/test';
+const URL = process.argv[2];
+const b = await chromium.launch({ channel: 'chrome' });
+const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+const p = await c.newPage();
+const errs = [];
+p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 120)); });
+const r = await p.goto(URL, { waitUntil: 'load', timeout: 45000 });
+await p.waitForTimeout(2500);
+await p.getByText('Welcome to MindCraft').first().click({ timeout: 15000 }).catch(() => {});
+await p.waitForTimeout(1200);
+const bullets = await p.locator('.cm-proto-bullet').count();
+const quotes = await p.locator('.cm-proto-quote').count();
+const tasks = await p.locator('.cm-proto-task, .cm-proto-task-done').count();
+const pressed = await p.locator('button[aria-label="Bold"][aria-pressed]').count();
+await p.screenshot({ path: '/downloads/proto-codemirror/preview2-phone.png' });
+console.log(JSON.stringify({ status: r?.status(), bullets, quotes, tasks, toolbarState: pressed, errs: errs.slice(0, 4) }));
+await b.close();

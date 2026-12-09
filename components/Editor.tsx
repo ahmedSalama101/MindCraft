@@ -3,7 +3,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } fr
 import { SLASH_ITEMS, applyHeading, applySlash, slashAt, slashItems } from "@/lib/slash";
 import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInBody, titleInHeader, stripTitleHeading, type TitleSurface } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
-import { headingsIn } from "@/lib/headings";
+import { headingsIn, type Heading } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
 import { blocksOf, UNSPLIT } from "@/lib/blocks";
@@ -11,7 +11,7 @@ import { isFavourite } from "@/lib/favourites";
 import { restep, SPACE, type Split } from "@/lib/block-edit";
 import { caretPointFrom } from "@/lib/caret-point";
 import { unitAt, unitsOf, unwrapItem, type Unit } from "@/lib/live";
-import { headingElement, scrollToHeading } from "@/lib/anchors";
+import { headingElement, headingNodeAt, scrollToHeading } from "@/lib/anchors";
 import { toggleTaskAt } from "@/lib/tasks";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
@@ -520,6 +520,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const refused = split.blocks.length === 1 && split.blocks[0].kind === UNSPLIT;
   /** The reading container, which is what a heading link scrolls and what a task click edits through. */
   const readRef = useRef<HTMLDivElement>(null);
+  /** The floating note panel, measured so a jump in reading can land below it rather than behind it. */
+  const panelWrap = useRef<HTMLDivElement>(null);
   const [jumpTick, setJumpTick] = useState(0);
   const jumpTries = useRef(0);
 
@@ -1031,7 +1033,44 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // Through the same non-prose mask the link scanner uses: a `#` line inside a fenced code block is code,
   // not a heading, and listing it here was a bug the outline could be jumped to but the note had no such
   // place to go.
-  const headings = useMemo(() => headingsIn(note.content), [note.content]);
+  //
+  // Scanned when the outline opens and again once the person stops typing, never on every character: the
+  // scan walks the whole note through that mask, and paying it per keystroke is what made an open outline
+  // cost the note its typing (audit O7).
+  const [headings, setHeadings] = useState<Heading[]>([]);
+  const scannedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (panel !== "outline") {
+      scannedFor.current = null;
+      setHeadings((h) => (h.length ? [] : h));
+      return;
+    }
+    if (scannedFor.current === note.content) return;
+    const opening = scannedFor.current === null;
+    const t = setTimeout(() => {
+      scannedFor.current = note.content;
+      const all = headingsIn(note.content);
+      // The note's own name is not a section of it. The header above already says it, and reading draws the
+      // body without that line, so a row for it pointed at a heading the reader cannot see (audit O4).
+      setHeadings(removed > 0 ? all.slice(1) : all);
+    }, opening ? 0 : 180);
+    return () => clearTimeout(t);
+  }, [panel, note.content, removed]);
+
+  /** Escape closes the note panel from anywhere, not only from inside it: the panel floats over the note,
+   *  and a key pressed in the note while it was open used to leave it there (audit O6). Captured at the
+   *  window so the panel answers before the note's own Escape does. */
+  useEffect(() => {
+    if (!panel) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPanel(null);
+    };
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
+  }, [panel]);
 
   /** ⌘F and ⇧⌘F open the find bar, Esc closes it. Resolved through the same table App uses, so the
    *  shortcut cannot drift from the one the palette shows. Only the commands this component owns are
@@ -1078,7 +1117,26 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       ta.current?.scrollIntoView({ block: "center" });
     });
   };
-  const jumpTo = (offset: number) => reveal(offset);
+  /** An outline row. In a writing surface it puts the caret in the heading, as it always has. In reading it
+   *  scrolls to the section and leaves the note in reading: jumping to a place in a note you are reading is
+   *  not a reason to start editing it, which is what it used to do (audit O1). */
+  const jumpToHeading = (heading: Heading, occurrence: number) => {
+    if (mode !== "read") { reveal(heading.offset); return; }
+    const root = readRef.current;
+    if (!root) return;
+    const go = () => {
+      const el = headingNodeAt(root, heading.text, heading.level, occurrence);
+      if (!el) return false;
+      // The panel floats over the top of the note, so the section is put below it instead of under it.
+      const clear = panelWrap.current?.offsetHeight ?? 0;
+      const top = el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop;
+      root.scrollTop = Math.max(0, top - clear - 8);
+      return true;
+    };
+    if (go()) return;
+    // A long note is drawn in parts and the section may not be drawn yet: ask for the rest, then try again.
+    if (chunks.length > shownCount) { showAtLeast(chunks.length); requestAnimationFrame(go); }
+  };
 
   /** Where in a unit's source a pointer landed.
    *
@@ -1323,19 +1381,26 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       )}
 
       {panel && (
-        <PropertiesPanel
-          content={note.content}
-          headings={headings}
-          tab={panel}
-          onTab={setPanel}
-          onClose={() => setPanel(null)}
-          onSetField={(field: Field) => setContent(setField(note.content, field))}
-          onRemoveField={(key: string) => setContent(removeField(note.content, key))}
-          types={propertyTypes}
-          onType={rememberType}
-          onJump={jumpTo}
-          currentOffset={sel}
-        />
+        // A zero-height slot with the panel floating inside it: the panel is a view of the note, and opening
+        // it used to push the note down and take the row the writing starts on (audit O2, O8). It draws over
+        // the note instead, the way the app's other floating cards do.
+        <div ref={panelWrap} className="relative z-30 h-0 shrink-0">
+          <div className="absolute inset-x-0 top-0 shadow-[var(--shadow-island)]">
+            <PropertiesPanel
+              content={note.content}
+              headings={headings}
+              tab={panel}
+              onTab={setPanel}
+              onClose={() => setPanel(null)}
+              onSetField={(field: Field) => setContent(setField(note.content, field))}
+              onRemoveField={(key: string) => setContent(removeField(note.content, key))}
+              types={propertyTypes}
+              onType={rememberType}
+              onJump={jumpToHeading}
+              currentOffset={sel}
+            />
+          </div>
+        </div>
       )}
 
       {find && (
