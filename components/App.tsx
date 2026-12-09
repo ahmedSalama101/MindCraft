@@ -1916,6 +1916,10 @@ export default function App() {
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
+              {/* The graph is a full screen like Settings and AI, so it leaves the way they do: the same Back
+                  control, in the same place, going back to the notes. Before this the only way out was Escape
+                  on a keyboard or the Graph button in the sidebar, and on a phone neither is on screen. */}
+              <BackButton onClick={() => setTab("notes")} />
               {/* The graph's filter row is on the same control scale as the sheets: one height for every
                   control in the row, one radius, one horizontal rhythm, so it reads as the same app as the
                   header above the list rather than as a toolbar that arrived from somewhere else. */}
