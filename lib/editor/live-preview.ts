@@ -8,6 +8,7 @@ import { type EditorState, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { preview, type MarkerKind } from "./marker-ranges";
 import { StateField } from "@codemirror/state";
+import { isColourKey } from "@/lib/note-colour";
 import { parseFrontmatter } from "../frontmatter";
 
 const marks: Partial<Record<Exclude<MarkerKind, "heading">, Decoration>> = {
@@ -58,8 +59,12 @@ export function decorationsFor(doc: Text, active: ReadonlySet<number>, caretInPr
       // CodeMirror refuses a line-break replacement from a plugin at all, so this whole layer is provided by a
       // state field (below) rather than a view plugin. A note with properties used to throw here, and the app's
       // error boundary took the page.
+      // Counted the way the panel counts: the note's colour lives in the frontmatter too, and it is not a
+      // property the person can see there, so it must not be counted here either. A note whose only line is
+      // its colour folds to nothing rather than to a chip that says "1 property" about a line the panel hides.
+      const shown = front.properties.filter((p) => !isColourKey(p.key)).length;
       ranges.push(
-        Decoration.replace({ block: true, widget: propertiesChip(front.properties.length) }).range(0, front.raw.length - 1),
+        Decoration.replace({ block: true, widget: propertiesChip(shown) }).range(0, front.raw.length - 1),
       );
     }
   }
@@ -84,9 +89,11 @@ const propertiesChip = (count: number) =>
   new (class extends WidgetType {
     toDOM() {
       const chip = document.createElement("span");
-      chip.className = "cm-proto-properties";
-      chip.textContent = count === 1 ? "1 property" : `${count} properties`;
       chip.setAttribute("aria-hidden", "true");
+      if (count > 0) {
+        chip.className = "cm-proto-properties";
+        chip.textContent = count === 1 ? "1 property" : `${count} properties`;
+      }
       return chip;
     }
   })();

@@ -1992,14 +1992,17 @@ export default function App() {
       </aside>
 
       <main className={`${showMain ? "flex" : "hidden"} relative min-h-0 min-w-0 flex-1 flex-col md:mx-auto md:flex md:max-w-[calc(var(--measure)+7rem)] md:overflow-hidden md:rounded-[var(--radius-sheet)] md:bg-panel md:shadow-[var(--shadow-sheet)]`}>
-        {/* The folder's tab on the sheet's edge: the one colour on the note that is not the accent, and the
-            fastest way to see where a note lives without reading its meta line. An unfiled note gets the
-            accent's own hue, so the edge is never blank. */}
+        {/* The note's tab on the sheet's edge: the one colour on the note that is not the accent, and the
+            fastest way to see which note this is without reading its meta line. It asks the same reader the
+            row dot and the graph node ask, so a note with its own colour shows that colour and a note with
+            none shows the folder's. Only a note with neither falls back to the accent, so the edge is never
+            blank. */}
         {open && (
           <span
             aria-hidden="true"
+            data-edge-tab=""
             className="pointer-events-none absolute start-0 top-0 z-10 h-32 w-1 rounded-ee-full"
-            style={{ background: activeFolder ? folderColor(activeFolder, prefs.folderHues) : "rgb(var(--accent))" }}
+            style={{ background: (active ? noteColor(active, prefs.folderHues) : null) ?? "rgb(var(--accent))" }}
           />
         )}
         {tab === "ai" ? (
