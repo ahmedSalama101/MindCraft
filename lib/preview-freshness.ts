@@ -48,15 +48,43 @@ export function versionedUrl(href: string, id: string): string {
  */
 export async function keepPreviewFresh(base: string): Promise<void> {
   if (!IS_PREVIEW) return;
+  // Only the preview's own registrations, and no cache of anybody else's. The preview is a path on the same
+  // origin as the installed app, and a cleanup that took every registration and every cache on the origin
+  // would take the app's offline copy with it: opening a preview would quietly break the app he relies on.
+  // The app's worker is registered at the site root with the app's own cache name, and neither is ours to
+  // touch from here.
   try {
-    for (const key of await caches.keys()) await caches.delete(key);
     const regs = await navigator.serviceWorker.getRegistrations();
-    for (const reg of regs) await reg.unregister();
+    for (const reg of regs) {
+      if (isOurs(reg.scope, base)) await reg.unregister();
+    }
   } catch { /* a browser without a service worker, or one that refuses: nothing to clean */ }
+  try {
+    for (const key of await caches.keys()) {
+      if (isPreviewCache(key)) await caches.delete(key);
+    }
+  } catch { /* nothing readable to clean */ }
   try {
     const res = await fetch(buildIdUrl(base, Date.now()), { cache: "no-store" });
     if (!res.ok) return;
     const live = (await res.text()).trim();
     if (needsReload(BUILD_ID, live)) window.location.replace(versionedUrl(window.location.href, live));
   } catch { /* offline, or the file is not there: the build that is running is the build there is */ }
+}
+
+/** Whether a worker registration belongs to the preview rather than to the app. The preview's scope is its
+ *  own path; the app's is the site root, which a preview must never unregister. */
+export function isOurs(scope: string, base: string): boolean {
+  const path = base.replace(/\/$/, "") + "/";
+  try {
+    return new URL(scope).pathname.startsWith(path);
+  } catch {
+    return false;
+  }
+}
+
+/** Cache names the preview created for itself. A preview worker takes a name of its own (public/sw.js), so a
+ *  preview can clear what it cached without touching the app's offline copy. */
+export function isPreviewCache(name: string): boolean {
+  return name.startsWith("mindcraft-preview");
 }
