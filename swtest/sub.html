@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>sub</title>
+<h1 id="subpage">this is the sub page</h1>
+<pre id="log"></pre>
+<script>
+document.getElementById("log").textContent = "sub page loaded, controlled by " + (navigator.serviceWorker.controller ? navigator.serviceWorker.controller.scriptURL : "none");
+</script>
