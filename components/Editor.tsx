@@ -135,6 +135,7 @@ const STROKE = {
 } as const;
 
 function Glyph({ children, nudge = 0 }: { children: React.ReactNode; nudge?: number }) {
+
   return (
     <span className="flex h-5 w-5 items-center justify-center" style={nudge ? { transform: `translateY(${nudge}px)` } : undefined}>
       {children}
@@ -583,7 +584,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // expects. The query key carries the caret, because the same text earlier in the note is a different
   // menu.
   const linkKey = m ? `${sel}:${m[1]}` : null;
-  const linkOpen = !cmSurface && m !== null && linkKey !== linkDismissed && suggestions.length > 0;
+  const linkOpen = m !== null && linkKey !== linkDismissed && suggestions.length > 0;
   // A new query is a new menu, so the cursor goes back to the top. Adjusted during render rather than in an
   // effect: the row the cursor is on is part of what this render shows, and an effect would paint the old
   // row selected for a frame first.
@@ -608,10 +609,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // The `/` menu: only while editing, only at the start of the caret's line, and never once Escape has
   // closed it for the query that is there now. Typing another character opens it again, which is what a
   // person who dismissed it by accident expects.
-  // The slash menu and the `[[` autocomplete are still the block editor's: they are driven from its textarea's
-  // own keys, so on the new surface they would open and then ignore the arrows. Off until they are wired to the
-  // surface's selection (the inventory's stage 3).
-  const typed = mode !== "read" && !cmSurface ? slashAt(note.content, sel) : null;
+  // Both menus read the note and the caret, and the caret is the same number on either surface: the surface
+  // reports its own selection in the note's offsets, so `/` at the start of a line and a `[[` being typed
+  // open the same menu they always did. Only the keys differ, and those are routed below.
+  const typed = mode !== "read" ? slashAt(note.content, sel) : null;
   const typedKey = typed ? `${typed.start}:${typed.query}` : null;
   const slash = typed && typedKey !== slashDismissed ? typed : null;
   const slashList = slash ? slashItems(slash.query) : [];
@@ -886,24 +887,33 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     if (w) { e.preventDefault(); onOpenTitle(w); }
   };
 
+  /** The keys the open menu owns, for either surface. Returns true when the key was used, so the caller
+   *  knows not to let the editor have it too: CodeMirror would turn Enter into a newline and ArrowDown into a
+   *  line move while the menu is open, and the textarea would do the same. One function, so the two surfaces
+   *  cannot drift into taking different keys.
+   *
+   *  The `/` menu owns the arrows, Enter, Tab and Escape only while it is open, and only while there is
+   *  something to choose: otherwise a note whose line starts with a slash would stop taking new lines. It is
+   *  checked first, and it keeps the keys it does not use, because the two menus are never open on the same
+   *  caret. */
+  const menuKey = (key: string): boolean => {
+    if (slash && slashList.length) {
+      if (key === "ArrowDown") { setSlashIdx((i) => (i + 1) % slashList.length); return true; }
+      if (key === "ArrowUp") { setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return true; }
+      if (key === "Enter" || key === "Tab") { runSlash(slashList[Math.min(slashIdx, slashList.length - 1)]); return true; }
+      if (key === "Escape") { setSlashDismissed(typedKey); return true; }
+      return false;
+    }
+    // The `[[` menu, on the same terms: only while it is open, and only the keys it uses.
+    if (!linkOpen) return false;
+    if (key === "ArrowDown") { moveLink(1); return true; }
+    if (key === "ArrowUp") { moveLink(-1); return true; }
+    if (key === "Enter" || key === "Tab") { pick(suggestions[linkCursor]); return true; }
+    if (key === "Escape") { setLinkDismissed(linkKey); return true; }
+    return false;
+  };
   const onBodyKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      // The `/` menu owns the arrows, Enter and Escape only while it is open, and only while there
-      // is something to choose: otherwise a note whose line starts with a slash would stop taking
-      // new lines. It is checked first, and it keeps the keys it does not use, because the two
-      // menus are never open on the same caret.
-      if (slash && slashList.length) {
-        if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashList.length); return; }
-        if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return; }
-        if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runSlash(slashList[Math.min(slashIdx, slashList.length - 1)]); return; }
-        if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(typedKey); }
-        return;
-      }
-      // The `[[` menu, on the same terms: only while it is open, and only the keys it uses.
-      if (!linkOpen) return;
-      if (e.key === "ArrowDown") { e.preventDefault(); moveLink(1); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); moveLink(-1); return; }
-      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(suggestions[linkCursor]); return; }
-      if (e.key === "Escape") { e.preventDefault(); setLinkDismissed(linkKey); }
+      if (menuKey(e.key)) e.preventDefault();
   };
   const onBodyPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const files = Array.from(e.clipboardData?.files ?? []);
@@ -1182,6 +1192,50 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     };
   }, [headingMenu]);
 
+  // The two menus draw the same way over either surface, so they are one element each and every branch
+  // that can have them open renders the same thing. Before this they were written out beside the textarea,
+  // which is why the new surface had no menu at all: there was no second copy to render.
+  const slashStrip = slash && slashList.length > 0 ? (
+      <div className="mb-[var(--island-clearance)] max-h-56 shrink-0 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
+        {slashList.map((item, i) => (
+          <button
+            key={item.id}
+            role="option"
+            aria-selected={i === slashIdx}
+            // onMouseDown, not onClick: a click that lands after the textarea has lost the caret
+            // would insert at the wrong place.
+            onMouseDown={(e) => { e.preventDefault(); runSlash(item); }}
+            className={`flex w-full items-center gap-2 px-3 py-2 text-start text-sm ${i === slashIdx ? "bg-line text-ink" : "text-dim"}`}
+          >
+            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            <span className="shrink-0 font-mono text-xs text-dim">{item.hint}</span>
+          </button>
+        ))}
+      </div>
+  ) : null;
+  const linkStrip = linkOpen ? (
+      // Named, because a suggestion pill and a sidebar note row can carry the same title and a reader
+      // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
+      // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
+      // cursor is on, so it reports a state that exists.
+      <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="mb-[var(--island-clearance)] flex shrink-0 gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
+        {suggestions.map((s, i) => (
+          <button
+            key={s.key}
+            id={linkOptionId(i)}
+            ref={(el) => { linkRowRefs.current[i] = el; }}
+            role="option"
+            aria-selected={i === linkCursor}
+            onMouseDown={(e) => e.preventDefault()}
+            onPointerMove={(e) => hoverLink(i, e.pointerType)}
+            onClick={() => pick(s)}
+            title={s.hint}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${i === linkCursor ? "bg-accent text-on-accent" : "bg-line text-accent-ink"}`}
+          >{s.label}</button>
+        ))}
+      </div>
+  ) : null;
+
   return (
     <div className="relative flex h-full flex-col bg-panel">
       {/* The header is the title and the meta line, and nothing else: every control lives on the island at
@@ -1311,6 +1365,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         // One surface for the whole note, in live and edit mode alike: the stored markdown, with headings,
         // bold, italics, inline code, links and wikilinks drawn where they stand. The block editor below is
         // untouched and is still what every visitor without the flag gets.
+        <>
         <div
           className={`prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
           dir="auto"
@@ -1324,8 +1379,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             onSelection={(range) => { cmTouched.current = true; setCmCaret(range); setSel(range.start); }}
             onPasteFiles={(files, text) => { if (text) insert(text); void onAttach(files); }}
             onDropFiles={(files) => { void onAttach(files); }}
+            onKey={(event) => menuKey(event.key)}
           />
         </div>
+        {slashStrip}
+        {linkStrip}
+        </>
       ) : mode === "live" && !refused ? (
         <>
           <div
@@ -1355,46 +1414,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
               );
             })}
           </div>
-          {slash && slashList.length > 0 && (
-            <div className="mb-[var(--island-clearance)] max-h-56 shrink-0 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
-              {slashList.map((item, i) => (
-                <button
-                  key={item.id}
-                  role="option"
-                  aria-selected={i === slashIdx}
-                  // onMouseDown, not onClick: a click that lands after the textarea has lost the caret
-                  // would insert at the wrong place.
-                  onMouseDown={(e) => { e.preventDefault(); runSlash(item); }}
-                  className={`flex w-full items-center gap-2 px-3 py-2 text-start text-sm ${i === slashIdx ? "bg-line text-ink" : "text-dim"}`}
-                >
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  <span className="shrink-0 font-mono text-xs text-dim">{item.hint}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {linkOpen && (
-            // Named, because a suggestion pill and a sidebar note row can carry the same title and a reader
-            // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
-            // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
-            // cursor is on, so it reports a state that exists.
-            <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="mb-[var(--island-clearance)] flex shrink-0 gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
-              {suggestions.map((s, i) => (
-                <button
-                  key={s.key}
-                  id={linkOptionId(i)}
-                  ref={(el) => { linkRowRefs.current[i] = el; }}
-                  role="option"
-                  aria-selected={i === linkCursor}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onPointerMove={(e) => hoverLink(i, e.pointerType)}
-                  onClick={() => pick(s)}
-                  title={s.hint}
-                  className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${i === linkCursor ? "bg-accent text-on-accent" : "bg-line text-accent-ink"}`}
-                >{s.label}</button>
-              ))}
-            </div>
-          )}
+          {slashStrip}
+          {linkStrip}
         </>
       ) : (
         <>

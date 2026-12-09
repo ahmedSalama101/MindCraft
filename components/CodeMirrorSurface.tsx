@@ -36,6 +36,10 @@ export type Props = {
   caret?: { at: number; end: number; seq: number };
   /** Files pasted with (or without) text. The app inserts the text and attaches the files, as the block
    *  editor does, so a clipboard carrying both keeps both. */
+  /** Keys the app's own menus want before the editor sees them: the `/` menu and the `[[` autocomplete
+   *  own the arrows, Enter, Tab and Escape while they are open. Returning true means the key was used and
+   *  CodeMirror must not act on it. */
+  onKey?: (event: KeyboardEvent) => boolean;
   onPasteFiles?: (files: File[], text: string) => void;
   onDropFiles?: (files: File[]) => void;
   ariaLabel?: string;
@@ -43,7 +47,7 @@ export type Props = {
 };
 
 const CodeMirrorSurface = forwardRef<SurfaceHandle, Props>(function CodeMirrorSurface(
-  { value, onChange, onSelection, caret, onPasteFiles, onDropFiles, ariaLabel = "Note body", className },
+  { value, onChange, onSelection, caret, onKey, onPasteFiles, onDropFiles, ariaLabel = "Note body", className },
   ref,
 ) {
   const host = useRef<HTMLDivElement | null>(null);
@@ -52,6 +56,7 @@ const CodeMirrorSurface = forwardRef<SurfaceHandle, Props>(function CodeMirrorSu
   const selection = useRef(onSelection);
   const paste = useRef(onPasteFiles);
   const drop = useRef(onDropFiles);
+  const keys = useRef(onKey);
   const first = useRef(value);
 
   useEffect(() => {
@@ -59,7 +64,8 @@ const CodeMirrorSurface = forwardRef<SurfaceHandle, Props>(function CodeMirrorSu
     selection.current = onSelection;
     paste.current = onPasteFiles;
     drop.current = onDropFiles;
-  }, [onChange, onSelection, onPasteFiles, onDropFiles]);
+    keys.current = onKey;
+  }, [onChange, onSelection, onKey, onPasteFiles, onDropFiles]);
 
   useImperativeHandle(ref, () => ({
     undo: () => { if (view.current) undo(view.current); },
@@ -94,6 +100,14 @@ const CodeMirrorSurface = forwardRef<SurfaceHandle, Props>(function CodeMirrorSu
   useEffect(() => {
     const parent = host.current;
     if (!parent) return;
+    // Capture, on the host: a menu that is open takes the key before CodeMirror's own keymap can turn
+    // ArrowDown into a line move or Enter into a newline.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (keys.current?.(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
     const onPaste = (event: ClipboardEvent) => {
       const files = Array.from(event.clipboardData?.files ?? []);
       if (!files.length) return;
@@ -111,10 +125,12 @@ const CodeMirrorSurface = forwardRef<SurfaceHandle, Props>(function CodeMirrorSu
     const onDragOver = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
     };
+    parent.addEventListener("keydown", onKeyDown, true);
     parent.addEventListener("paste", onPaste);
     parent.addEventListener("drop", onDrop);
     parent.addEventListener("dragover", onDragOver);
     return () => {
+      parent.removeEventListener("keydown", onKeyDown, true);
       parent.removeEventListener("paste", onPaste);
       parent.removeEventListener("drop", onDrop);
       parent.removeEventListener("dragover", onDragOver);
