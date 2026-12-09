@@ -286,9 +286,12 @@ export async function expectBodyText(page: Page, matcher: string | RegExp): Prom
  *  renders a blank line as an empty line box, so its innerText can hold one more newline than the stored
  *  markdown; a spec about what the note says rather than where its lines break asks for this. */
 export async function expectBodyWords(page: Page, words: string): Promise<void> {
-  const wanted = words.replace(/\s+/g, " ").trim();
+  // The words, not the punctuation: live preview hides a heading's "#" unless the caret is on that line,
+  // so the same note reads with and without it depending on where the person is typing.
+  const clean = (text: string) => text.replace(/^#{1,6}\s+/gm, "").replace(/\s+/g, " ").trim();
+  const wanted = clean(words);
   await expect
-    .poll(async () => (await bodyText(page)).replace(/\s+/g, " ").trim(), { message: `the note body to carry "${wanted}"` })
+    .poll(async () => clean(await bodyText(page)), { message: `the note body to carry "${wanted}"` })
     .toContain(wanted);
 }
 

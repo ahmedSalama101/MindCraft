@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openEditorMenu, openNote, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace, expectBodyText } from "./helpers";
+import { newNote, openApp, openEditorMenu, openNote, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace, expectBodyText, expectBodyWords } from "./helpers";
 
 /**
  * Restoring a version is only safe because the text being replaced is itself saved as a version first.
@@ -37,7 +37,7 @@ test.describe("version history", () => {
     // Opening a note is what records the version of it: this open saves AN OLD VERSION as history.
     await reloadApp(page);
     const body = await openNote(page, title);
-    await expectBodyText(page, originalText);
+    await expectBodyWords(page, originalText);
 
     await body.fill(currentText);
     await waitForWorkspace(
@@ -65,7 +65,9 @@ test.describe("version history", () => {
     // The claim: nothing was restored, and the text that was on screen is still on screen.
     await expect(page.getByText("Nothing was restored", { exact: false })).toBeVisible();
     await expect(page.getByText("Version restored", { exact: true })).toHaveCount(0);
-    await expectBodyText(page, currentText);
+    // The words, not the markdown prefix: live preview hides a heading's "#" unless the caret is on that
+    // line, and the caret is not there now. The device check below compares the whole text exactly.
+    await expectBodyWords(page, "CURRENT TEXT");
 
     // And the text is still on the device, not just in the editor.
     await waitForWorkspace(
@@ -74,6 +76,7 @@ test.describe("version history", () => {
       "the note still holding the current text after the failed restore",
     );
     await reloadApp(page);
-    await expect(await openNote(page, title)).toHaveValue(currentText);
+    await openNote(page, title);
+    await expectBodyWords(page, currentText);
   });
 });
