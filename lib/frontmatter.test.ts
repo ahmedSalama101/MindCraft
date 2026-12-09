@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blankFrontmatter, parseFrontmatter, parseProperties, renderProperties } from "./frontmatter";
+import { blankFrontmatter, frontmatterGaps, parseFrontmatter, parseProperties, renderProperties } from "./frontmatter";
 import { renderMarkdown } from "./markdown";
 import type { Note } from "./notes";
 
@@ -121,5 +121,55 @@ describe("renderMarkdown: a note with frontmatter", () => {
     const html = renderMarkdown("text\n\n---\n\nmore\n", NOTES);
     expect(html).toContain("<hr");
     expect(html).not.toContain('class="properties"');
+  });
+});
+
+describe("frontmatterGaps: what the panel cannot show, said in words", () => {
+  it("finds nothing in a block it reads completely", () => {
+    expect(frontmatterGaps("---\ntitle: Hi\ntags:\n  - a\n  - b\n# a comment\n\n---\nbody\n")).toEqual({
+      unreadable: 0,
+      sample: "",
+      unclosed: false,
+    });
+  });
+
+  it("finds nothing in a note with no block, so a horizontal rule is not a gap", () => {
+    expect(frontmatterGaps("text\n\n---\n\nmore\n")).toEqual({ unreadable: 0, sample: "", unclosed: false });
+  });
+
+  it("counts a nested map, which is kept in the note and has no row", () => {
+    const gaps = frontmatterGaps("---\ntitle: Hi\nauthor:\n  name: Sam\n  role: writer\n---\nbody\n");
+    expect(gaps.unreadable).toBe(2);
+    expect(gaps.sample).toBe("name: Sam");
+    expect(gaps.unclosed).toBe(false);
+  });
+
+  it("counts the lines of a multi-line value, and says which one it starts at", () => {
+    const gaps = frontmatterGaps("---\nnotes: |\n  first line\n  second line\n---\nbody\n");
+    expect(gaps.unreadable).toBe(2);
+    expect(gaps.sample).toBe("first line");
+  });
+
+  it("counts a JSON block, which Obsidian would read as YAML", () => {
+    const gaps = frontmatterGaps('---\n{ "tags": ["journal"] }\n---\nbody\n');
+    expect(gaps.unreadable).toBe(1);
+    expect(gaps.sample).toBe('{ "tags": ["journal"] }');
+  });
+
+  it("counts a list item that belongs to no property", () => {
+    const gaps = frontmatterGaps("---\n- stray\ntitle: Hi\n---\nbody\n");
+    expect(gaps.unreadable).toBe(1);
+    expect(gaps.sample).toBe("- stray");
+  });
+
+  it("says a block that never closes is unclosed rather than empty", () => {
+    const gaps = frontmatterGaps("---\ntitle: Hi\n\nno close anywhere\n");
+    expect(gaps).toEqual({ unreadable: 0, sample: "", unclosed: true });
+  });
+
+  it("keeps a long offending line short enough to quote", () => {
+    const gaps = frontmatterGaps(`---\n${"x".repeat(200)}\n---\nbody\n`);
+    expect(gaps.unreadable).toBe(1);
+    expect(gaps.sample.length).toBe(60);
   });
 });

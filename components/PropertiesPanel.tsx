@@ -15,6 +15,7 @@
 import { useRef, useState } from "react";
 import type { Heading } from "@/lib/headings";
 import { PROPERTY_TYPES, fieldsOf, type Field, type PropertyType } from "@/lib/properties";
+import { frontmatterGaps } from "@/lib/frontmatter";
 import { isColourKey } from "@/lib/note-colour";
 
 export type PanelTab = "properties" | "outline";
@@ -146,6 +147,10 @@ export default function PropertiesPanel({ content, headings, tab, onTab, onClose
   // The colour is a palette on the row and on the note's tab, not a value to type here, so it is left out of
   // the panel even though it lives in the same block.
   const fields = fieldsOf(content, types).filter((f) => !isColourKey(f.key));
+  // What the block holds that no row here can show. A person who wrote a property and cannot see it is told
+  // which of the two things happened - a line this panel does not model, or a block that never closes - in
+  // words, because an empty panel next to a note that visibly starts with `---` reads as the app losing data.
+  const gaps = frontmatterGaps(content);
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<PropertyType>("text");
   const panelRef = useRef<HTMLDivElement>(null);
@@ -178,11 +183,26 @@ export default function PropertiesPanel({ content, headings, tab, onTab, onClose
 
       {tab === "properties" ? (
         <div role="list" aria-label="Properties">
-          {fields.length === 0 && (
+          {gaps.unclosed && (
+            <div role="note" className="py-1 text-xs text-dim">
+              This note starts with <span className="font-mono">---</span> but the block never closes, so the whole note is read as text. A line of <span className="font-mono">---</span> after the properties makes them properties.
+            </div>
+          )}
+          {gaps.unreadable > 0 && (
+            <div role="note" className="py-1 text-xs text-dim" dir="auto">
+              {gaps.unreadable === 1
+                ? "1 line in the frontmatter is not a property this panel can read"
+                : `${gaps.unreadable} lines in the frontmatter are not properties this panel can read`}
+              {gaps.sample ? <>, starting with <span className="font-mono">{gaps.sample}</span></> : null}. They are kept exactly as written in the note.
+            </div>
+          )}
+          {fields.length === 0 && gaps.unreadable === 0 && !gaps.unclosed && (
             <div className="py-1 text-xs text-dim">No properties yet. Add one below; it is written into the note as frontmatter, so the file stays plain markdown.</div>
           )}
-          {fields.map((field) => (
-            <div key={field.key} role="listitem" className={ROW}>
+          {fields.map((field, i) => (
+            // Keyed by place, not by name: YAML says a name appears once, and a note that breaks that must
+            // still draw every row it has rather than two rows fighting for one key.
+            <div key={`${field.key} ${i}`} role="listitem" className={ROW}>
               <span className={NAME} title={field.key} dir="auto">{field.key}</span>
               <ValueEditor key={`${field.key} ${field.values.join("\u0000")}`} field={field} onCommit={(values) => onSetField({ ...field, values })} />
               <TypeMenu field={field} onType={(type) => onType(field.key, type)} />
