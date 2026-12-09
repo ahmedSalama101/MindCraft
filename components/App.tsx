@@ -1,10 +1,12 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
+import { debugFlag } from "@/lib/tap-debug";
 import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, docKeys, putRecords, readDoc, readRecord, setPurgeInProgress, setStoreUnreadable, storeIsUnreadable, updateDoc } from "@/lib/store";
 import { createSerialQueue } from "@/lib/write-queue";
 import { clearAllStored, clearLegacyPreferences, migrateLegacyPreferences, migrateLocalStorage } from "@/lib/migrate";
@@ -242,6 +244,13 @@ function BookmarkRow({ note, onOpen }: { note: Note; onOpen: (id: string) => voi
   );
 }
 
+/** A temporary instrument, loaded only for a page opened with `?debug=1`: it prints what the phone does with
+ *  a touch, because a desktop browser cannot answer that. Delete it with the bug that needed it. */
+const TapDebug = dynamic(() => import("./TapDebug"), { ssr: false });
+const subscribeNothing = () => () => {};
+const tapDebugInUrl = () => debugFlag(window.location.search);
+const tapDebugOnServer = () => false;
+
 export default function App() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
@@ -257,6 +266,9 @@ export default function App() {
   const [cfg, setCfg] = useState<AIConfig>(emptyConfig());
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
+  // The flag lives in the URL, which only the browser has, so read it through a store instead of state set from
+  // an effect: the server render and the first client render both say no.
+  const tapDebug = useSyncExternalStore(subscribeNothing, tapDebugInUrl, tapDebugOnServer);
   /** The device's preferences. The record in IndexedDB is the source of truth; `theme` below is the mode
    *  resolved against the device, which is what gets painted. */
   const [prefs, setPrefs] = useState<Settings>(DEFAULT_SETTINGS);
@@ -1949,6 +1961,7 @@ export default function App() {
       </main>
       </div>
       {palette && <Palette notes={live} actions={actions} onOpenNote={openNote} onCapture={quickCapture} onClose={() => setPalette(false)} />}
+      {tapDebug && <TapDebug />}
     </div>
   );
 }
