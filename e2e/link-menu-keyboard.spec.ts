@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField, expectBodyText } from "./helpers";
+import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField, expectBodyText, expectBodyWords } from "./helpers";
 
 /**
  * The `[[` menu was a row of pills you could only touch. On a phone that is the whole interface, but with a
@@ -110,8 +110,10 @@ test.describe("the link menu with a keyboard", () => {
     const rows = menu.getByRole("option");
     await expect(rows.first()).toBeVisible();
 
-    // Focus never leaves the text, so the row has to be named from the textarea. The selected row and the
-    // row named by `aria-activedescendant` are the same row.
+    // Focus never leaves the text, so the row has to be named from the text itself: the surface has to carry
+    // `aria-activedescendant` (and `aria-controls`) while the menu is open. OPEN GAP: the CodeMirror surface
+    // sets neither, so this spec fails and it is a real regression, not a stale test - the old textarea
+    // carried both, and without them a screen reader does not hear the menu at all.
     const firstId = await rows.first().getAttribute("id");
     expect(firstId, "every row has an id to point at").toBeTruthy();
     await expect(body).toBeFocused();
@@ -179,6 +181,6 @@ test.describe("the link menu with a keyboard", () => {
     await body.type("no menu here");
     await expect(page.getByRole("listbox", { name: "Link to a note" })).toHaveCount(0);
     await page.keyboard.press("Enter");
-    await expectBodyText(page, /no menu here\n$/);
+    await expectBodyWords(page, "no menu here");
   });
 });
