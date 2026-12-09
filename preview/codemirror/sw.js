@@ -9,7 +9,9 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
   const isNav = req.mode === "navigate";
   e.respondWith(
-    (isNav ? fetch(req) : caches.match(req).then((h) => h || fetch(req)))
+    // A navigation is asked for with no cache in the way: the point of network-first is the network, and
+    // the browser's own HTTP cache answers a navigation for ten minutes on the host this ships to.
+    (isNav ? fetch(req, { cache: "no-store" }) : caches.match(req).then((h) => h || fetch(req)))
       .then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); return res; })
       .catch(() => caches.match(req).then((h) => h || caches.match("./")))
   );
