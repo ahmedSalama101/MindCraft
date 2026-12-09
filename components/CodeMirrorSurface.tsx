@@ -10,7 +10,7 @@
  *  history of the note body; the app's own stack keeps everything outside it (docs/adr/0028).
  */
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { editorExtensions } from "@/lib/editor/codemirror-setup";
@@ -43,11 +43,14 @@ export type Props = {
   onPasteFiles?: (files: File[], text: string) => void;
   onDropFiles?: (files: File[]) => void;
   ariaLabel?: string;
+  /** The menu the note body is driving, if one is open: focus stays in the text, so the text has to name the
+   *  row the arrows are on and the list it belongs to, or a screen reader hears nothing about either. */
+  menu?: { activeDescendant: string; controls: string } | null;
   className?: string;
 };
 
 const CodeMirrorSurface = forwardRef<SurfaceHandle, Props>(function CodeMirrorSurface(
-  { value, onChange, onSelection, caret, onKey, onPasteFiles, onDropFiles, ariaLabel = "Note body", className },
+  { value, onChange, onSelection, caret, onKey, onPasteFiles, onDropFiles, ariaLabel = "Note body", menu, className },
   ref,
 ) {
   const host = useRef<HTMLDivElement | null>(null);
@@ -58,6 +61,13 @@ const CodeMirrorSurface = forwardRef<SurfaceHandle, Props>(function CodeMirrorSu
   const drop = useRef(onDropFiles);
   const keys = useRef(onKey);
   const first = useRef(value);
+  const attrs = useRef(new Compartment());
+  const ariaFor = (m: { activeDescendant: string; controls: string } | null | undefined) => ({
+    dir: "auto",
+    spellcheck: "false",
+    "aria-label": ariaLabel,
+    ...(m ? { "aria-activedescendant": m.activeDescendant, "aria-controls": m.controls } : {}),
+  });
 
   useEffect(() => {
     change.current = onChange;
@@ -80,11 +90,14 @@ const CodeMirrorSurface = forwardRef<SurfaceHandle, Props>(function CodeMirrorSu
       parent,
       state: EditorState.create({
         doc: first.current,
-        extensions: editorExtensions({
-          onChange: (doc) => change.current(doc),
-          onSelection: (range) => selection.current?.(range),
-          ariaLabel,
-        }),
+        extensions: [
+          ...editorExtensions({
+            onChange: (doc) => change.current(doc),
+            onSelection: (range) => selection.current?.(range),
+            ariaLabel,
+          }),
+          attrs.current.of(EditorView.contentAttributes.of(ariaFor(menu))),
+        ],
       }),
     });
     view.current = instance;
@@ -158,6 +171,14 @@ const CodeMirrorSurface = forwardRef<SurfaceHandle, Props>(function CodeMirrorSu
       userEvent: "input.replace",
     });
   }, [value]);
+
+  useEffect(() => {
+    const instance = view.current;
+    if (!instance) return;
+    instance.dispatch({ effects: attrs.current.reconfigure(EditorView.contentAttributes.of(ariaFor(menu))) });
+    // `ariaFor` closes over ariaLabel, which does not change for a given surface.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu]);
 
   useEffect(() => {
     const instance = view.current;

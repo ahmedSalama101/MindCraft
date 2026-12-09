@@ -282,6 +282,26 @@ export async function expectBodyText(page: Page, matcher: string | RegExp): Prom
   await expect.poll(async () => bodyText(page), { message: `the note body to match ${matcher}` }).toMatch(matcher);
 }
 
+/** Puts the caret in the note body by character offset, the way a person moves it.
+ *
+ *  A contenteditable has no setSelectionRange, so the caret is walked there with the keyboard: Home, then the
+ *  arrow key as many times as the offset. `selectChars` then selects that many characters to the right, which
+ *  is what a toolbar command needs to have something to act on. */
+export async function caretTo(page: Page, offset: number, selectChars = 0): Promise<void> {
+  const body = bodyField(page);
+  await body.click();
+  await page.keyboard.press("ControlOrMeta+Home");
+  for (let i = 0; i < offset; i += 1) await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < selectChars; i += 1) await page.keyboard.press("Shift+ArrowRight");
+}
+
+/** The caret at the very end of the note, which is where someone writing at the bottom already is. */
+export async function caretToEnd(page: Page): Promise<void> {
+  const body = bodyField(page);
+  await body.click();
+  await page.keyboard.press("ControlOrMeta+End");
+}
+
 /** Waits for the body to carry these words, ignoring how the surface lays lines out. A contenteditable
  *  renders a blank line as an empty line box, so its innerText can hold one more newline than the stored
  *  markdown; a spec about what the note says rather than where its lines break asks for this. */

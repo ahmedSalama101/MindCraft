@@ -1471,6 +1471,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             onPasteFiles={(files, text) => { if (text) insert(text); void onAttach(files); }}
             onDropFiles={(files) => { void onAttach(files); }}
             onKey={(event) => menuKey(event.key)}
+            menu={linkOpen ? { activeDescendant: linkOptionId(linkCursor), controls: linkMenuId } : null}
           />
         </div>
         {slashStrip}

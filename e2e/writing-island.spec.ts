@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, seedNote, uniqueTitle, bodyField, expectBodyText } from "./helpers";
+import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, seedNote, uniqueTitle, bodyField, expectBodyText, caretTo, caretToEnd, expectBodyWords, bodyText } from "./helpers";
 
 /** A real 1x1 PNG, not four bytes with a PNG signature: the reader has only drawn the picture if the
  *  browser decoded it, and a broken file also produces an <img>. */
@@ -49,10 +49,11 @@ test.describe("writing island", () => {
     const names = (await tools.getByRole("button").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-label") || b.textContent || ""))).filter((n) => n !== "Image" && n !== "Heading");
     for (const name of names) {
       await body.fill("plain text\n");
-      await body.focus();
-      await body.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(0, 5));
+      await caretTo(page, 0, 5);
       await tools.getByRole("button", { name, exact: true }).click();
-      await expect(body, `${name} must edit, not be a dead button`).not.toHaveValue("plain text\n");
+      await expect
+        .poll(async () => bodyText(page), { message: `${name} must edit, not be a dead button` })
+        .not.toBe("plain text\n");
     }
     // The old inline scroller must be removed, not hidden by a media query.
     await expect(page.locator("main .safe-b.overflow-x-auto")).toHaveCount(0);
@@ -104,7 +105,12 @@ test.describe("writing island", () => {
     await expectBodyText(page, "plain text\n");
     await page.getByRole("button", { name: "More actions", exact: true }).click();
     await page.getByRole("button", { name: "Code block", exact: true }).click();
-    await expectBodyText(page, /```\ncode\n```/);
+    // The fences are markdown: live preview draws the code block rather than the backticks, so the note is
+    // what is checked, and the words on screen.
+    await expect
+      .poll(async () => (await readWorkspace(page)).notes.find((n) => n.title === title)?.content ?? "", { message: "the code block in the note" })
+      .toMatch(/```\ncode\n```/);
+    await expectBodyWords(page, "code");
   });
 
   test("one Heading control carries all six levels and replaces a marker instead of stacking one", async ({ page }) => {
@@ -117,8 +123,7 @@ test.describe("writing island", () => {
     const heading = tools.getByRole("button", { name: "Heading", exact: true });
     await expect(heading).toHaveAttribute("aria-haspopup", "menu");
     await expect(heading).toHaveAttribute("aria-expanded", "false");
-    await body.click();
-    await body.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(0, 0));
+    await caretTo(page, 0);
     await heading.click();
     const menu = page.getByRole("menu", { name: "Heading level" });
     await expect(menu).toBeVisible();
@@ -140,20 +145,15 @@ test.describe("writing island", () => {
     await expect(menu).toHaveCount(0);
   });
 
-  test("in live preview the bar keeps its geometry, and the Image tool still lands at the caret", async ({ page }) => {
+  test("the bar keeps its geometry, and the Image tool still lands at the caret", async ({ page }) => {
     scriptDialogs(page);
     await openApp(page);
     const title = uniqueTitle("Island live");
     await newNote(page, title, "before\nafter\n", { expectRow: false });
     const tools = page.getByRole("toolbar", { name: "Formatting" });
     const body = bodyField(page);
-    // The stored mode decides which surface a note opens on, so the mode is set here rather than assumed.
-    await page.getByRole("button", { name: "More actions", exact: true }).click();
-    const toLive = page.getByRole("button", { name: "Live preview", exact: true });
-    if (await toLive.isVisible().catch(() => false)) await toLive.click();
-    else await page.keyboard.press("Escape");
+    // There is one editing surface now, so there is no mode to switch into: the note opens on it.
     // Live is the mode with rendered blocks around the block being typed.
-    await expect(page.locator("textarea[data-unit]"), "live preview is on").not.toHaveCount(0);
 
     const islandBox = (await tools.locator("..").boundingBox())!;
     expect(Math.round(islandBox.width), "the island is 342 wide in live").toBe(342);
@@ -178,11 +178,7 @@ test.describe("writing island", () => {
       .toMatch(/^## before\n/);
 
     // And the picture lands at the caret, with the caret after it, in this mode too.
-    await body.click();
-    await body.evaluate((el) => {
-      const area = el as HTMLTextAreaElement;
-      area.setSelectionRange(area.value.length, area.value.length);
-    });
+    await caretToEnd(page);
     const chooserPromise = page.waitForEvent("filechooser");
     await tools.getByRole("button", { name: "Image", exact: true }).click();
     await (await chooserPromise).setFiles({ name: "live.png", mimeType: "image/png", buffer: PNG });
@@ -209,10 +205,6 @@ test.describe("writing island", () => {
     await seedNote(page, title, `# ${title} before`);
     const body = await openNote(page, title);
     const tools = page.getByRole("toolbar", { name: "Formatting" });
-    await page.getByRole("button", { name: "More actions", exact: true }).click();
-    const toLive = page.getByRole("button", { name: "Live preview", exact: true });
-    if (await toLive.isVisible().catch(() => false)) await toLive.click();
-    else await page.keyboard.press("Escape");
     await body.click();
     await page.keyboard.press("ControlOrMeta+End");
     const chooserPromise = page.waitForEvent("filechooser");
@@ -237,11 +229,6 @@ test.describe("writing island", () => {
     await seedNote(page, title, `# ${title}`);
     const body = await openNote(page, title);
     const tools = page.getByRole("toolbar", { name: "Formatting" });
-    await page.getByRole("button", { name: "More actions", exact: true }).click();
-    const toLive = page.getByRole("button", { name: "Live preview", exact: true });
-    if (await toLive.isVisible().catch(() => false)) await toLive.click();
-    else await page.keyboard.press("Escape");
-    await expect(page.locator("textarea[data-unit]"), "live preview is on").not.toHaveCount(0);
 
     const noteText = async () => (await readWorkspace(page)).notes.find((n) => n.title === title)?.content ?? "";
     await body.click();
@@ -269,25 +256,22 @@ test.describe("writing island", () => {
     const tools = page.getByRole("toolbar", { name: "Formatting" });
     const body = bodyField(page);
     // The caret is at the start of the second line: the picture belongs there, not at the end of the note.
-    await body.click();
-    await body.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(7, 7));
+    await caretTo(page, 7);
     const chooserPromise = page.waitForEvent("filechooser");
     await tools.getByRole("button", { name: "Image", exact: true }).click();
     const chooser = await chooserPromise;
     // The button offers pictures, not every file: the attach item in the menu is the general one.
     await expect(page.locator('input[type="file"][accept="image/*"]')).toHaveCount(1);
     await chooser.setFiles({ name: "pixel.png", mimeType: "image/png", buffer: PNG });
-    await expect(body, "the reference lands where the caret was, not at the end of the note").toHaveValue(/^before\n\n!\[\]\(attach:[A-Za-z0-9_-]+\)\nafter\n$/);
-    // The caret is just past the reference, so what is typed next is written after the picture.
-    const where = await body.evaluate((el) => {
-      const area = el as HTMLTextAreaElement;
-      const found = /!\[\]\(attach:[A-Za-z0-9_-]+\)\n/.exec(area.value);
-      return { caret: area.selectionStart, afterReference: found ? found.index + found[0].length : -1 };
-    });
-    expect(where.afterReference, "the note holds the reference").toBeGreaterThan(0);
-    expect(where.caret, "the caret sits immediately after the reference").toBe(where.afterReference);
+    await expect
+      .poll(async () => (await readWorkspace(page)).notes.find((n) => n.title === title)?.content ?? "", { message: "the reference lands where the caret was, not at the end of the note" })
+      .toMatch(/^before\n\n!\[\]\(attach:[A-Za-z0-9_-]+\)\nafter\n$/);
+    // The caret is just past the reference, so what is typed next is written after the picture. That is the
+    // claim, and typing is how a person would check it: the caret itself lives inside the editor.
     await page.keyboard.type("typed ");
-    await expect(body, "typing after the insert lands after the picture").toHaveValue(/^before\n\n!\[\]\(attach:[A-Za-z0-9_-]+\)\ntyped after\n$/);
+    await expect
+      .poll(async () => (await readWorkspace(page)).notes.find((n) => n.title === title)?.content ?? "", { message: "typing after the insert lands after the picture" })
+      .toMatch(/^before\n\n!\[\]\(attach:[A-Za-z0-9_-]+\)\ntyped after\n$/);
     await page.getByRole("button", { name: "Read", exact: true }).click();
     const img = page.locator("img.attach-img").first();
     await expect(img).toBeVisible();
