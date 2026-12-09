@@ -7,12 +7,15 @@ import { headingsIn } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
 import { blocksOf, UNSPLIT } from "@/lib/blocks";
+import { clampX, lineBoxes, nearestLine, type LineBox } from "@/lib/caret-line";
+import { flushSync } from "react-dom";
 import { isFavourite } from "@/lib/favourites";
 import { restep, SPACE, type Split } from "@/lib/block-edit";
 import { caretPointFrom } from "@/lib/caret-point";
 import { unitAt, unitsOf, unwrapItem, type Unit } from "@/lib/live";
 import { headingElement, scrollToHeading } from "@/lib/anchors";
 import { toggleTaskAt } from "@/lib/tasks";
+import { isTap } from "@/lib/tap";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
@@ -447,6 +450,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  layout effect below, in the same commit that draws the field, so nothing the person types next can arrive
    *  before it. */
   const tapCaret = useRef<{ index: number; at: number } | null>(null);
+  /** Where a finger went down, and whether the tap it ended has already been handled. A phone sends the mouse
+   *  events for a tap after it has finished, and by then the block the finger was on has been replaced by the
+   *  field for it: the tap is done on the touch, and those mouse events are left to the browser. */
+  const touchDown = useRef<{ x: number; y: number } | null>(null);
+  const touchTap = useRef(false);
   /** Where the block in source stops covering the note: past its own text when it owns the line ending after it. */
   const activeEnd = sourceEnd(shownActive);
   // The caret a tap owes, applied as the field that holds it is committed: synchronously with the click, so a
@@ -832,16 +840,27 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   /** A tap on a rendered unit makes it the active one. On mouse down rather than on click: the active
    *  textarea blurs as soon as the pointer goes down anywhere else, so waiting for the click means acting on
    *  an element that has already been replaced. */
-  const onLiveDown = (e: React.MouseEvent) => {
-    const el = (e.target as HTMLElement).closest("[data-unit]") as HTMLElement | null;
-    if (!el) return;
+  /** Opens the block a pointer landed on, with the caret where it landed. Answers whether it did. */
+  const tapBlock = (target: EventTarget | null, x: number, y: number): boolean => {
+    const el = (target as HTMLElement | null)?.closest?.("[data-unit]") as HTMLElement | null;
+    if (!el) return false;
     let index = Number(el.getAttribute("data-unit"));
-    if (!Number.isFinite(index) || index === shownActive) return;
+    if (!Number.isFinite(index) || index === shownActive) return false;
     // The line endings between two blocks are units of their own. A tap on one means the nearest block with
     // text in it, the same block a caret left there by Enter types into.
     index = textUnitIndex(index);
-    e.preventDefault();
-    activate(index, el, e.clientX, e.clientY);
+    activate(index, el, x, y);
+    return true;
+  };
+  const onLiveDown = (e: React.MouseEvent) => {
+    // The mousedown a phone sends after a tap it has already handled. The field for the tapped block is in the
+    // DOM by now, so the browser's own default focus is the focus that opens the keyboard: cancelling it is
+    // what stops the keyboard from opening at all.
+    if (touchTap.current) {
+      touchTap.current = false;
+      return;
+    }
+    if (tapBlock(e.target, e.clientX, e.clientY)) e.preventDefault();
   };
   const onLiveClick = (e: React.MouseEvent) => {
     const el = (e.target as HTMLElement).closest("[data-wiki]");
@@ -1059,32 +1078,97 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     const line = own.getBoundingClientRect();
     return { drawn: pre.toString().length, laterLine: line.top > box.top + 4 };
   };
-  /** Where in the unit a pointer landed. A pointer the browser answers for inside this block is measured in
-   *  the rendered text and walked through the source. One it answers for somewhere else, or not at all, keeps
-   *  the older approximation: the text before the pointer, located in the unit's own text. The block's start
-   *  is the last resort, and only when the browser cannot say where the pointer is at all. */
+  /** The lines a block draws, top to bottom. A line carrying a bold run or a link reports one box per run, so
+   *  boxes at the same height are the same line. */
+  const linesOf = (el: HTMLElement): LineBox[] => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const lineHeight = parseFloat(getComputedStyle(el).lineHeight);
+    const tallest = Number.isFinite(lineHeight) && lineHeight > 0 ? lineHeight * 1.5 : el.getBoundingClientRect().height * 0.9;
+    return lineBoxes(Array.from(range.getClientRects()), tallest);
+  };
+  /** How much of a block's rendered text sits before a point on one of its lines, measured from the box each
+   *  character draws. The last resort for a browser that will not answer for a point at all: the line the
+   *  pointer is on, and the character on that line it is nearest. */
+  const drawnAtPoint = (el: HTMLElement, line: LineBox, x: number): number => {
+    const nodes: Text[] = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text);
+    const total = nodes.reduce((sum, node) => sum + (node.textContent ?? "").length, 0);
+    const boxAt = (offset: number): DOMRect | null => {
+      let left = offset;
+      for (const node of nodes) {
+        const length = (node.textContent ?? "").length;
+        if (left < length) {
+          const box = document.createRange();
+          box.setStart(node, left);
+          box.setEnd(node, left + 1);
+          return box.getBoundingClientRect();
+        }
+        left -= length;
+      }
+      return null;
+    };
+    // The first character of the nearest line, by the top of the box it draws.
+    let low = 0;
+    let high = total;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      const box = boxAt(mid);
+      if (box && box.top < line.top - 1) low = mid + 1;
+      else high = mid;
+    }
+    // Then the last character on that line that starts before the pointer.
+    let at = low;
+    for (let offset = low; offset < total; offset += 1) {
+      const box = boxAt(offset);
+      if (!box || box.top > line.bottom + 1 || box.left > x) break;
+      at = offset + 1;
+    }
+    return at;
+  };
+  /** Where a pointer belongs when the browser will not place a caret on the block itself: the nearest line at
+   *  the pointer's own height, at the pointer's own horizontal position. The start of the block is never the
+   *  answer. A note typed with single line breaks is one block, so the start of the block is the top of the
+   *  note, and a caret that jumps there puts every keystroke in the wrong place. */
+  const caretOnNearestLine = (unit: Unit, el: HTMLElement, source: string, x: number, y: number): number => {
+    const lines = linesOf(el);
+    const line = lines[nearestLine(lines, y)];
+    if (!line) return unit.start;
+    const point = caretPointFrom(document, clampX(x, line), (line.top + line.bottom) / 2);
+    if (point && el.contains(point.node)) {
+      const before = document.createRange();
+      before.selectNodeContents(el);
+      before.setEnd(point.node, point.offset);
+      return unit.start + sourceOffsetOf(source, el.textContent ?? "", before.toString().length, false);
+    }
+    return unit.start + sourceOffsetOf(source, el.textContent ?? "", drawnAtPoint(el, line, clampX(x, line)), false);
+  };
+  /** Where in the unit a pointer landed. A pointer the browser will not answer for is still a pointer on a
+   *  line the block draws, so the caret goes to the nearest line at the pointer's height, never to the block's
+   *  start. */
   const caretIn = (unit: Unit, el: HTMLElement, x: number, y: number): number => {
     const source = note.content.slice(unit.start, unit.end);
     const point = drawnBefore(el, x, y);
     if (point !== null) return unit.start + sourceOffsetOf(source, el.textContent ?? "", point.drawn, point.laterLine);
-    const under = caretPointFrom(document, x, y);
-    if (!under) return unit.start;
-    const before = (under.node.textContent ?? "").slice(0, under.offset);
-    const needle = before.slice(-24);
-    if (!needle) return unit.start;
-    const at = source.indexOf(needle);
-    return at >= 0 ? unit.start + at + needle.length : unit.start;
+    return caretOnNearestLine(unit, el, source, x, y);
   };
   const activate = (index: number, el: HTMLElement, x: number, y: number) => {
     const unit = units[index];
     if (!unit) return;
+    // Measured against the block as it is drawn now, before the field replaces it.
+    const at = caretIn(unit, el, x, y);
     setCaretAfterWrite(null);
     // The caret is placed when the block's field has been drawn, not on the next frame. A frame later, a key
     // the person pressed in the meantime has already been handled: Backspace at the start of the block it just
     // moved into was pressed before the caret arrived, so it did nothing, and the frame then put the caret
     // back where the tap was. The placement is owed to the render that shows the field, so it is done there.
-    tapCaret.current = { index, at: caretIn(unit, el, x, y) };
-    setActive(index);
+    tapCaret.current = { index, at };
+    // Drawn, focused and given the caret inside the tap itself, not at the end of the event: a focus the
+    // browser only reaches after this handler returns is a focus a phone may not treat as part of the tap, and
+    // then the keyboard stays shut and no caret is drawn where the person tapped.
+    flushSync(() => setActive(index));
+    if (ta.current && document.activeElement !== ta.current) ta.current.focus();
   };
 
   // The clearance under the note belongs to whichever element is last in the column: the textarea when
@@ -1268,7 +1352,25 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         <>
           <div
             className={`prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
-            dir="auto" onMouseDown={onLiveDown} onClick={onLiveClick}
+            dir="auto"
+            onPointerDown={(e) => {
+              touchDown.current = e.pointerType === "mouse" ? null : { x: e.clientX, y: e.clientY };
+            }}
+            onPointerUp={(e) => {
+              const start = touchDown.current;
+              touchDown.current = null;
+              if (e.pointerType === "mouse" || !start) return;
+              if (!isTap(start, { x: e.clientX, y: e.clientY })) return;
+              // Handled on the completed touch, before the mouse events the phone sends afterwards: the block is
+              // still the element under the finger here, and the field the browser then taps with its own
+              // mousedown is the field that opens the keyboard.
+              touchTap.current = true;
+              tapBlock(e.target, e.clientX, e.clientY);
+            }}
+            onPointerCancel={() => {
+              touchDown.current = null;
+            }}
+            onMouseDown={onLiveDown} onClick={onLiveClick}
           >
             {groups.map((g, gi) => {
               const Tag = g.tag;
