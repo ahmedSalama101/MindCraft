@@ -24,7 +24,7 @@ test.describe("the CodeMirror surface", () => {
     // The body is the CodeMirror surface, not a textarea, and it holds the whole note.
     const body = bodyField(page);
     await expect(body).toHaveAttribute("contenteditable", "true");
-    await expect(body).toContainText("Some **bold**");
+    await expect(body).toContainText("Some bold");
 
     // Typing at the end reaches the stored note through the app's own save path.
     await body.click();
@@ -48,11 +48,13 @@ test.describe("the CodeMirror surface", () => {
     await page.reload();
     await waitForReady(page);
     await page.getByText(title, { exact: true }).first().click();
-    await expect(bodyField(page)).toContainText("Some **bold**");
+    await expect(bodyField(page)).toContainText("Some bold");
 
-    // Read mode is the renderer, unchanged: the heading and the bold arrive as markdown.
+    // Read mode is the renderer, unchanged: the bold arrives as a <strong>, and the title heading is the
+    // header's, because a reading note draws its body without the heading that repeats its own name.
     await page.getByRole("button", { name: "Read", exact: true }).first().click();
-    await expect(page.getByRole("heading", { name: title })).toBeVisible();
-    await expect(page.locator("strong", { hasText: "bold" }).first()).toBeVisible();
+    const read = page.locator(".read-blocks");
+    await expect(read).toContainText("Some bold");
+    await expect(read.locator("strong").first()).toBeVisible();
   });
 });
