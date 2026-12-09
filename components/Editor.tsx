@@ -25,6 +25,7 @@ import { AIMark, AttachIcon, BackIcon, LinkIcon, MoreIcon, OutlineIcon, StarIcon
 import { BINDINGS, type Binding, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
 import { useEditorSurface } from "@/lib/editor/flag";
+import { marksAt } from "@/lib/editor/marks";
 import CodeMirrorSurface, { type SurfaceHandle } from "./CodeMirrorSurface";
 
 type Props = {
@@ -253,9 +254,15 @@ function LetterGlyph({ children, nudge = 0 }: { children: React.ReactNode; nudge
 
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
  *  type on every render instead of a new one. */
-function Btn({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) {
+function Btn({ children, onClick, label, pressed }: { children: React.ReactNode; onClick: () => void; label: string; pressed?: boolean }) {
   return (
-    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-sm text-ink active:bg-line">{children}</button>
+    <button
+      aria-label={label}
+      aria-pressed={pressed}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-sm active:bg-line ${pressed ? "bg-line text-accent" : "text-ink"}`}
+    >{children}</button>
   );
 }
 
@@ -301,6 +308,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  commands (a heading, bold, an insert) act on the caret the person can see, exactly as they do with a
    *  textarea's. */
   const [cmCaret, setCmCaret] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
+  /** Which marks are on at the caret, so the toolbar can say so. Read from the same rules the decorations use. */
+  const cmMarks = cmSurface ? marksAt(note.content, cmCaret.start, cmCaret.end) : null;
   /** The surface itself, so the island's Undo and Redo can act on the history that owns the note body. */
   const cmRef = useRef<SurfaceHandle | null>(null);
   /** A caret the app asks the surface for: after an insert, a find that revealed a match, an attach that
@@ -1464,8 +1473,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                   them. Seven fits at 390 wide with a 44px touch target and a 4px gap, so the island stays two
                   rows tall and no row is left half empty. */}
               <div className="grid grid-cols-7 items-center gap-1">
-                <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><LetterGlyph>B</LetterGlyph></Btn>
-                <Btn label="Italic" onClick={() => insert("*", "*", "italic")}>
+                <Btn label="Bold" pressed={cmMarks?.bold} onClick={() => insert("**", "**", "bold")}><LetterGlyph>B</LetterGlyph></Btn>
+                <Btn label="Italic" pressed={cmMarks?.italic} onClick={() => insert("*", "*", "italic")}>
                   {/* A slanted stem between two serifs. A bare slanted I at this size is a slash. */}
                   <Glyph>
                     <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
@@ -1473,11 +1482,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                     </svg>
                   </Glyph>
                 </Btn>
-                <Btn label="Strikethrough" onClick={() => insert("~~", "~~", "text")}>
+                <Btn label="Strikethrough" pressed={cmMarks?.strike} onClick={() => insert("~~", "~~", "text")}>
                   <Glyph><span className="relative text-[13.5px] font-semibold leading-none">S<span aria-hidden="true" className="absolute -left-[2px] -right-[2px] top-1/2 h-px bg-current" /></span></Glyph>
                 </Btn>
-                <Btn label="Inline code" onClick={() => insert("`", "`", "code")}><CodeGlyph /></Btn>
-                <Btn label="Link" onClick={() => insert("[[", "]]")}><LinkGlyph /></Btn>
+                <Btn label="Inline code" pressed={cmMarks?.code} onClick={() => insert("`", "`", "code")}><CodeGlyph /></Btn>
+                <Btn label="Link" pressed={cmMarks?.link} onClick={() => insert("[[", "]]")}><LinkGlyph /></Btn>
                 <Btn label="Math" onClick={() => insert("$", "$", "x")}><MathGlyph /></Btn>
                 <Btn label="Image" onClick={() => { attachIndex.current = caretOf(ta.current).start; openPicker("image/*"); }}><ImageGlyph /></Btn>
               </div>
@@ -1491,6 +1500,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                     aria-label="Heading"
                     aria-haspopup="menu"
                     aria-expanded={headingMenu}
+                    aria-pressed={cmMarks ? cmMarks.heading > 0 : undefined}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setHeadingMenu(!headingMenu)}
                     className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-sm text-ink active:bg-line ${headingMenu ? ONSTATE : ""}`}
@@ -1503,10 +1513,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                     </Glyph>
                   </button>
                 </div>
-                <Btn label="List" onClick={() => linePrefix("- ")}><BulletGlyph /></Btn>
-                <Btn label="Numbered list" onClick={() => linePrefix("1. ")}><NumberGlyph /></Btn>
-                <Btn label="Task" onClick={() => linePrefix("- [ ] ")}><TaskGlyph /></Btn>
-                <Btn label="Quote" onClick={() => linePrefix("> ")}><QuoteGlyph /></Btn>
+                <Btn label="List" pressed={cmMarks?.bullet} onClick={() => linePrefix("- ")}><BulletGlyph /></Btn>
+                <Btn label="Numbered list" pressed={cmMarks?.ordered} onClick={() => linePrefix("1. ")}><NumberGlyph /></Btn>
+                <Btn label="Task" pressed={cmMarks?.task} onClick={() => linePrefix("- [ ] ")}><TaskGlyph /></Btn>
+                <Btn label="Quote" pressed={cmMarks?.quote} onClick={() => linePrefix("> ")}><QuoteGlyph /></Btn>
                 <Btn label="Embed note" onClick={() => insert("![[", "]]")}><EmbedGlyph /></Btn>
                 <span aria-hidden="true" />
               </div>

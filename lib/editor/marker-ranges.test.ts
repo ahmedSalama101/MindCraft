@@ -85,3 +85,34 @@ describe("preview: markers are hidden on the lines the caret is not on", () => {
     expect(hidden("a [link that never closes")).toEqual([]);
   });
 });
+
+describe("the shapes a line can be", () => {
+  const shapes = (text: string) => preview(text).lines;
+
+  it("reads a quote, a bullet, a numbered item and a task", () => {
+    expect(shapes("> quoted\n")).toEqual([{ line: 0, kind: "quote" }]);
+    expect(shapes("- item\n")).toEqual([{ line: 0, kind: "bullet" }]);
+    expect(shapes("2. second\n")).toEqual([{ line: 0, kind: "ordered" }]);
+    expect(shapes("- [ ] todo\n")).toEqual([{ line: 0, kind: "task" }]);
+    expect(shapes("- [x] done\n")).toEqual([{ line: 0, kind: "taskDone" }]);
+  });
+
+  it("hides the marker of each shape and nothing else", () => {
+    const hidden = preview("- item\n").hide;
+    expect(hidden.map((m) => [m.from, m.to, m.kind])).toEqual([[0, 2, "bullet"]]);
+  });
+
+  it("draws a struck run without its tildes", () => {
+    const out = preview("a ~~gone~~ b\n");
+    expect(out.style).toEqual([{ from: 4, to: 8, kind: "strike" }]);
+    expect(out.hide.map((m) => m.kind)).toEqual(["strike", "strike"]);
+  });
+
+  it("leaves a task's box alone while its line is being edited", () => {
+    expect(preview("- [ ] todo\n", new Set([0])).hide).toEqual([]);
+  });
+
+  it("does not read a shape inside a fence", () => {
+    expect(preview("```\n- not a list\n```\n").lines).toEqual([]);
+  });
+});

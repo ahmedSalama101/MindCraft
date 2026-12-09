@@ -146,3 +146,38 @@
   border-radius: 0.75rem;
   background: rgb(var(--panel));
 }
+
+/* The block shapes the first pass did not draw: a quote's rule, a list's bullet, a task's box, a struck run.
+   The marker characters are hidden by the decoration layer, so the shape is drawn here where they were. */
+.cm-proto-quote {
+  border-inline-start: 3px solid rgb(var(--accent));
+  padding-inline-start: 0.75rem;
+  color: rgb(var(--quote, 148 163 184));
+}
+.cm-proto-bullet::before {
+  content: "•";
+  padding-inline-end: 0.5rem;
+  color: rgb(var(--accent));
+}
+.cm-proto-ordered-line {
+  padding-inline-start: 0.1rem;
+}
+.cm-proto-ordered {
+  color: rgb(var(--accent));
+}
+.cm-proto-task::before {
+  content: "☐";
+  padding-inline-end: 0.5rem;
+}
+.cm-proto-task-done::before {
+  content: "☑";
+  padding-inline-end: 0.5rem;
+  color: rgb(var(--accent));
+}
+.cm-proto-task-done {
+  color: rgb(var(--dim, 148 163 184));
+}
+.cm-proto-strike {
+  text-decoration: line-through;
+  opacity: 0.75;
+}

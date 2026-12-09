@@ -8,13 +8,24 @@ import { type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { preview, type MarkerKind } from "./marker-ranges";
 
-const marks: Record<Exclude<MarkerKind, "heading">, Decoration> = {
+const marks: Partial<Record<Exclude<MarkerKind, "heading">, Decoration>> = {
   bold: Decoration.mark({ class: "cm-proto-bold" }),
   italic: Decoration.mark({ class: "cm-proto-italic" }),
   code: Decoration.mark({ class: "cm-proto-code" }),
   link: Decoration.mark({ class: "cm-proto-link" }),
   wikilink: Decoration.mark({ class: "cm-proto-wikilink" }),
+  strike: Decoration.mark({ class: "cm-proto-strike" }),
+  ordered: Decoration.mark({ class: "cm-proto-ordered" }),
 };
+
+/** The line-level classes: the shape of a row, drawn by the stylesheet where its marker used to be. */
+const lineMarks = {
+  quote: Decoration.line({ class: "cm-proto-quote" }),
+  bullet: Decoration.line({ class: "cm-proto-bullet" }),
+  ordered: Decoration.line({ class: "cm-proto-ordered-line" }),
+  task: Decoration.line({ class: "cm-proto-task" }),
+  taskDone: Decoration.line({ class: "cm-proto-task-done" }),
+} as const;
 
 /** The lines the caret or selection touches, 0-based, as `preview` wants them. */
 export function activeLines(doc: Text, ranges: readonly { from: number; to: number }[]): Set<number> {
@@ -28,16 +39,20 @@ export function activeLines(doc: Text, ranges: readonly { from: number; to: numb
 }
 
 export function decorationsFor(doc: Text, active: ReadonlySet<number>): DecorationSet {
-  const { hide, style, headings } = preview(doc.toString(), active);
+  const { hide, style, headings, lines } = preview(doc.toString(), active);
   const ranges = [];
   for (const heading of headings) {
     ranges.push(Decoration.line({ class: `cm-proto-heading cm-proto-h${heading.level}` }).range(doc.line(heading.line + 1).from));
+  }
+  for (const line of lines) {
+    ranges.push(lineMarks[line.kind].range(doc.line(line.line + 1).from));
   }
   for (const marker of hide) {
     if (marker.to > marker.from) ranges.push(Decoration.replace({}).range(marker.from, marker.to));
   }
   for (const span of style) {
-    if (span.to > span.from) ranges.push(marks[span.kind].range(span.from, span.to));
+    const mark = marks[span.kind];
+    if (mark && span.to > span.from) ranges.push(mark.range(span.from, span.to));
   }
   return Decoration.set(ranges, true);
 }
