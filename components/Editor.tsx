@@ -24,7 +24,6 @@ import FindBar from "./FindBar";
 import { AIMark, AttachIcon, BackIcon, LinkIcon, MoreIcon, OutlineIcon, StarIcon } from "./icons";
 import { BINDINGS, type Binding, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
-import { useEditorSurface } from "@/lib/editor/flag";
 import { marksAt } from "@/lib/editor/marks";
 import { commandCaret } from "@/lib/editor/caret";
 import { fieldsOf, removeField, setField } from "@/lib/properties";
@@ -308,7 +307,6 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   /** Which surface writes the body: the block editor every visitor gets today, or the CodeMirror surface
    *  behind ?editor=codemirror. Resolved after mount (the page is static HTML), so the old editor is what the
    *  first paint draws and the flag can only change what comes after it. Read mode is unaffected either way. */
-  const cmSurface = useEditorSurface() === "codemirror";
   /** Where the caret is in the CodeMirror surface, in the note's own offsets. Kept here so the island's
    *  commands (a heading, bold, an insert) act on the caret the person can see, exactly as they do with a
    *  textarea's. */
@@ -317,7 +315,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  a command that assumed 0 wrote at the top of the note (audit T1, T14, T15) - see lib/editor/caret.ts. */
   const cmTouched = useRef(false);
   /** Which marks are on at the caret, so the toolbar can say so. Read from the same rules the decorations use. */
-  const cmMarks = cmSurface ? marksAt(note.content, cmCaret.start, cmCaret.end) : null;
+  const cmMarks = marksAt(note.content, cmCaret.start, cmCaret.end);
   /** The surface itself, so the island's Undo and Redo can act on the history that owns the note body. */
   const cmRef = useRef<SurfaceHandle | null>(null);
   /** A caret the app asks the surface for: after an insert, a find that revealed a match, an attach that
@@ -769,8 +767,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     if (caret === undefined) return;
     // Whichever surface is writing gets the caret: the textarea through a ref that the next commit fills, the
     // CodeMirror surface through a request it applies itself.
-    if (cmSurface) cmSelect(caret, caretEnd ?? caret);
-    else pendingSelection.current = { start: caret, end: caretEnd ?? caret };
+    cmSelect(caret, caretEnd ?? caret);
   };
   // Copying the note as Markdown lives in the More menu, which is the one place a note's own actions
   // live: a second button for it on the row offered the same two things the menu already had.
@@ -976,7 +973,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     // The CodeMirror surface is not a textarea, so its caret comes from the surface itself. Everything the
     // island does with a caret (a heading, a wrap, an insert, the slash menu's place) then works the same on
     // either surface.
-    if (!el && cmSurface) return commandCaret(cmTouched.current ? cmCaret : null, note.content.length);
+    if (!el) return commandCaret(cmTouched.current ? cmCaret : null, note.content.length);
     const base = mode === "live" ? activeUnit?.start ?? 0 : 0;
     return { start: base + (el?.selectionStart ?? 0), end: base + (el?.selectionEnd ?? 0) };
   };
@@ -1095,7 +1092,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const reveal = (start: number, end: number = start) => {
     setPanel(null);
     // One surface holds the whole note, so revealing a match is putting the selection in it.
-    if (cmSurface) { cmSelect(start, end); return; }
+    cmSelect(start, end); return;
     if (mode === "edit") {
       requestAnimationFrame(() => {
         ta.current?.focus();
@@ -1455,7 +1452,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           dangerouslySetInnerHTML={{ __html: html }}
         />
         </>
-      ) : cmSurface ? (
+      ) : (
         // One surface for the whole note, in live and edit mode alike: the stored markdown, with headings,
         // bold, italics, inline code, links and wikilinks drawn where they stand. The block editor below is
         // untouched and is still what every visitor without the flag gets.
@@ -1478,101 +1475,6 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         </div>
         {slashStrip}
         {linkStrip}
-        </>
-      ) : mode === "live" && !refused ? (
-        <>
-          <div
-            className={`prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
-            dir="auto" onMouseDown={onLiveDown} onClick={onLiveClick}
-          >
-            {groups.map((g, gi) => {
-              const Tag = g.tag;
-              // The block in source carries the metrics of the kind it is drawn as. The class changes with the
-              // text and the element does not: a field whose element changed as the text did would be replaced
-              // under the caret, and the keystroke that changed it would be the one that was lost.
-              const kind = blockStyle(note.content.slice(g.items[0].unit.start, g.items[0].unit.end));
-              return Tag === null ? (
-                <div key={`g${gi}`} data-unit={g.items[0].index} style={kind}>
-                  {g.items[0].index === shownActive
-                    ? liveTextarea(g.items[0].unit, g.items[0].index)
-                    : <Rendered index={g.items[0].index} notes={notes} text={note.content.slice(g.items[0].unit.start, g.items[0].unit.end)} />}
-                </div>
-              ) : (
-                <Tag key={`g${gi}`}>
-                  {g.items.map(({ unit, index }) => index === shownActive ? (
-                    <li key={index} data-unit={index}>{liveTextarea(unit, index)}</li>
-                  ) : (
-                    <RenderedItem key={index} index={index} notes={notes} text={note.content.slice(unit.start, unit.end)} />
-                  ))}
-                </Tag>
-              );
-            })}
-          </div>
-          {slashStrip}
-          {linkStrip}
-        </>
-      ) : (
-        <>
-          <textarea
-            ref={(el) => { ta.current = el; if (bodyRef) bodyRef.current = el; }} value={note.content} dir="auto" spellCheck={false}
-            onChange={(e) => { onChange({ content: e.target.value }); syncTitleFromHeading(e.target.value); setSel(e.target.selectionStart); }}
-            onSelect={(e) => setSel((e.target as HTMLTextAreaElement).selectionStart)}
-            onKeyDown={onBodyKeyDown}
-            onPaste={onBodyPaste}
-            onDrop={onBodyDrop}
-            onDragOver={onBodyDragOver}
-            // A screenshot is on the clipboard, or a file is dragged in: both are the ordinary way to get
-            // one into a note, and neither existed. Only files are handled here, so pasting text keeps the
-            // browser's own behaviour (including the undo stack that comes with it).
-
-            placeholder="Start writing… link notes with [[double brackets]]"
-            // The caret stays in the textarea while the menu is open, so the row the cursor is on has to be
-            // announced from here: a screen reader follows `aria-activedescendant`, and without it the
-            // arrows move a selection the reader never hears. `aria-controls` names the list being driven.
-            aria-activedescendant={linkOpen ? linkOptionId(linkCursor) : undefined}
-            aria-controls={linkOpen ? linkMenuId : undefined}
-            className={`${stripOpen ? "" : "mb-[var(--island-clearance)]"} min-h-0 flex-1 resize-none bg-transparent p-4 text-[length:var(--text-body-lg)] leading-[var(--leading-reading)] outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
-          />
-          {slash && slashList.length > 0 && (
-            <div className="mb-[var(--island-clearance)] max-h-56 shrink-0 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
-              {slashList.map((item, i) => (
-                <button
-                  key={item.id}
-                  role="option"
-                  aria-selected={i === slashIdx}
-                  // onMouseDown, not onClick: a click that lands after the textarea has lost the caret
-                  // would insert at the wrong place.
-                  onMouseDown={(e) => { e.preventDefault(); runSlash(item); }}
-                  className={`flex w-full items-center gap-2 px-3 py-2 text-start text-sm ${i === slashIdx ? "bg-line text-ink" : "text-dim"}`}
-                >
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  <span className="shrink-0 font-mono text-xs text-dim">{item.hint}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {linkOpen && (
-            // Named, because a suggestion pill and a sidebar note row can carry the same title and a reader
-            // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
-            // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
-            // cursor is on, so it reports a state that exists.
-            <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="mb-[var(--island-clearance)] flex shrink-0 gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
-              {suggestions.map((s, i) => (
-                <button
-                  key={s.key}
-                  id={linkOptionId(i)}
-                  ref={(el) => { linkRowRefs.current[i] = el; }}
-                  role="option"
-                  aria-selected={i === linkCursor}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onPointerMove={(e) => hoverLink(i, e.pointerType)}
-                  onClick={() => pick(s)}
-                  title={s.hint}
-                  className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${i === linkCursor ? "bg-accent text-on-accent" : "bg-line text-accent-ink"}`}
-                >{s.label}</button>
-              ))}
-            </div>
-          )}
         </>
       )}
 
@@ -1677,7 +1579,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 slots on the reading row are the reading set, and nine controls in one row is what
                 pushed Read off the edge of a 390 screen. */}
             {mode !== "read" && (onUndo
-              ? <button onClick={() => { if (cmSurface && cmRef.current) cmRef.current.undo(); else onUndo(); }} aria-label="Undo last change" className={NAVBTN}>↶</button>
+              ? <button onClick={() => { if (cmRef.current) cmRef.current.undo(); else onUndo(); }} aria-label="Undo last change" className={NAVBTN}>↶</button>
               : <span aria-hidden="true" className="h-11 w-11 shrink-0" />)}
             <button onClick={() => setPanel(panel ? null : "properties")} aria-label="Outline" aria-pressed={panel !== null} className={`${NAVBTN} ${panel ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
             <button onClick={() => setAi(true)} aria-label="AI assist" className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
@@ -1701,13 +1603,6 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                       <button onClick={() => { setLinks(!links); setMenu(false); }} className={MENUITEM}>Links and backlinks</button>
                       <button onClick={() => { setHist(!hist); setMenu(false); }} className={MENUITEM}>Version history ({history.length})</button>
                       <div className={MENUDIV} />
-                      {/* The third surface: the whole note in one textarea, for a selection that spans
-                          blocks. Its name is what it switches to, like the primary button's. */}
-                      {/* One surface writes the note with the flag on, so a Live/Source switch would be a
-                          control that changes nothing. */}
-                      {!cmSurface && (
-                        <button onClick={() => { setMode(mode === "edit" ? "live" : "edit"); setMenu(false); }} className={MENUITEM}>{mode === "edit" ? "Live preview" : "Source"}</button>
-                      )}
                       <div className={MENUDIV} />
                     </>
                   )}
@@ -1741,8 +1636,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
               const target = at + inserted;
               // The surface puts the caret after the reference itself, in the same commit the new text lands
               // in: it has no re-rendered textarea to wait for.
-              if (cmSurface) cmSelect(target);
-              else setCaretAfterAttach({ target, length: note.content.length + inserted });
+              cmSelect(target);
               // The block on screen follows the caret the attach leaves behind, not `active`: leaving it on
               // the offset the caret came from drags the source back to that line, which is a picture
               // inserted at the end of a line being typed in front of. The offset is known here, so the
