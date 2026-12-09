@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { goToSection, openEditorMenu, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
+import { goToSection, openEditorMenu, scriptDialogs, seedNote, waitForWorkspace, bodyField } from "./helpers";
 
 /**
  * The four states the retrieval design promised a picture of, at the size the owner actually uses: 390x844.
@@ -87,7 +87,7 @@ test("a source whose note changed says so, and stays under the answer", async ({
 
   // Open the first source, which is what a person does next, and change the note while the answer is open.
   await page.locator('[data-source-state="ok"]').filter({ hasText: "Budget review" }).first().click();
-  const body = page.getByPlaceholder(/Start writing/);
+  const body = bodyField(page);
   await expect(body).toBeVisible();
   await body.fill(BUDGET.replace("keep the tooling budget flat", "raise the tooling budget by ten percent"));
   await waitForWorkspace(page, (w) => w.notes.some((n) => n.content.includes("ten percent")), "the edited source note");

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace , waitForReady , createNote } from "./helpers";
+import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace, waitForReady, createNote, bodyField } from "./helpers";
 
 /**
  * The two ways the last write can go wrong without the person noticing.
@@ -50,7 +50,7 @@ test.describe("the last write", () => {
       (window as unknown as { __failWrites?: boolean }).__failWrites = true;
     });
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.fill(edited);
 
     // Next ships its own empty role="alert" announcer, so match the banner by its words.
@@ -93,7 +93,7 @@ test.describe("the last write", () => {
     await newNote(page, title, content);
 
     const edited = `${content}\nlast line typed before leaving\n`;
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.fill(edited);
 
     // The save is debounced by 250ms; nothing has been written yet.

@@ -1,15 +1,5 @@
 import { expect, test } from "@playwright/test";
-import {
-  newNote,
-  noteRow,
-  openApp,
-  openEditorMenu,
-  openNote,
-  readStoredFiles,
-  reloadApp,
-  scriptDialogs,
-  uniqueTitle,
-  waitForWorkspace, setMode } from "./helpers";
+import { newNote, noteRow, openApp, openEditorMenu, openNote, readStoredFiles, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace, setMode, bodyField } from "./helpers";
 
 /**
  * The phone layout is a different set of controls, not a smaller desktop: below the md breakpoint the
@@ -39,7 +29,7 @@ test.describe("phone layout", () => {
     const chooser = await chooserPromise;
     await chooser.setFiles({ name: "phone-note.txt", mimeType: "text/plain", buffer: bytes });
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await expect(body).toHaveValue(/attach:[a-z0-9]+/i);
     const id = /attach:([a-z0-9]+)/i.exec(await body.inputValue())?.[1] ?? "";
     expect(id, "the note must reference the file the menu attached").not.toBe("");
@@ -107,7 +97,7 @@ test.describe("phone layout", () => {
     for (const label of ["Open", "Rename…", "Move to folder…", "Duplicate", "Copy link", "Export as .md", "Version history", "Move to Trash"]) {
       await expect(menu.getByRole("menuitem", { name: label })).toBeVisible();
     }
-    await expect(page.getByPlaceholder(/Start writing/), "the note must not open behind the menu").toHaveCount(0);
+    await expect(bodyField(page), "the note must not open behind the menu").toHaveCount(0);
   });
 
   test("a quick tap opens the note and no menu, and a tap after a long press is not swallowed", async ({ page }) => {
@@ -116,7 +106,7 @@ test.describe("phone layout", () => {
 
     await touch(page, row, 40);
     await expect(page.getByRole("menu")).toHaveCount(0);
-    await expect(page.getByPlaceholder(/Start writing/), "a quick tap opens the note").toBeVisible();
+    await expect(bodyField(page), "a quick tap opens the note").toBeVisible();
 
     await reloadApp(page);
     await touch(page, noteRow(page, title), 700);
@@ -126,7 +116,7 @@ test.describe("phone layout", () => {
 
     // The menu opened under the finger, so the lift never reached the row. The next tap on it still has to open the note.
     await touch(page, noteRow(page, title), 40);
-    await expect(page.getByPlaceholder(/Start writing/), "the first tap after a long press must open the note").toBeVisible();
+    await expect(bodyField(page), "the first tap after a long press must open the note").toBeVisible();
   });
 
   test("a finger that moves is scrolling, not pressing: no menu", async ({ page }) => {
@@ -184,7 +174,7 @@ test.describe("phone layout", () => {
     const prevented = await androidHold(page, row, { contextMenuAt: 400, cancelAfter: true, total: 900 });
     expect(prevented, "the page must cancel the contextmenu event so Chrome's own menu and text selection never appear").toBe(true);
     await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
-    await expect(page.getByPlaceholder(/Start writing/), "the note must not open behind the menu").toHaveCount(0);
+    await expect(bodyField(page), "the note must not open behind the menu").toHaveCount(0);
     // And it is still there after the lift, not closed by the cancel or the lift.
     await page.waitForTimeout(300);
     await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
@@ -197,7 +187,7 @@ test.describe("phone layout", () => {
     const prevented = await androidHold(page, row, { contextMenuAt: 800, cancelAfter: true, total: 1000 });
     expect(prevented).toBe(true);
     await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
-    await expect(page.getByPlaceholder(/Start writing/)).toHaveCount(0);
+    await expect(bodyField(page)).toHaveCount(0);
   });
 
   test("a finger that drifts a little while it holds is still a long press", async ({ page }) => {
@@ -250,11 +240,11 @@ test.describe("phone layout", () => {
     const menu = page.getByRole("menu", { name: "Note actions" });
     await expect(menu).toBeVisible();
     await expect(menu).toContainText(title);
-    await expect(page.getByPlaceholder(/Start writing/), "the note must not open behind the menu").toHaveCount(0);
+    await expect(bodyField(page), "the note must not open behind the menu").toHaveCount(0);
     await page.keyboard.press("Escape");
     // A quick tap on a result still opens the note.
     await touch(page, result, 40);
-    await expect(page.getByPlaceholder(/Start writing/)).toBeVisible();
+    await expect(bodyField(page)).toBeVisible();
   });
 });
 
@@ -274,7 +264,7 @@ test("an embed on a phone is not editable in place, and its caption opens the ta
 
   // An embed is read-only in this build: a tap on its body must not open a field over the target's text.
   await embed.getByText("the embedded words").tap();
-  await expect(page.getByPlaceholder(/Start writing/)).toHaveCount(0);
+  await expect(bodyField(page)).toHaveCount(0);
   await expect(embed).toBeVisible();
 
   await embed.locator(".embed-caption [data-wiki]").tap();

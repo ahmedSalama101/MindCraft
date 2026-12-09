@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace } from "./helpers";
+import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField } from "./helpers";
 
 /**
  * The `/` menu is how the toolbar's actions are reachable on a phone without scrolling a row of buttons.
@@ -15,7 +15,7 @@ test.describe("the slash menu", () => {
     const title = uniqueTitle("Slash menu");
     await newNote(page, title, `# ${title}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("/head");
@@ -45,7 +45,7 @@ test.describe("the slash menu", () => {
     const title = uniqueTitle("Slash callout");
     await newNote(page, title, `# ${title}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("/callout");
@@ -67,7 +67,7 @@ test.describe("the slash menu", () => {
     const title = uniqueTitle("Slash in a sentence");
     await newNote(page, title, `# ${title}\n\ndate: `);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("12/12");
@@ -81,7 +81,7 @@ test.describe("the slash menu", () => {
     const title = uniqueTitle("Slash bold");
     await newNote(page, title, `# ${title}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("/bold");
@@ -98,7 +98,7 @@ test.describe("the slash menu", () => {
     const title = uniqueTitle("Slash escape again");
     await newNote(page, title, `# ${title}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("/");
@@ -122,7 +122,7 @@ test.describe("the slash menu", () => {
     const title = uniqueTitle("Slash escape");
     await newNote(page, title, `# ${title}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("/");

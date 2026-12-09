@@ -1,20 +1,5 @@
 import { expect, test } from "@playwright/test";
-import {
-  newNote,
-  noteRow,
-  openApp,
-  openEditorMenu,
-  openNote,
-  readWorkspace,
-  reloadApp,
-  scriptDialogs,
-  uniqueTitle,
-  waitForDialogs,
-  waitForWorkspace,
-  type DialogLog,
-  waitForReady,
-  createNote,
-} from "./helpers";
+import { newNote, noteRow, openApp, openEditorMenu, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForDialogs, waitForWorkspace, type DialogLog, waitForReady, createNote, bodyField } from "./helpers";
 
 /** The everyday notebook flows: a note is created, edited, deleted, and each time the device is
  *  asked directly whether the change is really there, then the page is reloaded to prove it survived. */
@@ -37,7 +22,7 @@ test.describe("notes", () => {
   test("typing a new note title names it in the list and header", async ({ page }) => {
     const title = uniqueTitle("Typed title");
     await createNote(page);
-    const editor = page.getByPlaceholder(/Start writing/);
+    const editor = bodyField(page);
     await editor.fill("");
     await editor.pressSequentially(`# ${title}\n\nMy new note\n`);
     await waitForWorkspace(page, (w) => w.notes.some((n) => n.content.includes(title)), "the typed heading on the device");

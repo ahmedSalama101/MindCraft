@@ -33,10 +33,12 @@ const note = (title: string, content: string): Note => ({ id: uid(), title, cont
 const click = async (el: Element) => { await act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }); };
 const settle = async (ms = 30) => { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); };
 
-/** Which surface the editor is showing. Live puts the caret's block in a textarea of its own, labelled for
- *  what it holds; source is one textarea for the whole note, with no such label. */
+/** Which surface the editor is showing. There is one editor now - CodeMirror, which draws the note in its
+ *  own contenteditable - and the reading surface, which is the rendered article with no editor in it at all.
+ *  "source" is kept in the return type because a plain textarea would still mean a field being edited, but
+ *  nothing in the app opens a note into one any more. */
 const surface = (root: HTMLElement): "live" | "source" | "read" => {
-  if (root.querySelector('textarea[aria-label="Current block"]')) return "live";
+  if (root.querySelector(".cm-editor")) return "live";
   if (root.querySelector("textarea")) return "source";
   return "read";
 };
@@ -85,8 +87,10 @@ const newNote = async () => {
   await settle(120);
 };
 
-/** The text of the textarea that holds the note's body, whichever surface is showing. */
-const openText = (root: HTMLElement) => root.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "";
+/** The note's body as the editor is showing it: CodeMirror draws the document as text in its own
+ *  contenteditable, so its text content is the note. A textarea is still read if one ever shows up. */
+const openText = (root: HTMLElement) =>
+  root.querySelector<HTMLTextAreaElement>("textarea")?.value ?? root.querySelector(".cm-content")?.textContent ?? "";
 
 // The settings record lives in the device store, which outlives a test, so each one starts from a device
 // that has never written a preference unless the test writes one.
@@ -135,24 +139,25 @@ describe("the mode a note opens on", () => {
     }
   });
 
-  it("keeps a Source chosen after the upgrade across a reload", async () => {
+  it("keeps a Read chosen on the island across a reload", async () => {
+    // This used to pick the more menu's Source item. Source is gone with the blocks editor: the note has one
+    // editing surface and one reading surface, and the island's primary button is the whole switch. What the
+    // test is for has not changed - a pick the person makes is written down against the current schema and
+    // survives a reload - so it makes the pick that still exists.
     await writeDoc(WORKSPACE_KEY, { notes: [note("One", "hello")], folders: [] });
-    await putSettings({ schemaVersion: 3, rev: 1, editor: { mode: "edit" } });
+    await putSettings({ schemaVersion: 3, rev: 1, editor: { mode: "live" } });
     await mountApp();
     await openNote("One");
-    // The pick a person makes: the more menu's Source item.
-    await click(container.querySelector('button[aria-label="More actions"]')!);
-    await settle(20);
-    const source = Array.from(container.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === "Source");
-    if (!source) throw new Error("no Source item in the more menu");
-    await click(source);
+    const read = Array.from(container.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === "Read");
+    if (!read) throw new Error("no Read button on the island");
+    await click(read);
     await settle(80);
-    expect((await storedMode()).editor?.mode, "the pick is written against the new version").toBe("edit");
+    expect((await storedMode()).editor?.mode, "the pick is written against the new version").toBe("read");
     await unmount();
 
     await mountApp();
     await openNote("One");
-    expect(surface(container), "the migration does not run twice and take the choice away").toBe("source");
+    expect(surface(container), "the migration does not run twice and take the choice away").toBe("read");
   });
 });
 
@@ -171,9 +176,9 @@ describe("a stored mode that arrives after the editor is mounted", () => {
     await act(async () => { root = createRoot(container); root.render(createElement(Editor, { ...props(n), mode: "live" })); });
     await settle(20);
     expect(surface(container)).toBe("live");
-    await act(async () => { root!.render(createElement(Editor, { ...props(n), mode: "edit" })); });
+    await act(async () => { root!.render(createElement(Editor, { ...props(n), mode: "read" })); });
     await settle(20);
-    expect(surface(container), "the record arrived, so the editor follows it").toBe("source");
+    expect(surface(container), "the record arrived, so the editor follows it").toBe("read");
   });
 
   it("keeps the mode the person picked in this session when the record arrives late", async () => {
@@ -182,15 +187,13 @@ describe("a stored mode that arrives after the editor is mounted", () => {
     document.body.appendChild(container);
     await act(async () => { root = createRoot(container); root.render(createElement(Editor, { ...props(n), mode: "live" })); });
     await settle(20);
-    await click(container.querySelector('button[aria-label="More actions"]')!);
-    await settle(20);
-    const source = Array.from(container.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === "Source");
-    if (!source) throw new Error("no Source item in the more menu");
-    await click(source);
+    const read = Array.from(container.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === "Read");
+    if (!read) throw new Error("no Read button on the island");
+    await click(read);
     await settle(20);
     await act(async () => { root!.render(createElement(Editor, { ...props(n), mode: "live" })); });
     await settle(20);
-    expect(surface(container), "their choice is the newer one").toBe("source");
+    expect(surface(container), "their choice is the newer one").toBe("read");
   });
 });
 
@@ -215,19 +218,21 @@ describe("the mode a new note opens on", () => {
     expect((await storedMode()).editor?.mode, "and it is live on disk from now on").toBe("live");
   });
 
-  it("opens on Source when the person picked Source", async () => {
+  it("opens on Read when the person picked Read", async () => {
+    // Was "opens on Source when the person picked Source". Source was the third surface and it went with the
+    // blocks editor, so the pick a person can still make is Read, and that is what a new note has to follow.
     await writeDoc(WORKSPACE_KEY, { notes: [note("One", "hello")], folders: [] });
     await mountApp();
     await openNote("One");
-    await click(container.querySelector('button[aria-label="More actions"]')!);
-    await settle(20);
-    const source = Array.from(container.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === "Source");
-    if (!source) throw new Error("no Source item in the more menu");
-    await click(source);
+    const read = Array.from(container.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === "Read");
+    if (!read) throw new Error("no Read button on the island");
+    await click(read);
     await settle(80);
-    expect(await storedMode(), "the pick is stored before the next note is made").toMatchObject({ editor: { mode: "edit" } });
+    expect(await storedMode(), "the pick is stored before the next note is made").toMatchObject({ editor: { mode: "read" } });
     await newNote();
-    expect(openText(container), "the note that just opened is the new one").toContain("Untitled");
-    expect(surface(container), "their choice is what the new note opens on").toBe("source");
+    // A note opened on its reading surface has no editor to read the body from, so the new note is named by
+    // the title the header draws rather than by the text of a field.
+    expect(container.textContent, "the note that just opened is the new one").toContain("Untitled");
+    expect(surface(container), "their choice is what the new note opens on").toBe("read");
   });
 });

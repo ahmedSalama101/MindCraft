@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace } from "./helpers";
+import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField } from "./helpers";
 
 /**
  * The `[[` menu was a row of pills you could only touch. On a phone that is the whole interface, but with a
@@ -21,7 +21,7 @@ test.describe("the link menu with a keyboard", () => {
     const host = uniqueTitle("Keyboard host");
     await newNote(page, host, `# ${host}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("[[Keyboard");
@@ -75,7 +75,7 @@ test.describe("the link menu with a keyboard", () => {
     const host = uniqueTitle("Escape host");
     await newNote(page, host, `# ${host}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("[[Escape");
@@ -101,7 +101,7 @@ test.describe("the link menu with a keyboard", () => {
     const host = uniqueTitle("Announce host");
     await newNote(page, host, `# ${host}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("[[Announce");
@@ -144,7 +144,7 @@ test.describe("the link menu with a keyboard", () => {
     const host = uniqueTitle("Hover host");
     await newNote(page, host, `# ${host}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("[[Hover");
@@ -173,7 +173,7 @@ test.describe("the link menu with a keyboard", () => {
     const host = uniqueTitle("Plain keys");
     await newNote(page, host, `# ${host}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type("no menu here");

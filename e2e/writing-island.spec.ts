@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, seedNote, uniqueTitle } from "./helpers";
+import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, seedNote, uniqueTitle, bodyField } from "./helpers";
 
 /** A real 1x1 PNG, not four bytes with a PNG signature: the reader has only drawn the picture if the
  *  browser decoded it, and a broken file also produces an <img>. */
@@ -43,7 +43,7 @@ test.describe("writing island", () => {
       expect(row.width, `${row.name} is a 44px target`).toBe(44);
       expect(row.height, `${row.name} is a 44px target`).toBe(44);
     }
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     // Image opens the file picker and Heading opens the six-level menu, so neither writes into the note on
     // its own; both have their own test below. Every other tool is one tap that must change the note.
     const names = (await tools.getByRole("button").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-label") || b.textContent || ""))).filter((n) => n !== "Image" && n !== "Heading");
@@ -97,7 +97,7 @@ test.describe("writing island", () => {
     await openNote(page, title);
     const undo = page.getByRole("button", { name: "Undo last change", exact: true });
     await expect(undo).toHaveCount(0);
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.fill("changed text\n");
     await expect(undo).toBeVisible();
     await undo.click();
@@ -113,7 +113,7 @@ test.describe("writing island", () => {
     const title = uniqueTitle("Island headings");
     await newNote(page, title, "plain text\n", { expectRow: false });
     const tools = page.getByRole("toolbar", { name: "Formatting" });
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     const heading = tools.getByRole("button", { name: "Heading", exact: true });
     await expect(heading).toHaveAttribute("aria-haspopup", "menu");
     await expect(heading).toHaveAttribute("aria-expanded", "false");
@@ -146,7 +146,7 @@ test.describe("writing island", () => {
     const title = uniqueTitle("Island live");
     await newNote(page, title, "before\nafter\n", { expectRow: false });
     const tools = page.getByRole("toolbar", { name: "Formatting" });
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     // The stored mode decides which surface a note opens on, so the mode is set here rather than assumed.
     await page.getByRole("button", { name: "More actions", exact: true }).click();
     const toLive = page.getByRole("button", { name: "Live preview", exact: true });
@@ -267,7 +267,7 @@ test.describe("writing island", () => {
     const title = uniqueTitle("Island image");
     await newNote(page, title, "before\nafter\n", { expectRow: false });
     const tools = page.getByRole("toolbar", { name: "Formatting" });
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     // The caret is at the start of the second line: the picture belongs there, not at the end of the note.
     await body.click();
     await body.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(7, 7));

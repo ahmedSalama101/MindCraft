@@ -1,14 +1,5 @@
 import { expect, test } from "@playwright/test";
-import {
-  newNote,
-  noteRow,
-  openApp,
-  readWorkspace,
-  reloadApp,
-  scriptDialogs,
-  uniqueTitle,
-  waitForWorkspace,
-} from "./helpers";
+import { newNote, noteRow, openApp, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField } from "./helpers";
 
 /**
  * Two tabs are ordinary: a desktop browser, a PWA window and a browser tab, or a phone that kept the
@@ -44,7 +35,7 @@ test("a note written in one tab is not lost when another tab saves", async ({ pa
 
   // The second tab edits a different note. It has no idea the workspace changed underneath it.
   await noteRow(second, "Welcome to MindCraft").click();
-  const body = second.getByPlaceholder(/Start writing/);
+  const body = bodyField(second);
   await body.fill(`${await body.inputValue()}\n- edited in the second tab\n`);
   await waitForWorkspace(
     second,

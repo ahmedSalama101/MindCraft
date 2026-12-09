@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace } from "./helpers";
+import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField } from "./helpers";
 
 /**
  * Two things a note's headings feed: the outline, and the `[[` autocomplete.
@@ -31,7 +31,7 @@ test.describe("headings", () => {
     const source = uniqueTitle("Heading source");
     await newNote(page, source, `# ${source}\n\nsee `);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target}#`);
@@ -60,7 +60,7 @@ test.describe("headings", () => {
     const source = uniqueTitle("Plain source");
     await newNote(page, source, `# ${source}\n\nsee `);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target.slice(0, 10)}`);
@@ -83,7 +83,7 @@ test.describe("headings", () => {
     const source = uniqueTitle("Alias source");
     await newNote(page, source, `# ${source}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target.slice(0, 8)}`);

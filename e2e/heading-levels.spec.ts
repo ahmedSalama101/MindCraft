@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, scriptDialogs, uniqueTitle } from "./helpers";
+import { newNote, openApp, scriptDialogs, uniqueTitle, bodyField } from "./helpers";
 
 /**
  * The outline stopped at four levels and kept a heading's closing hashes, so a note that used h5 or h6 had
@@ -31,7 +31,7 @@ test.describe("heading levels and closing hashes", () => {
     const source = uniqueTitle("Deep source");
     await newNote(page, source, `# ${source}\n\nsee `);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target}#`);

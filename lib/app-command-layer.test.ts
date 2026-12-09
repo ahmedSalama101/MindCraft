@@ -208,13 +208,17 @@ describe("one Cmd+Z is one step", () => {
   });
 
   it("leaves the app alone when the key lands in a text field, so the browser's own undo runs", async () => {
+    // The field this used to use was the editor's own textarea, which the blocks editor had and CodeMirror
+    // does not. The rule it protects is about every text field in the app, not that one: a Cmd+Z typed into a
+    // field belongs to the field, and the app's undo must not step on it. The search box is the field that is
+    // always there, so it is the one this drives.
     await writeDoc(WORKSPACE_KEY, { notes: [], folders: [] });
     await mount();
     await createFromPalette(container);
     await createFromPalette(container);
-    const textarea = container.querySelector("textarea");
-    expect(textarea, "the editor should be open with a textarea").not.toBeNull();
-    await pressKey(textarea as HTMLTextAreaElement, "z");
+    const field = container.querySelector('input[aria-label="Search notes"]');
+    expect(field, "the search field should be on the page").not.toBeNull();
+    await pressKey(field as HTMLInputElement, "z");
     expect(noteRows(container).length).toBe(2);
   });
 });
