@@ -34,7 +34,7 @@ import { linkTargets, renameLinks } from "@/lib/links";
 import { duplicateNote } from "@/lib/commands/note-commands";
 import { downloadNote } from "@/lib/export-note";
 import { LARGE_NOTE_CHARS } from "@/lib/limits";
-import { tagCounts, hasTag, tagsIn } from "@/lib/tags";
+import { tagCounts, hasTag, noteTags } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { type Theme, applyAccent, applyTheme, legacyTheme } from "@/lib/theme";
 import { accentTokens } from "@/lib/accent";
@@ -964,7 +964,9 @@ export default function App() {
   const noteTags = useMemo(() => {
     const m = new Map<string, string>();
     for (const n of live) {
-      const t = tagsIn(n.content);
+      // The same reading the chips and the filter use, so a row cannot disagree with the tag it was
+      // filtered by: the note's own frontmatter tags count, not only the ones written inline.
+      const t = noteTags(n);
       if (t.length) m.set(n.id, t.join(", "));
     }
     return m;
