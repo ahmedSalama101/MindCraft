@@ -94,10 +94,9 @@ test.describe("attachments", () => {
     // that re-render loses the click, which is what made this look like a broken undo.
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await page.waitForTimeout(300);
-    // Through the command palette, which is where undo actually lives: the only Undo button on screen is
-    // the one in the toast bar, and a successful attach shows no toast.
-    // The keyboard binding, from outside the textarea: inside it the browser's own undo owns the key.
-    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    // Undo now belongs to the editor that made the edit: CodeMirror keeps its own history, so the key is
+    // pressed with the caret in the note rather than from outside it.
+    await body.click();
     await page.keyboard.press("Control+z");
     await waitForWorkspace(
       page,

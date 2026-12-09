@@ -579,15 +579,21 @@ export async function attachFile(
   await page.getByRole("button", { name: "Attach file", exact: true }).click();
   const chooser = await chooserPromise;
   await chooser.setFiles(file);
+  // Read the marker from the stored note, not from the editor's text: the surface shows an attachment as
+  // a chip named after the file, so the raw "attach:<id>" is in the markdown and not on the screen.
   let id = "";
   await expect
     .poll(
       async () => {
-        const match = /attach:([a-z0-9]+)/i.exec(await bodyText(page));
-        id = match?.[1] ?? "";
+        const workspace = await readWorkspace(page);
+        const hit = workspace.notes
+          .map((note) => /attach:([A-Za-z0-9_-]+)/.exec(note.content)?.[1])
+          .filter((value): value is string => Boolean(value))
+          .pop();
+        id = hit ?? "";
         return id;
       },
-      { message: "the note must reference the file it was given", timeout: 10_000 },
+      { message: "the note must reference the file it was given", timeout: 15_000 },
     )
     .not.toBe("");
   return id;
