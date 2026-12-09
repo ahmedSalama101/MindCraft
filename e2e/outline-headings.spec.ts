@@ -18,9 +18,11 @@ test.describe("headings", () => {
 
     // The editor's own Outline button, which is on screen at this width.
     await page.getByRole("button", { name: "Outline", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Visible", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Also visible", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "not a heading", exact: true })).toHaveCount(0);
+    // The outline is a list of rows, each a level badge and the heading's name.
+    const outline = page.getByRole("list", { name: "Outline" });
+    await expect(outline.getByText("Visible", { exact: true })).toBeVisible();
+    await expect(outline.getByText("Also visible", { exact: true })).toBeVisible();
+    await expect(outline.getByText("not a heading", { exact: true })).toHaveCount(0);
   });
 
   test("typing [[Note# offers that note's headings and links to the one chosen", async ({ page }) => {

@@ -51,7 +51,9 @@ test.describe("phone layout", () => {
     await expect(noteRow(page, title)).toBeVisible();
 
     const reopened = await openNote(page, title);
-    await expectBodyText(page, new RegExp(`attach:${id}`));
+    // The editor draws an attachment as a chip named after the file; the marker itself is in the note, which
+    // the workspace check above proved. What the body shows is the file's name.
+    await expectBodyText(page, /phone-note\.txt/);
     await setMode(page, "read");
     await expect(page.getByRole("link", { name: "phone-note.txt" })).toBeVisible();
     expect((await readStoredFiles(page))[0]?.bytes, "the attachment must survive a reload").toBe(base64);
