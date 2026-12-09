@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, scriptDialogs, uniqueTitle, bodyField } from "./helpers";
+import { newNote, openApp, scriptDialogs, uniqueTitle, bodyField, expectBodyText } from "./helpers";
 
 /**
  * The outline stopped at four levels and kept a heading's closing hashes, so a note that used h5 or h6 had
@@ -42,6 +42,6 @@ test.describe("heading levels and closing hashes", () => {
     const menu = page.getByLabel("Link to a note");
     await expect(menu.getByText("Deep point", { exact: true })).toBeVisible();
     await menu.getByText("Deep point", { exact: true }).click();
-    await expect(body).toHaveValue(new RegExp(`\\[\\[${target}#Deep point\\]\\]$`));
+    await expectBodyText(page, new RegExp(`\\[\\[${target}#Deep point\\]\\]$`));
   });
 });

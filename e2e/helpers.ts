@@ -276,6 +276,22 @@ export async function fillBody(page: Page, text: string): Promise<void> {
   if (text) await page.keyboard.insertText(text);
 }
 
+/** Waits for the body to read something, on whichever surface is writing the note. A contenteditable has no
+ *  value to assert on, so the assertion polls the text the way bodyText reads it. */
+export async function expectBodyText(page: Page, matcher: string | RegExp): Promise<void> {
+  await expect.poll(async () => bodyText(page), { message: `the note body to match ${matcher}` }).toMatch(matcher);
+}
+
+/** Waits for the body to carry these words, ignoring how the surface lays lines out. A contenteditable
+ *  renders a blank line as an empty line box, so its innerText can hold one more newline than the stored
+ *  markdown; a spec about what the note says rather than where its lines break asks for this. */
+export async function expectBodyWords(page: Page, words: string): Promise<void> {
+  const wanted = words.replace(/\s+/g, " ").trim();
+  await expect
+    .poll(async () => (await bodyText(page)).replace(/\s+/g, " ").trim(), { message: `the note body to carry "${wanted}"` })
+    .toContain(wanted);
+}
+
 /** Picks one of the three surfaces the way a person does: the note's own bar. The primary button switches
  *  between reading and writing and is named for the surface it switches to; Source is the third surface and
  *  it lives in the more menu, named the same way. */
@@ -466,7 +482,7 @@ export async function seedNote(page: Page, title: string, content: string): Prom
 export async function openNote(page: Page, title: string): Promise<Locator> {
   await noteRow(page, title).first().click();
   await setMode(page, "edit");
-  const body = page.getByPlaceholder(/Start writing/);
+  const body = bodyField(page);
   await expect(body).toBeVisible();
   return body;
 }

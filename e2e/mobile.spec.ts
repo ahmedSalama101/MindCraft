@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, noteRow, openApp, openEditorMenu, openNote, readStoredFiles, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace, setMode, bodyField } from "./helpers";
+import { newNote, noteRow, openApp, openEditorMenu, openNote, readStoredFiles, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace, setMode, bodyField, expectBodyText, bodyText } from "./helpers";
 
 /**
  * The phone layout is a different set of controls, not a smaller desktop: below the md breakpoint the
@@ -30,8 +30,8 @@ test.describe("phone layout", () => {
     await chooser.setFiles({ name: "phone-note.txt", mimeType: "text/plain", buffer: bytes });
 
     const body = bodyField(page);
-    await expect(body).toHaveValue(/attach:[a-z0-9]+/i);
-    const id = /attach:([a-z0-9]+)/i.exec(await body.inputValue())?.[1] ?? "";
+    await expectBodyText(page, /attach:[a-z0-9]+/i);
+    const id = /attach:([a-z0-9]+)/i.exec(await bodyText(page))?.[1] ?? "";
     expect(id, "the note must reference the file the menu attached").not.toBe("");
 
     const stored = await readStoredFiles(page);
@@ -51,7 +51,7 @@ test.describe("phone layout", () => {
     await expect(noteRow(page, title)).toBeVisible();
 
     const reopened = await openNote(page, title);
-    await expect(reopened).toHaveValue(new RegExp(`attach:${id}`));
+    await expectBodyText(page, new RegExp(`attach:${id}`));
     await setMode(page, "read");
     await expect(page.getByRole("link", { name: "phone-note.txt" })).toBeVisible();
     expect((await readStoredFiles(page))[0]?.bytes, "the attachment must survive a reload").toBe(base64);

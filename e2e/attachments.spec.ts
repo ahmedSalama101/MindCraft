@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { BODY_FIELD, bodyField, newNote, openApp, readStoredFiles, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace , openEditorMenu } from "./helpers";
+import { BODY_FIELD, bodyField, newNote, openApp, readStoredFiles, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, openEditorMenu, bodyText } from "./helpers";
 
 /**
  * An attachment is two writes: the bytes into their own database, then a reference to them in the note.
@@ -202,7 +202,7 @@ test.describe("attachments", () => {
     const title = uniqueTitle("Attachment that cannot be stored");
     await newNote(page, title, `# ${title}\n\n`);
     const body = bodyField(page);
-    const before = await body.inputValue();
+    const before = await bodyText(page);
 
     await page.evaluate(() => {
       (window as unknown as { __failFileWrites?: boolean }).__failFileWrites = true;
@@ -215,6 +215,6 @@ test.describe("attachments", () => {
     await chooser.setFiles({ name: "big.txt", mimeType: "text/plain", buffer: Buffer.from("bytes that cannot land\n") });
 
     await expect(page.getByText(/could not be attached/)).toBeVisible();
-    expect(await body.inputValue(), "the note must not reference bytes that are not on the device").toBe(before);
+    expect(await bodyText(page), "the note must not reference bytes that are not on the device").toBe(before);
   });
 });

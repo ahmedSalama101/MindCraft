@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField } from "./helpers";
+import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField, expectBodyText } from "./helpers";
 
 /**
  * The `[[` menu was a row of pills you could only touch. On a phone that is the whole interface, but with a
@@ -56,7 +56,7 @@ test.describe("the link menu with a keyboard", () => {
     await expect(menu).toHaveCount(0);
     // The link is in the note, the query is gone, and the caret is past the closing brackets.
     await body.type(" and more");
-    await expect(body).toHaveValue(new RegExp(`\\[\\[${chosen}\\]\\] and more$`));
+    await expectBodyText(page, new RegExp(`\\[\\[${chosen}\\]\\] and more$`));
     await waitForWorkspace(
       page,
       (workspace) => workspace.notes.some((note) => note.title === host && note.content.includes(`[[${chosen}]] and more`)),
@@ -85,7 +85,7 @@ test.describe("the link menu with a keyboard", () => {
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     // Escape closes the menu, not the note: the text is exactly what was typed.
-    await expect(body).toHaveValue(/\[\[Escape$/);
+    await expectBodyText(page, /\[\[Escape$/);
 
     // Another character is a new query, so the menu is back with its cursor at the top.
     await body.type(" ");
@@ -179,6 +179,6 @@ test.describe("the link menu with a keyboard", () => {
     await body.type("no menu here");
     await expect(page.getByRole("listbox", { name: "Link to a note" })).toHaveCount(0);
     await page.keyboard.press("Enter");
-    await expect(body).toHaveValue(/no menu here\n$/);
+    await expectBodyText(page, /no menu here\n$/);
   });
 });

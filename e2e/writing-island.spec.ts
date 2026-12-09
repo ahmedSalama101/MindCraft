@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, seedNote, uniqueTitle, bodyField } from "./helpers";
+import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, seedNote, uniqueTitle, bodyField, expectBodyText } from "./helpers";
 
 /** A real 1x1 PNG, not four bytes with a PNG signature: the reader has only drawn the picture if the
  *  browser decoded it, and a broken file also produces an <img>. */
@@ -101,10 +101,10 @@ test.describe("writing island", () => {
     await body.fill("changed text\n");
     await expect(undo).toBeVisible();
     await undo.click();
-    await expect(body).toHaveValue("plain text\n");
+    await expectBodyText(page, "plain text\n");
     await page.getByRole("button", { name: "More actions", exact: true }).click();
     await page.getByRole("button", { name: "Code block", exact: true }).click();
-    await expect(body).toHaveValue(/```\ncode\n```/);
+    await expectBodyText(page, /```\ncode\n```/);
   });
 
   test("one Heading control carries all six levels and replaces a marker instead of stacking one", async ({ page }) => {
@@ -125,12 +125,12 @@ test.describe("writing island", () => {
     await expect(heading).toHaveAttribute("aria-expanded", "true");
     await expect(menu.getByRole("menuitem")).toHaveCount(6);
     await menu.getByRole("menuitem", { name: "Heading 3", exact: true }).click();
-    await expect(body).toHaveValue("### plain text\n");
+    await expectBodyText(page, "### plain text\n");
     await expect(menu).toHaveCount(0);
     // The same line at another level: the marker is replaced, not doubled.
     await heading.click();
     await menu.getByRole("menuitem", { name: "Heading 5", exact: true }).click();
-    await expect(body).toHaveValue("##### plain text\n");
+    await expectBodyText(page, "##### plain text\n");
     await heading.click();
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);

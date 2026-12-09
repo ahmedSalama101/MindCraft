@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField } from "./helpers";
+import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField, expectBodyText } from "./helpers";
 
 /**
  * The `/` menu is how the toolbar's actions are reachable on a phone without scrolling a row of buttons.
@@ -30,7 +30,7 @@ test.describe("the slash menu", () => {
     await page.keyboard.press("Enter");
     await expect(menu).toHaveCount(0);
     // The query is gone, the prefix is in its place, and the caret is after it.
-    await expect(body).toHaveValue(/# $/);
+    await expectBodyText(page, /# $/);
     await waitForWorkspace(
       page,
       (workspace) => workspace.notes.some((note) => note.title === title && note.content.endsWith("# ")),
@@ -53,7 +53,7 @@ test.describe("the slash menu", () => {
     await page.keyboard.press("Enter");
     // The marker and its body line, with the caret after the marker so the title can be typed.
     await body.type("Read this");
-    await expect(body).toHaveValue(/> \[!note\] Read this\n> $/);
+    await expectBodyText(page, /> \[!note\] Read this\n> $/);
     await waitForWorkspace(
       page,
       (workspace) => workspace.notes.some((note) => note.title === title && note.content.includes("> [!note] Read this")),
@@ -72,7 +72,7 @@ test.describe("the slash menu", () => {
     await page.keyboard.press("Control+End");
     await body.type("12/12");
     await expect(page.getByRole("listbox", { name: "Insert" })).toHaveCount(0);
-    await expect(body).toHaveValue(/date: 12\/12$/);
+    await expectBodyText(page, /date: 12\/12$/);
   });
 
   test("choosing Bold selects the placeholder, so typing replaces it", async ({ page }) => {
@@ -86,10 +86,10 @@ test.describe("the slash menu", () => {
     await page.keyboard.press("Control+End");
     await body.type("/bold");
     await page.keyboard.press("Enter");
-    await expect(body).toHaveValue(/\*\*bold\*\*$/);
+    await expectBodyText(page, /\*\*bold\*\*$/);
     // The placeholder is selected: one character replaces all four letters.
     await body.type("hi");
-    await expect(body).toHaveValue(/\*\*hi\*\*$/);
+    await expectBodyText(page, /\*\*hi\*\*$/);
   });
 
   test("Escape closes the menu for that command only, and a new slash opens it again", async ({ page }) => {
@@ -129,6 +129,6 @@ test.describe("the slash menu", () => {
     await expect(page.getByRole("listbox", { name: "Insert" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("listbox", { name: "Insert" })).toHaveCount(0);
-    await expect(body).toHaveValue(/\/$/);
+    await expectBodyText(page, /\/$/);
   });
 });
