@@ -1,5 +1,7 @@
 // Network-first for pages, cache-first for static assets. Works fully offline after first visit.
-const CACHE = "mindcraft-v1";
+// The app's own cache name, unchanged. A worker serving a preview path takes a name of its own: the preview
+// lives on the same origin as the app, and one shared name let either one serve the other's pages.
+const CACHE = self.registration.scope.includes("/preview/") ? "mindcraft-preview-v1" : "mindcraft-v1";
 self.addEventListener("install", (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["./"]))); });
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
