@@ -168,7 +168,9 @@ test.describe("writing island", () => {
     }
     expect(new Set(sizes.map((r) => r.top)).size, "two rows in live").toBe(2);
 
-    // The Heading menu is a writing tool: it opens here, where the bar is.
+    // The Heading menu is a writing tool: it opens here, where the bar is, and acts on the line the caret is
+    // on, so the caret has to be in the note before the menu is asked for.
+    await caretTo(page, 0);
     await tools.getByRole("button", { name: "Heading", exact: true }).click();
     const menu = page.getByRole("menu", { name: "Heading level" });
     await expect(menu).toBeVisible();
@@ -226,12 +228,14 @@ test.describe("writing island", () => {
     scriptDialogs(page);
     await openApp(page);
     const title = uniqueTitle("Island end key");
-    await seedNote(page, title, `# ${title}`);
-    const body = await openNote(page, title);
+    await seedNote(page, title, `# ${title}\n\nbody words`);
+    await openNote(page, title);
     const tools = page.getByRole("toolbar", { name: "Formatting" });
 
-    const noteText = async () => (await readWorkspace(page)).notes.find((n) => n.title === title)?.content ?? "";
-    await body.click();
+    const noteText = async () => (await readWorkspace(page)).notes.find((n) => n.title.startsWith("Island end key"))?.content ?? "";
+    // Into the paragraph with the keyboard, at the start of its line: the caret a click lands on depends on
+    // where the browser hit-tests it, and this spec is about what End does from a known place.
+    await caretTo(page, ("# " + title + "\n\n").length + 2);
     await page.keyboard.press("End");
     await page.keyboard.type(" before");
     await expect.poll(noteText, { message: "the caret is at the end of the line" }).toMatch(/before$/);
@@ -246,6 +250,30 @@ test.describe("writing island", () => {
       .toMatch(/!\[\]\(attach:[A-Za-z0-9_-]+\)\n after/);
     // The reference keeps its own line: the text typed next starts the line after it, not the line before.
     expect(await noteText(), "the typed text is not in front of the reference").not.toMatch(/ after!\[\]\(attach:/);
+  });
+
+  test("typing on the note's title line renames the note", async ({ page }) => {
+    // Not a side effect of the caret landing there: the body's first heading is where a note's name is read
+    // and typed while the header's title field is hidden, so typing on it has to rename the note
+    // (titleFromFirstHeading in components/Editor.tsx, and lib/editor-title.test.ts for the rule itself).
+    scriptDialogs(page);
+    await openApp(page);
+    const title = uniqueTitle("Island title");
+    // A blank line under the heading, so the title line is a line with a line ending after it, which is the
+    // shape the rule reads. A note that is nothing but its heading is a separate case, reported not fixed.
+    await seedNote(page, title, `# ${title}\n\n`);
+    await openNote(page, title);
+    const seeded = (await readWorkspace(page)).notes.find((n) => n.title === title);
+    const noteId = seeded?.id ?? "";
+    expect(noteId, "the seeded note is on the device").not.toBe("");
+    const note = async () => (await readWorkspace(page)).notes.find((n) => n.id === noteId);
+
+    await caretTo(page, ("# " + title).length);
+    await page.keyboard.type(" again");
+    await expect
+      .poll(async () => (await note())?.title ?? "", { message: "the note takes its name from the line it is typed on" })
+      .toBe(`${title} again`);
+    expect(await note(), "the note is the same note, renamed, not a second one").toMatchObject({ id: noteId });
   });
 
   test("the Image tool attaches a picture, and the reader draws it", async ({ page }) => {

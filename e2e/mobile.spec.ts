@@ -142,7 +142,14 @@ test.describe("phone layout", () => {
 
   /** What Android Chrome does on a long hold that desktop Chromium's emulation does not: it sends its own
    *  `contextmenu` at its long-press delay, and may follow it with a `pointercancel`. This replays that on
-   *  top of a real touch. Returns whether the page cancelled the contextmenu event. */
+   *  top of a real touch. Returns whether the page cancelled the contextmenu event.
+   *
+   *  Keep the lift close to the moment the menu opens. A hand-dispatched `contextmenu` does not put Chrome's
+   *  gesture recogniser into long-press state, so the `touchEnd` still produces a click, where a real long
+   *  press suppresses it. That click lands on whichever menu row the finger is over. A finger that lifts as
+   *  soon as the menu appears lands inside the menu's own 350ms lift guard (`LIFT_GUARD_MS` in
+   *  components/NoteMenu.tsx), which is the case a person can actually produce; holding for another half
+   *  second past the open and then lifting is asking the app to run a row nobody chose. */
   async function androidHold(page: import("@playwright/test").Page, row: import("@playwright/test").Locator, opts: { contextMenuAt?: number; cancelAfter?: boolean; total: number }) {
     const box = await row.boundingBox();
     if (!box) throw new Error("the row has no box to touch");
@@ -171,9 +178,9 @@ test.describe("phone layout", () => {
   test("Android: the browser's own contextmenu opens the menu, is cancelled, and a pointercancel after it does not close it", async ({ page }) => {
     const title = uniqueTitle("Android native");
     const row = await listWith(page, title);
-    // contextmenu at 400ms, before our 500ms timer would have fired, then Chrome's pointercancel, then a
-    // hold that runs well past our timer, then the lift.
-    const prevented = await androidHold(page, row, { contextMenuAt: 400, cancelAfter: true, total: 900 });
+    // contextmenu at 400ms, before our 500ms timer would have fired, then Chrome's pointercancel, then the
+    // lift 200ms later, the way a finger lifts once the menu is there.
+    const prevented = await androidHold(page, row, { contextMenuAt: 400, cancelAfter: true, total: 600 });
     expect(prevented, "the page must cancel the contextmenu event so Chrome's own menu and text selection never appear").toBe(true);
     await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
     await expect(bodyField(page), "the note must not open behind the menu").toHaveCount(0);
@@ -185,8 +192,9 @@ test.describe("phone layout", () => {
   test("Android: a contextmenu that arrives after our timer has already opened the menu does not open a second one", async ({ page }) => {
     const title = uniqueTitle("Android late native");
     const row = await listWith(page, title);
-    // A longer "touch and hold delay" setting: our 500ms timer opens the menu, Chrome's contextmenu arrives at 800ms.
-    const prevented = await androidHold(page, row, { contextMenuAt: 800, cancelAfter: true, total: 1000 });
+    // A longer "touch and hold delay" setting: our 500ms timer opens the menu, Chrome's contextmenu arrives at
+    // 600ms, and the lift follows at 750ms.
+    const prevented = await androidHold(page, row, { contextMenuAt: 600, cancelAfter: true, total: 750 });
     expect(prevented).toBe(true);
     await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
     await expect(bodyField(page)).toHaveCount(0);
