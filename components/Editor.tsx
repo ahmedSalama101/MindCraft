@@ -9,6 +9,7 @@ import { renderChunks, renderMarkdown } from "@/lib/markdown";
 import { blocksOf, UNSPLIT } from "@/lib/blocks";
 import { isFavourite } from "@/lib/favourites";
 import { restep, SPACE, type Split } from "@/lib/block-edit";
+import { caretPointFrom } from "@/lib/caret-point";
 import { unitAt, unitsOf, unwrapItem, type Unit } from "@/lib/live";
 import { headingElement, scrollToHeading } from "@/lib/anchors";
 import { toggleTaskAt } from "@/lib/tasks";
@@ -1045,32 +1046,30 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   /** How much of a unit's rendered text sits before the pointer. Null when the browser cannot say, or when it
    *  answers for some other element, and the caller keeps its old approximation. */
   const drawnBefore = (el: HTMLElement, x: number, y: number): { drawn: number; laterLine: boolean } | null => {
-    const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
-    const range = doc.caretRangeFromPoint?.(x, y);
-    if (!range || !el.contains(range.startContainer)) return null;
+    const point = caretPointFrom(document, x, y);
+    if (!point || !el.contains(point.node)) return null;
     const pre = document.createRange();
     pre.selectNodeContents(el);
-    pre.setEnd(range.startContainer, range.startOffset);
+    pre.setEnd(point.node, point.offset);
     const box = el.getBoundingClientRect();
     // The node the pointer landed in, not its element: a paragraph with a line break in it is one element
     // spanning two lines, and only the node says which line the pointer is on.
     const own = document.createRange();
-    own.selectNodeContents(range.startContainer);
+    own.selectNodeContents(point.node);
     const line = own.getBoundingClientRect();
     return { drawn: pre.toString().length, laterLine: line.top > box.top + 4 };
   };
-  /** Where in the unit a pointer landed. A pointer whose position the browser cannot give keeps the older
-   *  approximation: the text before the click, located in the unit's own text, and the start of the block
-   *  when even that fails. */
+  /** Where in the unit a pointer landed. A pointer the browser answers for inside this block is measured in
+   *  the rendered text and walked through the source. One it answers for somewhere else, or not at all, keeps
+   *  the older approximation: the text before the pointer, located in the unit's own text. The block's start
+   *  is the last resort, and only when the browser cannot say where the pointer is at all. */
   const caretIn = (unit: Unit, el: HTMLElement, x: number, y: number): number => {
     const source = note.content.slice(unit.start, unit.end);
     const point = drawnBefore(el, x, y);
     if (point !== null) return unit.start + sourceOffsetOf(source, el.textContent ?? "", point.drawn, point.laterLine);
-    const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
-    const range = doc.caretRangeFromPoint?.(x, y);
-    const node = range?.startContainer;
-    if (!node) return unit.start;
-    const before = (node.textContent ?? "").slice(0, range!.startOffset);
+    const under = caretPointFrom(document, x, y);
+    if (!under) return unit.start;
+    const before = (under.node.textContent ?? "").slice(0, under.offset);
     const needle = before.slice(-24);
     if (!needle) return unit.start;
     const at = source.indexOf(needle);
