@@ -6,9 +6,8 @@
  *  `?note=<id>` opens a named note, so a check can walk every note in turn.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import CodeMirrorNote from "@/components/proto/CodeMirrorNote";
-import { type ProtoNotebook, openNotebook, saveNoteBody } from "@/lib/proto/notebook";
-import "./proto.css";
+import CodeMirrorSurface from "@/components/CodeMirrorSurface";
+import { type ProtoNotebook, openNotebook, saveNoteBody } from "@/lib/editor/notebook";
 
 type Status = { state: "idle" | "saving" | "saved" | "error"; message?: string };
 
@@ -111,7 +110,7 @@ export default function ProtoPage() {
           ))}
         </nav>
       ) : null}
-      {noteId ? <CodeMirrorNote key={noteId} initial={note?.content ?? ""} onChange={onChange} /> : null}
+      {noteId ? <CodeMirrorSurface key={noteId} value={note?.content ?? ""} onChange={onChange} /> : null}
     </main>
   );
 }

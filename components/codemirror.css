@@ -1,0 +1,148 @@
+/* The note's CodeMirror surface, in the app's tokens.
+   CodeMirror brings its own stylesheet for layout and selection (that is the sheet the CSP has to allow by
+   hash, see scripts/csp-policy.mjs). These rules only say how a note looks inside it. */
+
+.cm-surface {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+  color: rgb(var(--ink));
+  font-size: var(--text-body-lg, 1rem);
+  line-height: var(--leading-reading, 1.6);
+}
+
+.cm-surface .cm-editor {
+  height: 100%;
+  background: transparent;
+}
+
+.cm-surface .cm-editor.cm-focused {
+  outline: none;
+}
+
+.cm-surface .cm-scroller {
+  font-family: inherit;
+  line-height: inherit;
+  padding: 1rem;
+}
+
+@media (min-width: 768px) {
+  .cm-surface .cm-scroller {
+    padding-inline: 0;
+  }
+  .cm-surface .cm-content {
+    max-width: var(--measure, 46rem);
+    margin-inline: auto;
+  }
+}
+
+.cm-surface .cm-content {
+  caret-color: rgb(var(--accent-ink));
+}
+
+.cm-surface .cm-activeLine {
+  background: rgb(var(--line) / 0.35);
+}
+
+.cm-surface .cm-selectionBackground,
+.cm-surface .cm-focused .cm-selectionBackground {
+  background: rgb(var(--accent) / 0.28) !important;
+}
+
+/* Each line takes its direction from its own first strong character, so an Arabic line and an English line
+   in the same note each read the right way round. */
+.cm-surface .cm-line {
+  unicode-bidi: plaintext;
+}
+
+.cm-proto-bold { font-weight: 700; }
+.cm-proto-italic { font-style: italic; }
+.cm-proto-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92em;
+  background: rgb(var(--sunken));
+  border-radius: 4px;
+  padding: 0 2px;
+}
+.cm-proto-link { color: rgb(var(--accent-ink)); text-decoration: underline; text-underline-offset: 2px; }
+.cm-proto-wikilink { color: rgb(var(--accent-ink)); }
+
+.cm-proto-heading { font-weight: 700; line-height: 1.3; }
+.cm-proto-h1 { font-size: 1.6em; }
+.cm-proto-h2 { font-size: 1.35em; }
+.cm-proto-h3 { font-size: 1.15em; }
+.cm-proto-h4 { font-size: 1em; }
+.cm-proto-h5, .cm-proto-h6 { font-size: 0.95em; color: rgb(var(--dim)); }
+
+/* The prototype's own page at /proto/codemirror, which mounts the same surface on its own. */
+.proto-shell {
+  max-width: var(--measure, 46rem);
+  margin: 0 auto;
+  padding: 1rem 1rem 40vh;
+  color: rgb(var(--ink));
+}
+
+.proto-kicker {
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgb(var(--dim));
+}
+
+.proto-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 0.25rem 0 0.75rem;
+}
+
+.proto-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.proto-save {
+  white-space: nowrap;
+  flex: none;
+  min-height: 36px;
+  padding: 0 0.9rem;
+  border-radius: 999px;
+  background: rgb(var(--accent));
+  color: rgb(var(--on-accent));
+  font-weight: 600;
+}
+
+.proto-save:disabled { opacity: 0.5; }
+
+.proto-status { font-size: 0.8125rem; color: rgb(var(--dim)); }
+.proto-error { color: rgb(var(--danger)); }
+
+.proto-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-bottom: 0.75rem;
+}
+
+.proto-notes button {
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid rgb(var(--line));
+  border-radius: 999px;
+  color: rgb(var(--ink));
+}
+
+.proto-notes button[aria-current="true"] {
+  border-color: rgb(var(--accent));
+  color: rgb(var(--accent-ink));
+}
+
+.proto-shell .cm-surface {
+  flex: none;
+  max-height: 70vh;
+  border: 1px solid rgb(var(--line));
+  border-radius: 0.75rem;
+  background: rgb(var(--panel));
+}

@@ -24,6 +24,8 @@ import FindBar from "./FindBar";
 import { AIMark, AttachIcon, BackIcon, LinkIcon, MoreIcon, OutlineIcon, StarIcon } from "./icons";
 import { BINDINGS, type Binding, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
+import { useEditorSurface } from "@/lib/editor/flag";
+import CodeMirrorSurface from "./CodeMirrorSurface";
 
 type Props = {
   /** The shortcut table in force, with the person's own choices applied. Defaults when not given. */
@@ -291,6 +293,14 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   /** The two surfaces `titleInHeader` and `titleInBody` know about. Live is a writing mode, so it follows the
    *  same rule edit does: when the body's first line is the note's own title, that heading is the title. */
   const surface: TitleSurface = mode === "read" ? "read" : "edit";
+  /** Which surface writes the body: the block editor every visitor gets today, or the CodeMirror surface
+   *  behind ?editor=codemirror. Resolved after mount (the page is static HTML), so the old editor is what the
+   *  first paint draws and the flag can only change what comes after it. Read mode is unaffected either way. */
+  const cmSurface = useEditorSurface() === "codemirror";
+  /** Where the caret is in the CodeMirror surface, in the note's own offsets. Kept here so the island's
+   *  commands (a heading, bold, an insert) act on the caret the person can see, exactly as they do with a
+   *  textarea's. */
+  const [cmCaret, setCmCaret] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
   const [menu, setMenu] = useState(false);
   /** The Heading control's menu. One control, six levels: the bar has room for a menu but not for three
    *  more buttons on a 390 screen. */
@@ -901,6 +911,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  local to that unit and has to be moved by the unit's start before anything in the note is computed from
    *  it. In source mode the textarea is the note and the offset is already the note's. */
   const caretOf = (el: HTMLTextAreaElement | null): { start: number; end: number } => {
+    // The CodeMirror surface is not a textarea, so its caret comes from the surface itself. Everything the
+    // island does with a caret (a heading, a wrap, an insert, the slash menu's place) then works the same on
+    // either surface.
+    if (!el && cmSurface) return cmCaret;
     const base = mode === "live" ? activeUnit?.start ?? 0 : 0;
     return { start: base + (el?.selectionStart ?? 0), end: base + (el?.selectionEnd ?? 0) };
   };
@@ -1264,6 +1278,21 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           dangerouslySetInnerHTML={{ __html: html }}
         />
         </>
+      ) : cmSurface ? (
+        // One surface for the whole note, in live and edit mode alike: the stored markdown, with headings,
+        // bold, italics, inline code, links and wikilinks drawn where they stand. The block editor below is
+        // untouched and is still what every visitor without the flag gets.
+        <div
+          className={`prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
+          dir="auto"
+        >
+          <CodeMirrorSurface
+            value={note.content}
+            ariaLabel="Note body"
+            onChange={(content) => { onChange({ content }); syncTitleFromHeading(content); }}
+            onSelection={(range) => { setCmCaret(range); setSel(range.start); }}
+          />
+        </div>
       ) : mode === "live" && !refused ? (
         <>
           <div

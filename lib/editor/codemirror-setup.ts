@@ -1,0 +1,55 @@
+/** The extension set the note's CodeMirror surface runs.
+ *
+ *  One list, in one place, because two things have to agree about it: the component that mounts the view,
+ *  and the test that reads the stylesheet CodeMirror injects so the Content-Security-Policy can allow it by
+ *  hash (lib/editor/codemirror-styles.test.ts). A second copy of this list would drift, and the failure it
+ *  would cause is invisible in code and visible only on screen: an unstyled editor.
+ *
+ *  Imports are relative on purpose. Nothing here touches React or the DOM at module scope, so the set can be
+ *  mounted in jsdom by a test as well as in a browser.
+ */
+import { EditorState, type Extension } from "@codemirror/state";
+import { EditorView, drawSelection, highlightActiveLine, keymap } from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { markdown } from "@codemirror/lang-markdown";
+import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { livePreview } from "./live-preview";
+
+export type Setup = {
+  /** Called with the whole document on every change, ready to store as it is. */
+  onChange?: (doc: string) => void;
+  /** Called with the caret's range whenever it moves, in the note's own offsets. */
+  onSelection?: (range: { start: number; end: number }) => void;
+  /** A note that is only being read: the view draws it and takes no keystrokes. */
+  readOnly?: boolean;
+  ariaLabel?: string;
+};
+
+export function editorExtensions({ onChange, onSelection, readOnly = false, ariaLabel = "Note body" }: Setup = {}): Extension[] {
+  const extensions: Extension[] = [
+    history(),
+    drawSelection(),
+    highlightActiveLine(),
+    EditorView.lineWrapping,
+    markdown(),
+    syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+    // `dir="auto"` on the content, and `unicode-bidi: plaintext` per line in components/codemirror.css: an
+    // Arabic line and an English line in the same note each read the right way round.
+    EditorView.contentAttributes.of({ dir: "auto", spellcheck: "false", "aria-label": ariaLabel }),
+    livePreview,
+  ];
+  if (readOnly) extensions.push(EditorState.readOnly.of(true), EditorView.editable.of(false));
+  if (onChange || onSelection) {
+    extensions.push(
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged && onChange) onChange(update.state.doc.toString());
+        if (update.selectionSet && onSelection) {
+          const { from, to } = update.state.selection.main;
+          onSelection({ start: from, end: to });
+        }
+      }),
+    );
+  }
+  return extensions;
+}

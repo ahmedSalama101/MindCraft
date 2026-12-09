@@ -9,8 +9,8 @@
  *  Two things about mermaid decide the shape of this file:
  *
  *  1. It writes the diagram's CSS into a `<style>` element inside the SVG it returns. The app's policy
- *     (scripts/csp-policy.mjs) is `style-src 'self'` with no `'unsafe-inline'` and no hashes, so the
- *     browser refuses that element: the SVG would arrive with no colours and no spacing, and on the dark
+ *     (scripts/csp-policy.mjs) is `style-src 'self'` plus the one hash the note editor's own stylesheet
+ *     carries, with no `'unsafe-inline'`, so the browser refuses that element: the SVG would arrive with no colours and no spacing, and on the dark
  *     theme black text on a dark page. The policy is not this feature's to change, so the stylesheet is
  *     taken out of the SVG and installed through the CSSOM instead (`adoptRules`), which the policy does
  *     not govern and which the app controls. Nothing is loosened, and a browser without constructable

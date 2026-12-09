@@ -11,7 +11,7 @@
  *  (emphasis that wraps, tables, callouts, footnotes) keeps its markers, which is honest rather than clever:
  *  a marker left visible is a small ugliness, a marker hidden in the wrong place is a wrong-looking note.
  */
-import { parseFrontmatter } from "@/lib/frontmatter";
+import { parseFrontmatter } from "../frontmatter";
 
 export type MarkerKind = "heading" | "bold" | "italic" | "code" | "link" | "wikilink";
 /** A run of characters to hide while the line is not being edited. */
