@@ -968,7 +968,9 @@ export default function App() {
     }
     return m;
   }, [live]);
-  const tagged = useMemo(() => (tagFilter ? live.filter((n) => hasTag(n, tagFilter)) : []), [live, tagFilter]);
+  // A tag filter belongs to the notebook, not to one list, and it must not put a bookmark back in the notes
+  // list: the unfiltered tree leaves bookmark notes out, so the filtered one has to as well.
+  const tagged = useMemo(() => (tagFilter ? live.filter((n) => !isBookmark(n) && hasTag(n, tagFilter)) : []), [live, tagFilter]);
 
   const [gq, setGq] = useState("");
   const [gFolder, setGFolder] = useState("");
@@ -2017,7 +2019,7 @@ export default function App() {
               {/* The graph's filter row is on the same control scale as the sheets: one height for every
                   control in the row, one radius, one horizontal rhythm, so it reads as the same app as the
                   header above the list rather than as a toolbar that arrived from somewhere else. */}
-              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
+              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-[9rem] flex-1 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
               <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)]">
                 <option value="">All folders</option>
                 {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}
