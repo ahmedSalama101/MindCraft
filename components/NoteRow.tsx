@@ -19,6 +19,11 @@ export type NoteRowProps = {
   title: string;
   /** One grey line of the note's own words, so a row can be recognised without opening it. */
   preview?: string;
+  /** The colour the note is drawn in, from the one reader (lib/note-colour.ts). Absent when it has none. */
+  colour?: string | null;
+  /** Opens the colour palette for this note. The dot is the control; the row's long press reaches the same
+   *  palette through the row menu, so a thumb that never hits a 12px dot still gets there. */
+  onColour?: (id: string, el: HTMLElement) => void;
   /** The note's tags, as one string ("work, ideas"). A string rather than a list because this row is
    *  memoised: a new array on every render would make every row re-render on every keystroke, which is the
    *  cost this component exists to avoid. Absent when the note has none. */
@@ -34,15 +39,26 @@ export type NoteRowProps = {
   onRender?: (id: string) => void;
 };
 
-export const NoteRow = memo(function NoteRow({ id, title, preview, tags, selected, onOpen, onMenu, menuOpen, onRender }: NoteRowProps) {
+export const NoteRow = memo(function NoteRow({ id, title, preview, tags, colour, onColour, selected, onOpen, onMenu, menuOpen, onRender }: NoteRowProps) {
   onRender?.(id);
   const { pressing, handlers, swallowClick } = useRowMenu(id, onMenu);
 
   return (
+    // The dot sits beside the row rather than inside it: a button inside a button is not valid, and the two
+    // do different things - one colours the note, the other opens it.
+    <div className={`flex items-center gap-1 rounded-md ${selected ? "bg-line" : ""}`}>
+      {onColour ? (
+        <button
+          aria-label={`Colour for ${title}`}
+          onClick={(e) => { e.stopPropagation(); onColour(id, e.currentTarget); }}
+          className={`ms-2 h-3 w-3 shrink-0 rounded-full border ${colour ? "border-transparent" : "border-line-strong"}`}
+          style={colour ? { background: colour } : undefined}
+        />
+      ) : null}
     <button
       onClick={() => { if (swallowClick()) return; onOpen(id); }}
       {...handlers}
-      className={`block w-full select-none rounded-md [-webkit-touch-callout:none] px-3 py-2.5 text-start active:bg-line ${selected ? "bg-line" : ""} ${menuOpen || pressing ? "note-row-pressing" : ""}`}
+      className={`block min-w-0 flex-1 select-none rounded-md [-webkit-touch-callout:none] px-3 py-2.5 text-start active:bg-line ${menuOpen || pressing ? "note-row-pressing" : ""}`}
       dir="auto"
     >
       <span className={`block truncate text-[15px] ${selected ? "text-accent" : ""}`}>{title}</span>
@@ -51,5 +67,6 @@ export const NoteRow = memo(function NoteRow({ id, title, preview, tags, selecte
           on one line at this width; the count says the rest are there. */}
       {tags ? <span className="mt-0.5 block truncate text-[11px] text-dim">{tags.split(", ").slice(0, 3).map((t) => `#${t}`).join(" ")}{tags.split(", ").length > 3 ? ` +${tags.split(", ").length - 3}` : ""}</span> : null}
     </button>
+    </div>
   );
 });

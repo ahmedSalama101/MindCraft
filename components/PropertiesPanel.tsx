@@ -15,6 +15,7 @@
 import { useRef, useState } from "react";
 import type { Heading } from "@/lib/headings";
 import { PROPERTY_TYPES, fieldsOf, type Field, type PropertyType } from "@/lib/properties";
+import { isColourKey } from "@/lib/note-colour";
 
 export type PanelTab = "properties" | "outline";
 
@@ -142,7 +143,9 @@ function TypeMenu({ field, onType }: { field: Field; onType: (type: PropertyType
 }
 
 export default function PropertiesPanel({ content, headings, tab, onTab, onClose, onSetField, onRemoveField, types, onType, onJump, currentOffset }: Props) {
-  const fields = fieldsOf(content, types);
+  // The colour is a palette on the row and on the note's tab, not a value to type here, so it is left out of
+  // the panel even though it lives in the same block.
+  const fields = fieldsOf(content, types).filter((f) => !isColourKey(f.key));
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<PropertyType>("text");
   const panelRef = useRef<HTMLDivElement>(null);

@@ -46,6 +46,8 @@ import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, Not
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { BOOKMARKS_FOLDER, favouriteCount, favouriteGroups, isBookmark } from "@/lib/favourites";
 import { LIST_SORTS, readListSort, sortNotes, writeListSort, type ListSort } from "@/lib/list-sort";
+import ColourPalette from "./ColourPalette";
+import { chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
 import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
 import { reconcile } from "@/lib/merge-notes";
@@ -124,7 +126,6 @@ type Tab = "notes" | "bookmarks" | "graph" | "ai" | "settings";
  *  changes is a few pixels away, and a second list of folders in Settings would be a second truth about
  *  what folders exist. Twelve hues, because the interface owns saturation and lightness and the person
  *  owns only the hue - which is what keeps a colour chosen in light mode readable in dark. */
-const FOLDER_HUES = [0, 22, 42, 68, 96, 150, 178, 205, 232, 265, 296, 326];
 
 function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number; onPick: (h: number | null) => void }) {
   const [open, setOpen] = useState(false);
@@ -141,24 +142,7 @@ function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number;
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} aria-hidden="true" />
           <div className="absolute end-0 top-8 z-30 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
-            <div className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">Colour</div>
-            <div className="grid grid-cols-6 gap-1.5 px-1">
-              {FOLDER_HUES.map((h) => (
-                <button
-                  key={h}
-                  aria-label={`Colour ${h}`}
-                  onClick={() => { onPick(h); setOpen(false); }}
-                  className={`h-6 w-6 rounded-full ${Math.abs(hue - h) < 1 ? "ring-2 ring-ink ring-offset-2 ring-offset-[rgb(var(--panel))]" : ""}`}
-                  style={{ background: `hsl(${h} 62% 52%)` }}
-                />
-              ))}
-            </div>
-            <button
-              onClick={() => { onPick(null); setOpen(false); }}
-              className="mt-2 w-full rounded-md px-2 py-1.5 text-start text-xs text-dim active:bg-[rgb(var(--sunken))]"
-            >
-              Default from name
-            </button>
+            <ColourPalette hue={hue} clearLabel="Default from name" onPick={(h) => { onPick(h); setOpen(false); }} />
           </div>
         </>
       )}
@@ -310,6 +294,13 @@ export default function App() {
   const [installEvt, setInstallEvt] = useState<any>(null);
   const [cfg, setCfg] = useState<AIConfig>(emptyConfig());
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  /** The note whose colour is being picked, and where the palette should sit. One palette for the whole
+   *  list, anchored to the dot that opened it, so the list does not grow a copy of it per row. */
+  const [colourFor, setColourFor] = useState<{ id: string; x: number; y: number } | null>(null);
+  const openColour = useCallback((id: string, el: HTMLElement) => {
+    const box = el.getBoundingClientRect();
+    setColourFor({ id, x: Math.max(8, Math.min(box.left, window.innerWidth - 208)), y: box.bottom + 8 });
+  }, []);
   /** How the notes list is ordered. Read from the device after mount: the page is static HTML, so the first
    *  paint cannot know what this browser last chose. */
   const [sortBy, setSortBy] = useState<ListSort>("title");
@@ -735,6 +726,12 @@ export default function App() {
       if (f === null) return;
       const clean = f.trim().replace(/^\/+|\/+$/g, "");
       if (clean !== n.folder) patch(n.id, { folder: clean });
+    } },
+    { id: "colour", label: "Colour…", onSelect: () => {
+      // The long press is how a thumb reaches this on a phone: the row menu is already there, so the palette
+      // opens from it rather than taking the press away from the menu the person also needs.
+      const el = noteMenu?.trigger;
+      if (el) openColour(n.id, el);
     } },
     { id: "duplicate", label: "Duplicate", onSelect: () => {
       const out = session.run(duplicateNote({ noteId: n.id, id: uid(), at: Date.now() }));
@@ -1605,7 +1602,7 @@ export default function App() {
             {favourites.notes.length > 0 && (
               <div>
                 <p className="px-[var(--gap-3)] pb-0.5 pt-1 text-[10px] uppercase tracking-[0.09em] text-dim">Notes</p>
-                {favourites.notes.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+                {favourites.notes.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
               </div>
             )}
             {favourites.bookmarks.length > 0 && (
@@ -1643,7 +1640,7 @@ export default function App() {
               </span>
               <span className="text-[10px] text-dim">{loose.length}</span>
             </div>
-            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })()}
@@ -1666,7 +1663,7 @@ export default function App() {
                 <span className="text-[10px] text-dim">{items.length}</span>
               </span>
             </div>
-            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })}
@@ -1692,7 +1689,7 @@ export default function App() {
   const filteredTree = tagFilter ? (
     <div className="flex-1 overflow-auto px-2 pb-4">
       <p className="px-3 py-2 text-xs text-dim">{tagged.length} note{tagged.length === 1 ? "" : "s"} tagged #{tagFilter}</p>
-      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} tags={tagsByNote.get(n.id)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
       {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
     </div>
   ) : null;
@@ -1840,6 +1837,23 @@ export default function App() {
           action={storageProblem ? { label: "What now?", onClick: () => { setOpen(false); setTrashOpen(false); setTab("settings"); } } : undefined}
         />
       )}
+      {colourFor && (() => {
+        const n = live.find((x) => x.id === colourFor.id);
+        if (!n) return null;
+        return (
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setColourFor(null)} aria-hidden="true" />
+            <div role="dialog" aria-label={`Colour for ${n.title}`} className="fixed z-50 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]" style={{ left: colourFor.x, top: colourFor.y }}>
+              <ColourPalette
+                hue={chosenHue(n, prefs.folderHues)}
+                clearLabel={n.folder ? "Use the folder's colour" : "No colour"}
+                onPick={(hue) => { patch(n.id, { content: withNoteColour(n.content, hue) }); setColourFor(null); }}
+              />
+            </div>
+          </>
+        );
+      })()}
+
       {noteMenu && (() => {
         const n = notes.find((x) => x.id === noteMenu.id);
         if (!n) return null;
