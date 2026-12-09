@@ -1,19 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { buildIdUrl, isOurs, isPreviewCache, needsReload, versionedUrl } from "./preview-freshness";
+import { buildIdUrl, isOurs, isPreviewCache, looksLikeBuildId, needsReload, shouldReload, versionedUrl } from "./preview-freshness";
 
 describe("a preview noticing a new build", () => {
   it("reloads when the live build is not the one running", () => {
-    expect(needsReload("abc123", "def456")).toBe(true);
+    expect(needsReload("1796832557", "1796832850")).toBe(true);
   });
 
   it("stays put when they are the same", () => {
-    expect(needsReload("abc123", "abc123")).toBe(false);
+    expect(needsReload("1796832557", "1796832557")).toBe(false);
   });
 
   it("stays put when either id is missing, rather than reloading forever", () => {
-    expect(needsReload("", "def456")).toBe(false);
-    expect(needsReload("abc123", "")).toBe(false);
+    expect(needsReload("", "1796832850")).toBe(false);
+    expect(needsReload("1796832557", "")).toBe(false);
     expect(needsReload("", "")).toBe(false);
+  });
+
+  it("does not treat an error page served as an id as a build", () => {
+    // A CDN answers build-id.txt with its own HTML and a 200: reloading into ?v=<!DOCTYPE html> is a page
+    // that reloads itself on every load.
+    expect(looksLikeBuildId("<!DOCTYPE html><html>")).toBe(false);
+    expect(needsReload("1796832557", "<!DOCTYPE html>")).toBe(false);
+    expect(needsReload("1796832557", "1796832850\n")).toBe(false);
+  });
+
+  it("reloads at most once per build, even when a cache keeps answering with the old page", () => {
+    const href = "https://example.test/preview/codemirror/?editor=codemirror";
+    expect(shouldReload("1796832557", "1796832850", href, null)).toBe(true);
+    // The tab already went there, and the old page came back: asking again would loop.
+    expect(shouldReload("1796832557", "1796832850", href, "1796832850")).toBe(false);
+    // Already on the URL the reload would go to.
+    expect(shouldReload("1796832557", "1796832850", `${href}&v=1796832850`, null)).toBe(false);
+    // A different build later in the same tab is a new chance.
+    expect(shouldReload("1796832557", "1796833000", href, "1796832850")).toBe(true);
   });
 
   it("asks for the id without a cache in the way", () => {

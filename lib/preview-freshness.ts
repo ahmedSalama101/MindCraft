@@ -20,11 +20,47 @@ export const BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID ?? "";
 /** Whether this build is the preview rather than the app. The base path is the one thing that says so. */
 export const IS_PREVIEW = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").includes("/preview/");
 
+/** What a published build id is: digits, and nothing else. A CDN error page served with a 200 is not an id,
+ *  and a page that treated one as an id would reload itself into `?v=<!DOCTYPE html>` and do it again on
+ *  every load. Anything that does not look like an id is treated as "the read failed", which is the case
+ *  the page already knows how to survive. */
+export function looksLikeBuildId(id: string): boolean {
+  return /^\d{1,20}$/.test(id);
+}
+
 /** Whether a page running `running` should reload into `live`. Two empty ids are not a reason to reload, and
  *  neither is a failed read: a preview that reloads itself because the id file was missing would be a page
  *  that never settles. */
 export function needsReload(running: string, live: string): boolean {
-  return Boolean(running) && Boolean(live) && running !== live;
+  return looksLikeBuildId(running) && looksLikeBuildId(live) && running !== live;
+}
+
+/** Whether this load is the one that should reload, or one that has already tried.
+ *
+ *  A reload is only ever worth doing once per live build. The page reloads into `?v=<live>`, and that URL
+ *  is only fresh if a cache answers it with the new build: GitHub Pages puts ten minutes on the HTML, and
+ *  if the same old page comes back, a second reload would ask for the same URL again and the tab would load
+ *  nothing at all. So a page that is already on `?v=<live>`, or a tab that has already reloaded for this
+ *  id (sessionStorage, so it lasts as long as the tab does), stays where it is. */
+export function shouldReload(running: string, live: string, href: string, tried: string | null): boolean {
+  if (!needsReload(running, live)) return false;
+  if (tried === live) return false;
+  try {
+    if (new URL(href).searchParams.get("v") === live) return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/** Which build this tab has already reloaded for. Session storage, because the answer is about this tab:
+ *  a new tab is a new chance to land on the live build. */
+const TRIED_KEY = "mindcraft:preview-fresh";
+function readTried(): string | null {
+  try { return sessionStorage.getItem(TRIED_KEY); } catch { return null; }
+}
+function rememberTried(live: string): void {
+  try { sessionStorage.setItem(TRIED_KEY, live); } catch { /* nothing to remember it with */ }
 }
 
 /** Where the published id lives, beside the preview rather than inside the build: a file the build itself
@@ -68,7 +104,10 @@ export async function keepPreviewFresh(base: string): Promise<void> {
     const res = await fetch(buildIdUrl(base, Date.now()), { cache: "no-store" });
     if (!res.ok) return;
     const live = (await res.text()).trim();
-    if (needsReload(BUILD_ID, live)) window.location.replace(versionedUrl(window.location.href, live));
+    if (shouldReload(BUILD_ID, live, window.location.href, readTried())) {
+      rememberTried(live);
+      window.location.replace(versionedUrl(window.location.href, live));
+    }
   } catch { /* offline, or the file is not there: the build that is running is the build there is */ }
 }
 
