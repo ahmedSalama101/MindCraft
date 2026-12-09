@@ -19,6 +19,10 @@ export type NoteRowProps = {
   title: string;
   /** One grey line of the note's own words, so a row can be recognised without opening it. */
   preview?: string;
+  /** The note's tags, as one string ("work, ideas"). A string rather than a list because this row is
+   *  memoised: a new array on every render would make every row re-render on every keystroke, which is the
+   *  cost this component exists to avoid. Absent when the note has none. */
+  tags?: string;
   selected: boolean;
   onOpen: (id: string) => void;
   /** Opens the row's menu. The row is the anchor and the element focus returns to. */
@@ -30,7 +34,7 @@ export type NoteRowProps = {
   onRender?: (id: string) => void;
 };
 
-export const NoteRow = memo(function NoteRow({ id, title, preview, selected, onOpen, onMenu, menuOpen, onRender }: NoteRowProps) {
+export const NoteRow = memo(function NoteRow({ id, title, preview, tags, selected, onOpen, onMenu, menuOpen, onRender }: NoteRowProps) {
   onRender?.(id);
   const { pressing, handlers, swallowClick } = useRowMenu(id, onMenu);
 
@@ -43,6 +47,9 @@ export const NoteRow = memo(function NoteRow({ id, title, preview, selected, onO
     >
       <span className={`block truncate text-[15px] ${selected ? "text-accent" : ""}`}>{title}</span>
       {preview ? <span className="mt-0.5 block truncate text-xs text-dim">{preview}</span> : null}
+      {/* The tags are on the row so a note says what it is about without being opened. Three is what fits
+          on one line at this width; the count says the rest are there. */}
+      {tags ? <span className="mt-0.5 block truncate text-[11px] text-dim">{tags.split(", ").slice(0, 3).map((t) => `#${t}`).join(" ")}{tags.split(", ").length > 3 ? ` +${tags.split(", ").length - 3}` : ""}</span> : null}
     </button>
   );
 });

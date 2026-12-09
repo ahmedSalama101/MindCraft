@@ -34,7 +34,7 @@ import { linkTargets, renameLinks } from "@/lib/links";
 import { duplicateNote } from "@/lib/commands/note-commands";
 import { downloadNote } from "@/lib/export-note";
 import { LARGE_NOTE_CHARS } from "@/lib/limits";
-import { tagCounts, hasTag } from "@/lib/tags";
+import { tagCounts, hasTag, tagsIn } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { type Theme, applyAccent, applyTheme, legacyTheme } from "@/lib/theme";
 import { accentTokens } from "@/lib/accent";
@@ -959,6 +959,16 @@ export default function App() {
 
   const results = useMemo(() => runSearch(live, q).slice(0, 50), [q, live]);
   const tags = useMemo(() => tagCounts(live), [live]);
+  /** Each note's tags as one string, for the rows. A map of strings rather than lists so a row's props stay
+   *  identical between keystrokes and the memoised row is skipped. */
+  const noteTags = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of live) {
+      const t = tagsIn(n.content);
+      if (t.length) m.set(n.id, t.join(", "));
+    }
+    return m;
+  }, [live]);
   const tagged = useMemo(() => (tagFilter ? live.filter((n) => hasTag(n, tagFilter)) : []), [live, tagFilter]);
 
   const [gq, setGq] = useState("");
@@ -1593,7 +1603,7 @@ export default function App() {
             {favourites.notes.length > 0 && (
               <div>
                 <p className="px-[var(--gap-3)] pb-0.5 pt-1 text-[10px] uppercase tracking-[0.09em] text-dim">Notes</p>
-                {favourites.notes.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+                {favourites.notes.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={noteTags.get(n.id)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
               </div>
             )}
             {favourites.bookmarks.length > 0 && (
@@ -1631,7 +1641,7 @@ export default function App() {
               </span>
               <span className="text-[10px] text-dim">{loose.length}</span>
             </div>
-            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={noteTags.get(n.id)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })()}
@@ -1654,7 +1664,7 @@ export default function App() {
                 <span className="text-[10px] text-dim">{items.length}</span>
               </span>
             </div>
-            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={noteTags.get(n.id)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })}
@@ -1680,7 +1690,7 @@ export default function App() {
   const filteredTree = tagFilter ? (
     <div className="flex-1 overflow-auto px-2 pb-4">
       <p className="px-3 py-2 text-xs text-dim">{tagged.length} note{tagged.length === 1 ? "" : "s"} tagged #{tagFilter}</p>
-      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} tags={noteTags.get(n.id)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
       {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
     </div>
   ) : null;
