@@ -259,9 +259,9 @@ test.describe("writing island", () => {
     scriptDialogs(page);
     await openApp(page);
     const title = uniqueTitle("Island title");
-    // A blank line under the heading, so the title line is a line with a line ending after it, which is the
-    // shape the rule reads. A note that is nothing but its heading is a separate case, reported not fixed.
-    await seedNote(page, title, `# ${title}\n\n`);
+    // A note that is nothing but its heading: no line ending after the title line, which is the shape a
+    // person starts with. The rule reads the end of the document as a line ending.
+    await seedNote(page, title, `# ${title}`);
     await openNote(page, title);
     const seeded = (await readWorkspace(page)).notes.find((n) => n.title === title);
     const noteId = seeded?.id ?? "";
@@ -307,4 +307,21 @@ test.describe("writing island", () => {
       .poll(async () => img.evaluate((el) => (el as HTMLImageElement).naturalWidth), { message: "the browser decoded the picture, so the reader drew it" })
       .toBeGreaterThan(0);
   });
+});
+
+test("End on a note that is only its title line reaches the line end on the first press", async ({ page }) => {
+  // The shape a new note starts in: one line, and that line is the note's own title. The header's name field
+  // is hidden here, so the line is the only place the name can be typed - and while the two disagreed about
+  // who owned the line, the first End stopped short of the line end and the next keystrokes landed inside the
+  // title.
+  scriptDialogs(page);
+  await openApp(page);
+  const title = uniqueTitle("Solo end");
+  await seedNote(page, title, `# ${title}`);
+  await openNote(page, title);
+  const noteText = async () => (await readWorkspace(page)).notes.find((n) => n.title.startsWith("Solo end"))?.content ?? "";
+  await caretTo(page, 3);
+  await page.keyboard.press("End");
+  await page.keyboard.type(" X");
+  await expect.poll(noteText, { message: "one End reaches the line end, so the text lands after the name" }).toBe(`# ${title} X`);
 });

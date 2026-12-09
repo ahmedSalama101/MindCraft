@@ -118,7 +118,9 @@ export function titleFromFirstHeading(
   currentTitle = "",
 ): string | null {
   if (!headingIsTitle) return null;
-  const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*\r?\n/.exec(content);
+  // The end of the document counts as a line ending: a note that is nothing but its heading is the shape a
+  // person starts with, and its name has to follow the line like any other.
+  const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*(?:\r?\n|$)/.exec(content);
   const next = m?.[1]?.trim();
   if (!next) return null;
   return norm(next) === norm(currentTitle) ? null : next;
