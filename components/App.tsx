@@ -93,6 +93,7 @@ import { DAMAGED_LIST, indexIsDamaged } from "@/lib/rescue-view";
 import type { CommandCall } from "@/lib/commands/types";
 import { parseFrontmatter } from "@/lib/frontmatter";
 import { IS_PREVIEW, keepPreviewFresh } from "@/lib/preview-freshness";
+import { rememberLinkedSurface } from "@/lib/editor/flag";
 
 /** Direct writers that are not commands: the known bypasses of the command layer.
  *
@@ -472,6 +473,8 @@ export default function App() {
       // A preview keeps no offline copy and follows the build that is live (lib/preview-freshness.ts): the
       // installed app is the only thing that should ever answer from a cache, because it is the only thing
       // whose staleness nobody can see.
+      // Written down before anything reloads the page, so a reload cannot lose the linked surface.
+      rememberLinkedSurface();
       if (IS_PREVIEW) void keepPreviewFresh(base);
       else if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
     })();

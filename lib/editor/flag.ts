@@ -50,6 +50,24 @@ const serverSurface = () => DEFAULT_SURFACE;
 /** There is no event to listen for: the address and this device's memory are read on every snapshot. */
 const subscribe = () => () => {};
 
+/** Remember a surface named in the address straight away, before anything can reload the page.
+ *
+ *  The flag is normally remembered when a note opens (useEditorSurface), which is too late for a page that
+ *  reloads itself first: the preview reloads once into `?v=<build>`, and if that reload ever loses the query
+ *  string the device is left on the default editor with nothing written down to say otherwise. Called at
+ *  boot, this makes the link survive the reload even when the address does not.
+ */
+export function rememberLinkedSurface(): void {
+  try {
+    const param = new URL(window.location.href).searchParams.get(SURFACE_PARAM);
+    const surface = asSurface(param);
+    if (!surface) return;
+    window.localStorage.setItem(SURFACE_KEY, surface);
+  } catch {
+    // No storage, or an address that will not parse: the link still works for this load.
+  }
+}
+
 /** The surface this note should use. */
 export function useEditorSurface(): EditorSurface {
   const surface = useSyncExternalStore(subscribe, linkedSurface, serverSurface);
