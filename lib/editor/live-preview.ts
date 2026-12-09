@@ -4,7 +4,7 @@
  *  be tested for the one thing that only exists here: that the decorations build, in order, without
  *  overlapping. `decorationsFor` takes a `Text` and the active lines, so a test can drive it without a view.
  */
-import { type Text } from "@codemirror/state";
+import { type EditorState, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from "@codemirror/view";
 import { preview, type MarkerKind } from "./marker-ranges";
 import { parseFrontmatter } from "../frontmatter";
@@ -39,7 +39,7 @@ export function activeLines(doc: Text, ranges: readonly { from: number; to: numb
   return lines;
 }
 
-export function decorationsFor(doc: Text, active: ReadonlySet<number>): DecorationSet {
+export function decorationsFor(doc: Text, active: ReadonlySet<number>, caretInProperties = false): DecorationSet {
   const text = doc.toString();
   const { hide, style, headings, lines } = preview(text, active);
   const ranges = [];
@@ -49,8 +49,10 @@ export function decorationsFor(doc: Text, active: ReadonlySet<number>): Decorati
   // rule the rest of this layer uses: the line you are on shows its own raw text so it stays editable.
   const front = parseFrontmatter(text);
   if (front && front.raw.length > 1) {
-    const inside = [...active].some((line) => doc.line(line + 1).from < front.bodyStart);
-    if (!inside) {
+    // `caretInProperties` is the caret actually being inside the block, which the active lines cannot say: a
+    // note opens with the caret at 0, and 0 is where the block starts, so every note would show its dashes
+    // forever. A caret the person moved into the block reveals it, and the panel is the way to edit it.
+    if (!caretInProperties) {
       ranges.push(Decoration.replace({}).range(0, front.raw.length - 1));
       ranges.push(Decoration.widget({ widget: propertiesChip(front.properties.length), side: 1 }).range(0));
     }
@@ -87,11 +89,11 @@ const plugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
     constructor(view: EditorView) {
-      this.decorations = decorationsFor(view.state.doc, activeLines(view.state.doc, view.state.selection.ranges));
+      this.decorations = decorationsFor(view.state.doc, activeLines(view.state.doc, view.state.selection.ranges), caretInside(view.state));
     }
     update(update: ViewUpdate) {
       if (!update.docChanged && !update.selectionSet && !update.viewportChanged) return;
-      this.decorations = decorationsFor(update.state.doc, activeLines(update.state.doc, update.state.selection.ranges));
+      this.decorations = decorationsFor(update.state.doc, activeLines(update.state.doc, update.state.selection.ranges), caretInside(update.state));
     }
   },
   { decorations: (value) => value.decorations },
@@ -99,3 +101,11 @@ const plugin = ViewPlugin.fromClass(
 
 /** The extension a view mounts. */
 export const livePreview = plugin;
+
+/** Whether the caret is inside the note's frontmatter block, which is the one place it is drawn as text. */
+function caretInside(state: EditorState): boolean {
+  const front = parseFrontmatter(state.doc.toString());
+  if (!front) return false;
+  const { from } = state.selection.main;
+  return from > 0 && from < front.bodyStart;
+}
