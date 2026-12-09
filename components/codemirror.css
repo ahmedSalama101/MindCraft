@@ -181,3 +181,15 @@
   text-decoration: line-through;
   opacity: 0.75;
 }
+
+/* The folded frontmatter: the note's fields as one quiet chip where the block sits, so the first thing in a
+   note with properties is the note, not a row of dashes. Sized to sit inside the text without moving it. */
+.cm-proto-properties {
+  padding: 0 6px;
+  border: 1px solid rgb(var(--line));
+  border-radius: 999px;
+  font-size: 0.72em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgb(var(--dim));
+}

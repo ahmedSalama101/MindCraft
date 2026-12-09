@@ -63,7 +63,10 @@ const previewCache = new WeakMap<Note, string>();
 const previewOf = (n: Note) => {
   const hit = previewCache.get(n);
   if (hit !== undefined) return hit;
-  const text = n.content
+  // The frontmatter is the note's properties, not its words: a row that previewed them read
+  // "--- year: --- aragraph one", which is neither the note nor a useful summary of it.
+  const body = parseFrontmatter(n.content)?.body ?? n.content;
+  const text = body
     .replace(/^#{1,6}\s.*$/gm, "")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/[*_`>#[\]]/g, "")
@@ -85,6 +88,7 @@ import SpaceMenu from "./SpaceMenu";
 import BookmarkDialog, { type BookmarkDraft } from "./BookmarkDialog";
 import { DAMAGED_LIST, indexIsDamaged } from "@/lib/rescue-view";
 import type { CommandCall } from "@/lib/commands/types";
+import { parseFrontmatter } from "@/lib/frontmatter";
 import { IS_PREVIEW, keepPreviewFresh } from "@/lib/preview-freshness";
 
 /** Direct writers that are not commands: the known bypasses of the command layer.

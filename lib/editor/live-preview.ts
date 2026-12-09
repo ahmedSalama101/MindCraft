@@ -5,8 +5,9 @@
  *  overlapping. `decorationsFor` takes a `Text` and the active lines, so a test can drive it without a view.
  */
 import { type Text } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from "@codemirror/view";
 import { preview, type MarkerKind } from "./marker-ranges";
+import { parseFrontmatter } from "../frontmatter";
 
 const marks: Partial<Record<Exclude<MarkerKind, "heading">, Decoration>> = {
   bold: Decoration.mark({ class: "cm-proto-bold" }),
@@ -39,8 +40,21 @@ export function activeLines(doc: Text, ranges: readonly { from: number; to: numb
 }
 
 export function decorationsFor(doc: Text, active: ReadonlySet<number>): DecorationSet {
-  const { hide, style, headings, lines } = preview(doc.toString(), active);
+  const text = doc.toString();
+  const { hide, style, headings, lines } = preview(text, active);
   const ranges = [];
+  // The note's properties are not body text: a `---` block at the top of the file is the note's fields, and
+  // reading it as the first thing in the document made a note that has properties look like a note that starts
+  // with punctuation. The block is folded into one quiet chip unless the caret is inside it, which is the same
+  // rule the rest of this layer uses: the line you are on shows its own raw text so it stays editable.
+  const front = parseFrontmatter(text);
+  if (front && front.raw.length > 1) {
+    const inside = [...active].some((line) => doc.line(line + 1).from < front.bodyStart);
+    if (!inside) {
+      ranges.push(Decoration.replace({}).range(0, front.raw.length - 1));
+      ranges.push(Decoration.widget({ widget: propertiesChip(front.properties.length), side: 1 }).range(0));
+    }
+  }
   for (const heading of headings) {
     ranges.push(Decoration.line({ class: `cm-proto-heading cm-proto-h${heading.level}` }).range(doc.line(heading.line + 1).from));
   }
@@ -56,6 +70,18 @@ export function decorationsFor(doc: Text, active: ReadonlySet<number>): Decorati
   }
   return Decoration.set(ranges, true);
 }
+
+/** The one-line stand-in for a note's frontmatter: how many fields it holds, in the place they sit. */
+const propertiesChip = (count: number) =>
+  new (class extends WidgetType {
+    toDOM() {
+      const chip = document.createElement("span");
+      chip.className = "cm-proto-properties";
+      chip.textContent = count === 1 ? "1 property" : `${count} properties`;
+      chip.setAttribute("aria-hidden", "true");
+      return chip;
+    }
+  })();
 
 const plugin = ViewPlugin.fromClass(
   class {
