@@ -1581,7 +1581,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             {mode !== "read" && (onUndo
               ? <button onClick={() => { if (cmRef.current) cmRef.current.undo(); else onUndo(); }} aria-label="Undo last change" className={NAVBTN}>↶</button>
               : <span aria-hidden="true" className="h-11 w-11 shrink-0" />)}
-            <button onClick={() => setPanel(panel ? null : "properties")} aria-label="Outline" aria-pressed={panel !== null} className={`${NAVBTN} ${panel ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
+            <button onClick={() => setPanel(panel ? null : "outline")} aria-label="Outline" aria-pressed={panel !== null} className={`${NAVBTN} ${panel ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
             <button onClick={() => setAi(true)} aria-label="AI assist" className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
             {/* The one mode control on the bar: it switches between reading and writing, and its name is
                 what it switches to. Source is the third surface and it lives in the more menu, because it is

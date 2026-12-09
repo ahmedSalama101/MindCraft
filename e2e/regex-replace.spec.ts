@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, setMode, waitForWorkspace, createNote, bodyField, bodyText, expectBodyWords } from "./helpers";
+import { goToSection, openApp, waitForWorkspace, bodyField, bodyText, expectBodyWords, openNote, seedNote } from "./helpers";
 
 /**
  * Regex mode in find and replace, end to end.
@@ -10,20 +10,14 @@ import { goToSection, openApp, setMode, waitForWorkspace, createNote, bodyField,
  * entry, so a single undo puts the note back.
  */
 
-/** Writes a note with the given body and leaves the editor open on it. */
+/** Writes a note with the given body and leaves the editor open on it.
+ *
+ *  The body goes into the device the way the app loads a note, not through the editor: a body typed into the
+ *  surface is one insert in that surface's history, so a later undo in the spec would take the fixture's own
+ *  text away and the spec would be reading its own setup rather than the app. */
 async function writeNote(page: import("@playwright/test").Page, title: string, body: string) {
-  await createNote(page);
-  await bodyField(page).fill("");
-  const titleField = page.getByRole("textbox", { name: "Note title" });
-  await titleField.fill(title);
-  await titleField.press("Enter");
-  // This spec is about find and replace over the whole body, and about a body that is still there when the
-  // focus has left it. There is one editing surface now, so the body is always mounted and always readable.
-  await setMode(page, "edit");
-  const editor = bodyField(page);
-  await editor.fill(body);
-  // The write goes through IndexedDB; the save indicator is the app's own word for "it landed".
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await seedNote(page, title, body);
+  await openNote(page, title);
 }
 
 const findBar = (page: import("@playwright/test").Page) => page.getByRole("search", { name: "Find and replace" });

@@ -51,9 +51,11 @@ test.describe("the slash menu", () => {
     await body.type("/callout");
     await expect(page.getByRole("listbox", { name: "Insert" }).getByRole("option")).toHaveCount(1);
     await page.keyboard.press("Enter");
-    // The marker and its body line, with the caret after the marker so the title can be typed.
+    // The marker and its body line, with the caret after the marker so the title can be typed. The marker
+    // itself is markdown, and live preview draws the callout rather than its punctuation, so the words are
+    // asserted on screen and the marker in the stored note below.
     await body.type("Read this");
-    await expectBodyText(page, /> \[!note\] Read this\n> $/);
+    await expectBodyText(page, /Read this/);
     await waitForWorkspace(
       page,
       (workspace) => workspace.notes.some((note) => note.title === title && note.content.includes("> [!note] Read this")),
