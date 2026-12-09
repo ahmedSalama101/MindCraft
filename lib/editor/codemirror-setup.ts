@@ -9,7 +9,7 @@
  *  mounted in jsdom by a test as well as in a browser.
  */
 import { EditorState, type Extension } from "@codemirror/state";
-import { EditorView, drawSelection, highlightActiveLine, keymap } from "@codemirror/view";
+import { EditorView, drawSelection, highlightActiveLine, keymap, placeholder } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -45,6 +45,9 @@ const formatKeymap = keymap.of([
   { key: "Mod-i", run: (view) => wrapIn(view, "*") },
 ]);
 
+/** What an empty note says, word for word the old surface's hint. */
+export const EMPTY_NOTE_HINT = "Start writing… link notes with [[double brackets]]";
+
 export function editorExtensions({ onChange, onSelection, readOnly = false, ariaLabel = "Note body" }: Setup = {}): Extension[] {
   const extensions: Extension[] = [
     history(),
@@ -60,6 +63,11 @@ export function editorExtensions({ onChange, onSelection, readOnly = false, aria
     EditorView.contentAttributes.of({ dir: "auto", spellcheck: "false", "aria-label": ariaLabel }),
     livePreview,
   ];
+  // The old block editor told an empty note what to do with itself ("Start writing… link notes with
+  // [[double brackets]]"), and the swap dropped that: an empty surface with a caret in it says nothing about
+  // where a link or a heading comes from. The same sentence, in the surface's own placeholder, and only where
+  // someone can write: a note being read is not asked to start writing.
+  if (!readOnly) extensions.push(placeholder(EMPTY_NOTE_HINT));
   if (readOnly) extensions.push(EditorState.readOnly.of(true), EditorView.editable.of(false));
   if (onChange || onSelection) {
     extensions.push(

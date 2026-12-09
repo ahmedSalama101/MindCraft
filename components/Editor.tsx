@@ -26,6 +26,7 @@ import { BINDINGS, type Binding, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
 import { useEditorSurface } from "@/lib/editor/flag";
 import { marksAt } from "@/lib/editor/marks";
+import { commandCaret } from "@/lib/editor/caret";
 import CodeMirrorSurface, { type SurfaceHandle } from "./CodeMirrorSurface";
 
 type Props = {
@@ -308,6 +309,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  commands (a heading, bold, an insert) act on the caret the person can see, exactly as they do with a
    *  textarea's. */
   const [cmCaret, setCmCaret] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
+  /** Whether the surface has ever reported a caret of its own. Until it has, there is no caret to act on, and
+   *  a command that assumed 0 wrote at the top of the note (audit T1, T14, T15) - see lib/editor/caret.ts. */
+  const cmTouched = useRef(false);
   /** Which marks are on at the caret, so the toolbar can say so. Read from the same rules the decorations use. */
   const cmMarks = cmSurface ? marksAt(note.content, cmCaret.start, cmCaret.end) : null;
   /** The surface itself, so the island's Undo and Redo can act on the history that owns the note body. */
@@ -937,7 +941,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     // The CodeMirror surface is not a textarea, so its caret comes from the surface itself. Everything the
     // island does with a caret (a heading, a wrap, an insert, the slash menu's place) then works the same on
     // either surface.
-    if (!el && cmSurface) return cmCaret;
+    if (!el && cmSurface) return commandCaret(cmTouched.current ? cmCaret : null, note.content.length);
     const base = mode === "live" ? activeUnit?.start ?? 0 : 0;
     return { start: base + (el?.selectionStart ?? 0), end: base + (el?.selectionEnd ?? 0) };
   };
@@ -1317,7 +1321,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             caret={cmRequest ?? undefined}
             ariaLabel="Note body"
             onChange={(content) => { onChange({ content }); syncTitleFromHeading(content); }}
-            onSelection={(range) => { setCmCaret(range); setSel(range.start); }}
+            onSelection={(range) => { cmTouched.current = true; setCmCaret(range); setSel(range.start); }}
             onPasteFiles={(files, text) => { if (text) insert(text); void onAttach(files); }}
             onDropFiles={(files) => { void onAttach(files); }}
           />
