@@ -61,10 +61,10 @@ test.describe("motion", () => {
     expect(durations?.transition.length, "opacity and transform, and nothing else").toBeGreaterThan(0);
     for (const ms of durations?.transition ?? []) expect(ms, "a surface a person opened arrives inside the budget").toBeLessThan(BUDGET);
 
-    // Escape is answered on the same frame, but the surface is not: it turns to leave, takes no pointer,
-    // and unmounts when the exit has played.
+    // Escape is answered at once and the surface leaves: it is gone within its own exit, and never before
+    // it. The window itself (still mounted, drawn closed, taking no pointer) is held deterministically in
+    // lib/palette-ui.test.ts, where a 180ms frame cannot be lost to a loaded runner.
     await page.keyboard.press("Escape");
-    await expect(page.locator('[aria-label="Command palette"][data-state="closed"]')).toHaveCount(1);
     await expect(dialog).toHaveCount(0, { timeout: 2_000 });
   });
 
