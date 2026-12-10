@@ -324,6 +324,10 @@ Restore rules (`restoreSpacesBackup(parsed, { now, targetSpaceId })` in `lib/res
 - **The downgrade mirror is one space, and an older build's writes are not merged.** See §7a. An older
   build sees the current space and not the others, and if it writes the record the marker is gone, so a
   later start that finds it different refuses instead of choosing. Neither copy is ever discarded.
+- **A version 5 backup cannot be imported from the import screen.** The screen calls `parseBackup`, which
+  refuses version 5 on purpose (§8), and `parseSpacesBackup` has no screen yet. So the only version 5 file
+  a person can make today cannot be read back through the UI. Pre-existing, and not changed by the import
+  validation work.
 - **Nothing here is wired into a surface yet.** `components/App.tsx` still reads and writes the legacy
   key, so a device running this build alone never runs the migration. The surface change (read and
   write through `workspaceKey`, call `ensureSpaces` before the first read, call the operations above)

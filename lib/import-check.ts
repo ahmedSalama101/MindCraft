@@ -157,13 +157,17 @@ function checkFile(record: unknown, index: number): CheckedFile {
   if (typeof data !== "string") {
     throw new BackupError(`That backup is damaged: ${at} has no bytes in it. ${NOTHING_WRITTEN}`);
   }
+  // How a sentence points at this file: its own name when the record carries one, its position when it does
+  // not. A position is not something a person can go and look at, and naming the file is the promise the
+  // import report makes, so the name is read before the bytes are judged rather than after.
+  const name = typeof record.name === "string" ? record.name : "a file";
+  const which = typeof record.name === "string" && record.name.trim() ? `"${record.name.trim()}"` : at;
   const bytes = decodedBytes(data);
   if (bytes === null) {
     throw new BackupError(
-      `That backup is damaged: the bytes of ${at} are not readable, so the file was cut short or written by something else. ${NOTHING_WRITTEN}`,
+      `That backup is damaged: the bytes of ${which} are not readable, so the file was cut short or written by something else. ${NOTHING_WRITTEN}`,
     );
   }
-  const name = typeof record.name === "string" ? record.name : "a file";
   if (bytes > MAX_ATTACHMENT_BYTES) {
     throw new BackupError(
       `That backup holds "${name}", which is ${(bytes / 1_048_576).toFixed(1)} MB, and a single file can be at most ${MAX_ATTACHMENT_BYTES / 1_048_576} MB. ${NOTHING_WRITTEN}`,

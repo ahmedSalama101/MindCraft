@@ -182,9 +182,15 @@ test.describe("backup", () => {
     for (const note of added) {
       expect(described, `the device gained "${note.title}", which the file did not describe`).toContain(note.content);
     }
-    // The records the file could not carry must not be on the device, and must not have been counted.
-    expect(after.notes.some((n) => n.title === "Bad id note")).toBe(false);
-    expect(after.notes.some((n) => n.content === "# no title\n")).toBe(false);
+    // A record with no usable id or no title keeps its text: it is repaired, not dropped, and the report
+    // says so. The unusable id itself must not be the one it lands under.
+    const repaired = after.notes.find((n) => n.title === "Bad id note");
+    expect(repaired, "a note with no usable id keeps its text under a fresh id").toBeTruthy();
+    expect(repaired?.id, "the id the file carried is not usable and must not be reused").not.toBe("not a valid id");
+    expect(after.notes.some((n) => n.content === "# no title\n"), "a note with no title keeps its text").toBe(true);
+    expect(report, `the report must say what it repaired: ${report}`).toMatch(/with no usable id/);
+    expect(report).toMatch(/with no title/);
+    expect(report).toMatch(/repaired so the notes could come in/);
     const ids = after.notes.map((n) => n.id);
     expect(new Set(ids).size, "one id must not exist twice").toBe(ids.length);
   });
