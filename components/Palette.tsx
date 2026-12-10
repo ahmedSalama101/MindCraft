@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Note } from "@/lib/notes";
 import { keyIntent, moveSelection, pageSelection, rankWithMatches, segments, type Match, type Range } from "@/lib/commands/palette";
+import { MOTION, useSurface } from "./motion";
 
 export type PaletteAction = {
   id: string;
@@ -92,6 +93,9 @@ export default function Palette({
   const input = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  /** Opening and leaving. Escape and a click on the scrim leave by the fade; a row that runs closes on the
+   *  spot, because its command is already opening what comes next. */
+  const { state, closing, close } = useSurface(onClose, MOTION.overlay);
   /** The input method's claim on the keyboard. A ref, not state: it changes between two keystrokes and
    *  nothing on screen depends on it, so a render per composition event would be wasted work. */
   const composing = useRef(false);
@@ -167,18 +171,21 @@ export default function Palette({
       setIdx(0);
       return;
     }
+    // A row that runs leaves without the fade, while Escape and the scrim still get one. The command it runs
+    // usually opens the next surface (a note, a dialog), and a palette that is still on screen leaving eats
+    // the next Cmd+K: the toggle sees a palette that is open, closes it again, and the shortcut does nothing.
     onClose();
     row.run?.();
   };
 
   /** One level back: out of a page to the list it came from, and out of the palette from the top. */
   const back = useCallback(() => {
-    if (!stack.length) { onClose(); return; }
+    if (!stack.length) { close(); return; }
     const leaving = stack[stack.length - 1];
     setStack((s) => s.slice(0, -1));
     setQ(leaving.query);
     setIdx(0);
-  }, [stack, onClose]);
+  }, [stack, close]);
 
   /** How many rows a Page Up or Page Down covers: as many as the list shows at this size, measured rather
    *  than assumed, because the same palette is a phone sheet and a desktop dialog. */
@@ -193,7 +200,7 @@ export default function Palette({
     // Escape from the capture surface closes the palette, which is what it has always done: the note it
     // would otherwise go back to is the one it was opened from, and there is nothing typed there to keep.
     if (mode === "capture") {
-      if (e.key === "Escape") { e.preventDefault(); onClose(); }
+      if (e.key === "Escape") { e.preventDefault(); close(); }
       else if (e.key === "Tab") e.preventDefault();
       return;
     }
@@ -208,7 +215,7 @@ export default function Palette({
     e.preventDefault();
     switch (intent.kind) {
       case "trap": return;
-      case "close": onClose(); return;
+      case "close": close(); return;
       case "back": back(); return;
       case "move": setIdx(moveSelection(at, intent.delta, rows.length)); return;
       case "page": setIdx(pageSelection(at, intent.delta, rows.length, perPage())); return;
@@ -220,17 +227,23 @@ export default function Palette({
   const saveCapture = () => {
     const t = text.trim();
     if (!t) return;
-    onClose();
+    close();
     onCapture(t);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/60 p-3 pt-[10vh]" onClick={onClose} role="presentation">
+    <div
+      className={`motion-scrim fixed inset-0 z-50 flex flex-col bg-black/60 p-3 pt-[10vh]${closing ? " motion-leaving" : ""}`}
+      data-state={state}
+      onClick={close}
+      role="presentation"
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        className="mx-auto w-full max-w-lg overflow-hidden rounded-xl border border-line bg-panel shadow-2xl"
+        data-state={state}
+        className="motion-dialog mx-auto w-full max-w-lg overflow-hidden rounded-xl border border-line bg-panel shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >

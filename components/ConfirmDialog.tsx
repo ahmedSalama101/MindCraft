@@ -11,6 +11,7 @@
  */
 import { useEffect, useRef } from "react";
 
+
 export type ConfirmRequest = {
   /** The question, as the dialog's heading and its accessible name. */
   title: string;
@@ -51,7 +52,7 @@ export function ConfirmDialog({ request, onAnswer }: { request: PendingConfirm |
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-[var(--gap-4)]"
+      className="motion-in fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-[var(--gap-4)]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onAnswer(false);
       }}
@@ -60,7 +61,7 @@ export function ConfirmDialog({ request, onAnswer }: { request: PendingConfirm |
         role="dialog"
         aria-modal="true"
         aria-label={request.title}
-        className="w-full max-w-md rounded-xl border border-line bg-panel p-[var(--gap-4)] shadow-[var(--shadow-island)]"
+        className="motion-pop w-full max-w-md rounded-xl border border-line bg-panel p-[var(--gap-4)] shadow-[var(--shadow-island)]"
       >
         <h2 className="text-base font-semibold" dir="auto">{request.title}</h2>
         {request.message && <p className="mt-2 whitespace-pre-line text-sm text-dim" dir="auto">{request.message}</p>}

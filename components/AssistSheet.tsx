@@ -35,7 +35,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
     setBusy("");
   };
 
-  const tools = <div className={inline ? "rounded-xl bg-panel p-3" : "safe-b max-h-[85dvh] w-full overflow-auto rounded-t-2xl bg-panel p-4 pb-[max(1rem,var(--safe-bottom))] md:max-w-lg md:rounded-2xl"} onClick={(e) => e.stopPropagation()}>
+  const tools = <div className={inline ? "rounded-xl bg-panel p-3" : "motion-rise safe-b max-h-[85dvh] w-full overflow-auto rounded-t-2xl bg-panel p-4 pb-[max(1rem,var(--safe-bottom))] md:max-w-lg md:rounded-2xl"} onClick={(e) => e.stopPropagation()}>
         {!inline && <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">AI for “{note.title}”</h3><button onClick={onClose} className="rounded-md px-3 py-1 text-xl text-dim">×</button></div>}
 
         {!summaries && !tasks && !showRelated && <p className="text-sm text-dim">Note actions are off. <button className="text-accent" onClick={onSetup}>Open AI settings</button></p>}
@@ -75,5 +75,8 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
           </div>
         ))}</>}
       </div>;
-  return inline ? tools : <div className="fixed inset-0 z-30 flex items-end bg-black/60 md:items-center md:justify-center" onClick={onClose}>{tools}</div>;
+  // Two layers, two speeds: the dimmed backdrop fades in while the sheet itself rises the short distance
+  // it needs to read as "arriving" rather than "already there". The inline form gets the rise alone,
+  // because it is part of the panel it sits in and there is no backdrop to fade.
+  return inline ? tools : <div className="motion-in fixed inset-0 z-30 flex items-end bg-black/60 md:items-center md:justify-center" onClick={onClose}>{tools}</div>;
 }

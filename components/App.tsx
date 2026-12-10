@@ -62,6 +62,7 @@ import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions,
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
+import { useEnter, useMotionReady } from "./motion";
 import NoteMenu, { type NoteMenuItem } from "./NoteMenu";
 
 /** The preview line under a row's title: the note's text with headings and fences stripped, cut to 96
@@ -279,6 +280,15 @@ function BookmarkRow({ note, onOpen }: { note: Note; onOpen: (id: string) => voi
   );
 }
 
+/** The sidebar's list column. It is a component of its own because its entrance is decided when it
+ *  mounts: `useEnter` answers "was this mounted before the app's first paint?", and the pane the app opens
+ *  on must not fade while the pane a tab switch brings in must. Keyed on the tab by the caller, so each
+ *  tab is a fresh mount. */
+function Pane({ children }: { children: React.ReactNode }) {
+  const enter = useEnter();
+  return <div className={`${enter} flex min-h-0 flex-1 flex-col`}>{children}</div>;
+}
+
 /** A temporary instrument, loaded only for a page opened with `?debug=1`: it prints what the phone does with
  *  a touch, because a desktop browser cannot answer that. Delete it with the bug that needed it. */
 const TapDebug = dynamic(() => import("./TapDebug"), { ssr: false });
@@ -292,6 +302,10 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState<Tab>("notes");
   const [aiSetup, setAiSetup] = useState(false);
+  // Motion starts one frame after the app's first paint, never before it: the first screen a person sees
+  // is simply there, and everything they open after it moves.
+  useMotionReady(ready);
+
   const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -1888,7 +1902,7 @@ export default function App() {
   const commit = (process.env.NEXT_PUBLIC_BUILD_COMMIT ?? "").slice(0, 7);
 
   const settingsPane = (
-    <div className="safe-t flex-1 overflow-auto px-5 pb-5 pt-[max(1.25rem,var(--safe-top))]">
+    <div className="motion-in safe-t flex-1 overflow-auto px-5 pb-5 pt-[max(1.25rem,var(--safe-top))]">
       <div className="-ms-2 mb-1 flex items-center gap-1">
         <BackButton onClick={() => setTab("notes")} />
         <h2 className="text-xl font-semibold">Settings</h2>
@@ -1987,7 +2001,7 @@ export default function App() {
         return (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setColourFor(null)} aria-hidden="true" />
-            <div role="dialog" aria-label={`Colour for ${n.title}`} className="fixed z-50 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]" style={{ left: colourFor.x, top: colourFor.y }}>
+            <div role="dialog" aria-label={`Colour for ${n.title}`} className="motion-pop fixed z-50 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]" style={{ left: colourFor.x, top: colourFor.y }}>
               <ColourPalette
                 hue={chosenHue(n, prefs.folderHues)}
                 clearLabel={n.folder ? "Use the folder's colour" : "No colour"}
@@ -2132,7 +2146,7 @@ export default function App() {
                   key={id}
                   onClick={() => { setTab(id); setOpen(false); }}
                   aria-current={tab === id ? "page" : undefined}
-                  className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1 text-xs ${tab === id ? "bg-panel font-medium text-ink" : "text-dim"}`}
+                  className={`seg-btn flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1 text-xs ${tab === id ? "bg-panel font-medium text-ink" : "text-dim"}`}
                 >
                   <span className="shrink-0">{icon}</span>
                   <span className="truncate">{label}</span>
@@ -2140,7 +2154,12 @@ export default function App() {
               ))}
             </div>
         </div>
-        {tab === "bookmarks" ? bookmarksPane : tab === "favourites" ? favouritesPane : <div className="flex min-h-0 flex-1 flex-col">{q ? resultsPane : <>{tagFilter ? filteredTree : tree()}{tagsPane}</>}</div>}
+        {/* Keyed on the tab, so switching Notes to Bookmarks to Favourites mounts a new pane and the fade
+            is the switch. Not keyed on the query: a fade per keystroke would be the app moving under the
+            person's hands. */}
+        <Pane key={tab}>
+          {tab === "bookmarks" ? bookmarksPane : tab === "favourites" ? favouritesPane : <>{q ? resultsPane : <>{tagFilter ? filteredTree : tree()}{tagsPane}</>}</>}
+        </Pane>
         <div className="mt-auto flex items-center justify-between border-t border-line px-[var(--gap-4)] py-[var(--gap-1)] text-xs text-dim">
           <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Trash ({trashed.length})</button>
           <button onClick={() => setTab("settings")} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Settings</button>
@@ -2174,7 +2193,7 @@ export default function App() {
             })} />
           } lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)} />
         ) : tab === "graph" ? (
-          <div className="flex h-full flex-col">
+          <div className="motion-in flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
               {/* The graph is a full screen like Settings and AI, so it leaves the way they do: the same Back
                   control, in the same place, going back to the notes. Before this the only way out was Escape

@@ -1314,7 +1314,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   ) : null;
 
   return (
-    <div className="relative flex h-full flex-col bg-panel">
+    // The note arriving. This element is keyed on the note id in App, so it mounts again on every note
+    // switch and this fade is the switch: 140ms of opacity over a surface that is already laid out, so
+    // the text is in its final place from the first frame and nothing a thumb aims at moves.
+    <div className="motion-in relative flex h-full flex-col bg-panel">
       {/* The header is the title and the meta line, and nothing else: every control lives on the island at
           the foot of the sheet, which is what made the note screen stop looking like the old one. */}
       <header className="safe-t flex items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-2)] pt-[max(var(--gap-5),var(--safe-top))] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0">
@@ -1381,7 +1384,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         // it used to push the note down and take the row the writing starts on (audit O2, O8). It draws over
         // the note instead, the way the app's other floating cards do.
         <div ref={panelWrap} className="relative z-30 h-0 shrink-0">
-          <div className="absolute inset-x-0 top-0 shadow-[var(--shadow-island)]">
+          <div className="motion-pop absolute inset-x-0 top-0 shadow-[var(--shadow-island)]">
             <PropertiesPanel
               content={note.content}
               headings={headings.from === note.content ? headings.rows : NO_HEADINGS}
@@ -1420,7 +1423,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         )}
         <div
           ref={readRef}
-          className="prose-md read-blocks min-h-0 flex-1 overflow-auto p-4 pb-[var(--island-clearance)] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
+          className="motion-in prose-md read-blocks min-h-0 flex-1 overflow-auto p-4 pb-[var(--island-clearance)] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
           onClick={(e) => {
             // A task box is the one click in a rendered note that writes to the note. The renderer put the
             // offset of the box's own marker on it (`data-task`), and the note is what changes: the box is
@@ -1458,7 +1461,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         // untouched and is still what every visitor without the flag gets.
         <>
         <div
-          className={`prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
+          className={`motion-in prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
           dir="auto"
         >
           <CodeMirrorSurface
