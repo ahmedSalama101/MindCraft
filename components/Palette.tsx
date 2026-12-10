@@ -93,8 +93,8 @@ export default function Palette({
   const input = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  /** Opening and leaving. Escape and a click on the scrim leave by the fade; a row that runs closes on the
-   *  spot, because its command is already opening what comes next. */
+  /** Opening and leaving. Escape, a click on the scrim and running a row all leave by the same door, so
+   *  the one close that waits for the fade is the only way out of the palette. */
   const { state, closing, close } = useSurface(onClose, MOTION.overlay);
   /** The input method's claim on the keyboard. A ref, not state: it changes between two keystrokes and
    *  nothing on screen depends on it, so a render per composition event would be wasted work. */
@@ -171,9 +171,9 @@ export default function Palette({
       setIdx(0);
       return;
     }
-    // A row that runs leaves without the fade, while Escape and the scrim still get one. The command it runs
-    // usually opens the next surface (a note, a dialog), and a palette that is still on screen leaving eats
-    // the next Cmd+K: the toggle sees a palette that is open, closes it again, and the shortcut does nothing.
+    // Choosing a row closes at once, not after the fade: the row's own work starts on this frame and the
+    // palette must not still be on screen, or the next shortcut would be toggling a surface that is
+    // already on its way out. The exit is for the dismissals that do nothing else - Escape and the scrim.
     onClose();
     row.run?.();
   };
@@ -227,7 +227,7 @@ export default function Palette({
   const saveCapture = () => {
     const t = text.trim();
     if (!t) return;
-    close();
+    onClose();
     onCapture(t);
   };
 
