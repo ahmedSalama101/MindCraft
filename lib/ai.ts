@@ -4,11 +4,17 @@ import { AI_KEY as AI_DOC_KEY, deleteDoc, readDoc, writeDoc } from "./store";
 export const ALLOWED_HOSTS: string[] = hosts;
 export const AI_FEATURES = {
   ask: "Ask your notes", draft: "Draft a note", summarize: "Summarize a note", tasks: "Make tasks", related: "Related notes",
+  selection: "Act on a selection",
 } as const;
 export type AIFeature = keyof typeof AI_FEATURES;
+/** The features that arrive switched off. Everything else is on unless the person turned it off; these are
+ *  the surfaces that act on text that is already written, and the rule for them is that nothing happens until
+ *  he asks for it. Adding a key here is what keeps a new one from switching itself on. */
+export const AI_OFF_BY_DEFAULT: AIFeature[] = ["selection"];
 export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; model: string; remember: boolean;
   features?: Partial<Record<AIFeature, boolean>>; togetherEndpoint?: string };
-export const featureOn = (cfg: AIConfig, key: AIFeature) => cfg.features?.[key] !== false;
+export const featureOn = (cfg: AIConfig, key: AIFeature) =>
+  AI_OFF_BY_DEFAULT.includes(key) ? cfg.features?.[key] === true : cfg.features?.[key] !== false;
 export type Msg = { role: "user" | "assistant"; content: string };
 
 export const AI_KEY = "mindcraft:ai:v1";

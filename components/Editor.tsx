@@ -17,6 +17,8 @@ import { toggleTaskAt } from "@/lib/tasks";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
 import AssistSheet from "./AssistSheet";
+import SelectionActions from "./SelectionActions";
+import { replaceSelection } from "@/lib/selection-actions";
 import { assistRefusal, seenOf, withAssistText, type AssistSeen } from "@/lib/assist";
 import { recordRevision } from "@/lib/revisions";
 import { formatDay } from "@/lib/dates";
@@ -1024,6 +1026,24 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     return onApplyEdit(note.id, seen, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
   };
 
+  /** Applies an AI result over the words that were selected, by the same route an assist edit takes: the note
+   *  has to be the one the person was looking at, a version is written first, and the write refuses if the note
+   *  moved underneath. The selection is replaced only where it still is; a range that no longer exists is
+   *  refused rather than written somewhere else. */
+  const applySelection = async (start: number, end: number, text: string) => {
+    const refusal = assistRefusal(note, seenOf(note));
+    if (refusal) return { ok: false as const, reason: refusal };
+    const next = replaceSelection(note.content, start, end, text);
+    if (next === null) return { ok: false as const, reason: "That selection is not in the note any more, so nothing was applied." };
+    const seen = seenOf(note);
+    try {
+      await recordRevision(note);
+    } catch {
+      return { ok: false as const, reason: "A version of this note could not be saved, so nothing was applied. Try again in a moment." };
+    }
+    return onApplyEdit(note.id, seen, (n) => ({ ...n, content: next }));
+  };
+
   // One export implementation, shared with the note menu in the sidebar.
   const download = () => downloadNote(note);
 
@@ -1479,6 +1499,15 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         </div>
         {slashStrip}
         {linkStrip}
+        {cmCaret.end > cmCaret.start && (
+          <SelectionActions
+            text={note.content.slice(cmCaret.start, cmCaret.end)}
+            cfg={cfg}
+            onSetup={onSetup}
+            onReplace={(text) => applySelection(cmCaret.start, cmCaret.end, text)}
+            onClose={() => setCmCaret({ start: cmCaret.start, end: cmCaret.start })}
+          />
+        )}
         </>
       )}
 
