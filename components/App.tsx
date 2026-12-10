@@ -1285,7 +1285,7 @@ export default function App() {
         id: "sort:" + sort.mode,
         label: sort.label,
         hint: sortBy === sort.mode ? "current" : undefined,
-        run: () => { setSortBy(sort.mode); writeListSort(sort.mode); },
+        run: () => { writeListSort(sort.mode); },
       })),
     },
     { id: "tplnew", label: "New template", hint: "Templates", run: newTemplate },
