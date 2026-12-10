@@ -5,7 +5,21 @@ Status: draft v0.1 (2026-12-04). The static app path is live. The server path is
 ## 1. Static PWA on GitHub Pages (live, preview and test host)
 
 - Build: `NEXT_PUBLIC_BASE_PATH=/MindCraft npm run build` produces `out/` and injects the CSP meta tag.
-- Publish: `out/` plus `.nojekyll` force-pushed to the `gh-pages` branch of `ahmedsalama101/MindCraft`.
+- Publish: `npm run publish:pages -- --push`. It runs `npm run predeploy:check` first and stops if that fails:
+  the check stages `out/` under `/MindCraft/` the way Pages serves it, requires `.nojekyll` in the publish tree,
+  and fetches the generated HTML and every JS and CSS asset it references over HTTP, failing on any non-200.
+  Only a tree that passes is copied to `gh-pages`. Without `--push` it stages and commits locally and stops.
+- Do not publish by hand. Both failures this path has had are invisible in the source and only show up in the
+  artifact: an export built without `NEXT_PUBLIC_BASE_PATH` (every asset 404s while the HTML answers 200), and a
+  publish tree missing `.nojekyll` (Pages runs Jekyll, drops `_next/`, every chunk 404s). `.nojekyll` is committed
+  at `public/.nojekyll` so the build carries it.
+- CI does not run this gate yet. To wire it in, add these two lines to `.github/workflows/ci.yml`, in the `web`
+  job, right after the build step that already sets `NEXT_PUBLIC_BASE_PATH: /MindCraft`:
+
+      - name: Pre-deploy check
+        run: npm run predeploy:check
+
+  They are not in the repo yet because the release token cannot push workflow files, so it is a hand edit.
 - URL: https://ahmedsalama101.github.io/MindCraft/
 - Cache: GitHub Pages serves HTML with a short cache; after a deploy a phone with the app open needs a reload to pick up the new build.
 - Rollback: force-push the previous `gh-pages` commit.

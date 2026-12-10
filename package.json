@@ -10,6 +10,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build && node scripts/csp.mjs",
+    "predeploy:check": "node scripts/predeploy-check.mjs",
+    "publish:pages": "node scripts/publish-pages.mjs",
     "start": "npx serve out",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
