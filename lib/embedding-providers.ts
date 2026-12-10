@@ -1,3 +1,5 @@
+import { aiProvider, type AIConfig } from "./ai";
+
 /** Fixed HTTPS destinations. No arbitrary URL, no redirects and no fallback to a different model. */
 export const EMBEDDING_PROVIDERS = {
   gemini: {
@@ -24,6 +26,12 @@ export const EMBEDDING_PROVIDERS = {
     privacy: "Mistral Studio's free mode may use inputs and outputs to train models unless you opt out. Pay-as-you-go customers can also opt out. Check your Mistral settings before sending private notes.",
     language: "Arabic retrieval is not verified. Choose Gemini, OpenAI, or OpenRouter for Arabic notes.",
   },
+  groq: {
+    label: "Groq", model: "nomic-embed-text-v1.5", dimensions: 768, batch: 8, minScore: 0.55,
+    endpoint: "https://api.groq.com/openai/v1/embeddings",
+    privacy: "Groq says it doesn't train on customer data. Check its data controls for retention.",
+    language: "Experimental: Groq's SDK names this model, but it is not listed in the public model catalog. Your account might not have access. Arabic isn't verified.",
+  },
   together: {
     label: "Together", model: "BAAI/bge-base-en-v1.5", dimensions: 768, batch: 8, minScore: 0.60,
     endpoint: "https://api-inference.together.ai/v1/embeddings",
@@ -37,6 +45,13 @@ export const embeddingProvider = (v: unknown): v is EmbeddingProvider =>
   typeof v === "string" && Object.hasOwn(EMBEDDING_PROVIDERS, v);
 export type EmbeddingConfig = { provider: EmbeddingProvider; apiKey: string; model: string };
 
+export function embeddingConfigOf(cfg: AIConfig): EmbeddingConfig | null {
+  const provider = aiProvider(cfg);
+  if (!embeddingProvider(provider) || !cfg.apiKey.trim()) return null;
+  const model = provider === "together" ? cfg.togetherEndpoint?.trim() ?? "" : EMBEDDING_PROVIDERS[provider].model;
+  return validModel(provider, model) ? { provider, model, apiKey: cfg.apiKey.trim() } : null;
+}
+
 export const validModel = (provider: EmbeddingProvider, model: string) => provider === "together"
   ? /^[a-z0-9][a-z0-9_-]{0,99}\/[a-z0-9][a-z0-9_-]{0,99}$/i.test(model)
   : model === EMBEDDING_PROVIDERS[provider].model;
@@ -46,6 +61,7 @@ export function embeddingInput(config: EmbeddingConfig, text: string, kind: "que
   if (config.provider === "gemini") return kind === "query"
     ? `task: question answering | query: ${text}` : `title: ${title || "none"} | text: ${text}`;
   if (kind === "query" && config.provider === "openrouter") return `Instruct: ${instruction}\nQuery: ${text}`;
+  if (config.provider === "groq") return `${kind === "query" ? "search_query" : "search_document"}: ${text}`;
   if (kind === "query" && config.provider === "together") return `Represent this sentence for searching relevant passages: ${text}`;
   return text;
 }
@@ -65,6 +81,7 @@ export async function embed(config: EmbeddingConfig, texts: string[], kind: "que
     model: `models/${model}`, content: { parts: [{ text }] }, outputDimensionality: spec.dimensions,
   })) } : {
     model, input,
+    ...(provider === "groq" ? { encoding_format: "float" } : {}),
     ...(provider === "openai" ? { dimensions: spec.dimensions, encoding_format: "float" } : {}),
     ...(provider === "openrouter" ? { encoding_format: "float", provider: { data_collection: "deny", only: ["deepinfra"], allow_fallbacks: false } } : {}),
   };
@@ -80,6 +97,7 @@ export async function embed(config: EmbeddingConfig, texts: string[], kind: "que
     });
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) throw new Error("The provider rejected the key or access to this model.");
+      if (response.status === 404 && provider === "groq") throw new Error("Groq didn't make this embedding model available for this key.");
       if (response.status === 429) throw new Error("The provider's rate limit was reached. Wait a bit, then resume.");
       if (response.status === 402) throw new Error("The provider says this request needs credits. Check your plan before resuming.");
       throw new Error(`The provider couldn't embed this text (${response.status}).`);

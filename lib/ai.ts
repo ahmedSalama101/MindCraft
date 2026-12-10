@@ -2,16 +2,48 @@ export type Provider = "openai" | "gemini";
 import hosts from "./allowed-hosts.json";
 import { AI_KEY as AI_DOC_KEY, deleteDoc, readDoc, writeDoc } from "./store";
 export const ALLOWED_HOSTS: string[] = hosts;
-export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; model: string; remember: boolean };
+export const AI_FEATURES = {
+  ask: "Ask your notes", draft: "Draft a note", summarize: "Summarize a note", tasks: "Make tasks", related: "Related notes",
+} as const;
+export type AIFeature = keyof typeof AI_FEATURES;
+export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; model: string; remember: boolean;
+  features?: Partial<Record<AIFeature, boolean>>; togetherEndpoint?: string };
+export const featureOn = (cfg: AIConfig, key: AIFeature) => cfg.features?.[key] !== false;
 export type Msg = { role: "user" | "assistant"; content: string };
 
 export const AI_KEY = "mindcraft:ai:v1";
+const AI_FEATURE_DOC = "ai:features";
 /** Keys used by releases before the rename. Read once so an existing key is not lost. */
 export const LEGACY_AI_KEYS = ["mdcraft:ai:v1"];
 export const DEFAULTS: Record<Provider, { baseUrl: string; model: string; label: string }> = {
   openai: { baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", label: "OpenAI-compatible" },
   gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-3.5-flash-lite", label: "Google Gemini" },
 };
+
+/** `provider` in the old record meant request format, not who actually receives the text. Keep that
+ * record readable and use the HTTPS hostname as the shared provider identity. */
+export const AI_PROVIDERS = {
+  gemini: { label: "Google Gemini", baseUrl: DEFAULTS.gemini.baseUrl, model: DEFAULTS.gemini.model },
+  openai: { label: "OpenAI", baseUrl: DEFAULTS.openai.baseUrl, model: DEFAULTS.openai.model },
+  openrouter: { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "", privacy: "OpenRouter routes to third-party model hosts. Chat follows your OpenRouter routing, logging and training settings; settings for free and paid models may differ. The embedding route excludes hosts that train on inputs." },
+  groq: { label: "Groq", baseUrl: "https://api.groq.com/openai/v1", model: "", privacy: "Groq says it does not use customer data to train its models. Its retention and account controls may differ by feature." },
+  mistral: { label: "Mistral", baseUrl: "https://api.mistral.ai/v1", model: "" },
+  together: { label: "Together", baseUrl: "https://api.together.xyz/v1", model: "" },
+  deepseek: { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "", privacy: "DeepSeek receives the prompts and note text you send to chat. Review its API terms before sending personal or confidential content. No embedding model is documented." },
+} as const;
+export type AIProvider = keyof typeof AI_PROVIDERS;
+export function aiProvider(cfg: AIConfig): AIProvider | undefined {
+  try {
+    const url = new URL(cfg.baseUrl);
+    if (url.protocol !== "https:" || url.username || url.password || url.port || url.search || url.hash) return;
+    if (url.hostname === "api-inference.together.ai" && cfg.provider === "openai") return "together";
+    return (Object.keys(AI_PROVIDERS) as AIProvider[]).find((p) => new URL(AI_PROVIDERS[p].baseUrl).hostname === url.hostname && (p === "gemini") === (cfg.provider === "gemini"));
+  } catch { /* Invalid old or draft URL; never send against it. */ }
+}
+export function chooseAIProvider(cfg: AIConfig, p: AIProvider): AIConfig {
+  return { ...cfg, provider: p === "gemini" ? "gemini" : "openai", baseUrl: AI_PROVIDERS[p].baseUrl, model: AI_PROVIDERS[p].model,
+    apiKey: aiProvider(cfg) === p ? cfg.apiKey : "" };
+}
 
 /** Gemini models Google has retired, mapped to the replacement named in its deprecation notices
  *  (ai.google.dev/gemini-api/docs/models). A saved config pointing at one is moved forward on load,
@@ -36,36 +68,47 @@ function parseConfig(raw: unknown, remembered: boolean): AIConfig {
   const provider: Provider = j.provider === "openai" ? "openai" : "gemini";
   const str = (v: unknown, d: string) => (typeof v === "string" ? v.slice(0, 300) : d);
   const model = str(j.model, base.model);
-  return { provider, apiKey: str(j.apiKey, ""), baseUrl: str(j.baseUrl, DEFAULTS[provider].baseUrl), model: provider === "gemini" ? currentModel(model) : model, remember: remembered };
+  const features: AIConfig["features"] = {};
+  if (j.features && typeof j.features === "object") {
+    const raw = j.features as Record<string, unknown>;
+    for (const k of Object.keys(AI_FEATURES) as AIFeature[]) if (typeof raw[k] === "boolean") features[k] = raw[k];
+  }
+  return { features, togetherEndpoint: str(j.togetherEndpoint, ""), provider, apiKey: str(j.apiKey, ""), baseUrl: str(j.baseUrl, DEFAULTS[provider].baseUrl), model: provider === "gemini" ? currentModel(model) : model, remember: remembered };
 }
 
 /** A key kept for this session only lives in sessionStorage; a remembered key lives in IndexedDB
  *  with the notes. Session storage is checked first because that is the more recent choice. */
 export async function loadConfig(): Promise<AIConfig> {
+  const featureSettings = readDoc<AIConfig["features"]>(AI_FEATURE_DOC).catch(() => null);
+  const withFeatures = async (config: AIConfig) => ({ ...config, features: (await featureSettings) ?? config.features });
   for (const key of [AI_KEY, ...LEGACY_AI_KEYS]) {
     try {
       const raw = sessionStorage.getItem(key);
-      if (raw) return parseConfig(JSON.parse(raw), false);
+      if (raw) return withFeatures(parseConfig(JSON.parse(raw), false));
     } catch {
       /* blocked or unreadable: fall through */
     }
   }
   try {
     const stored = await readDoc<unknown>(AI_DOC_KEY);
-    if (stored) return parseConfig(stored, true);
+    if (stored) return withFeatures(parseConfig(stored, true));
   } catch {
     /* storage unavailable: no saved key */
   }
-  return emptyConfig();
+  return withFeatures(emptyConfig());
 }
 
 /** Throws when the device refuses the write, so the settings screen can say the key was not saved. */
+export async function saveAIFeatures(features: AIConfig["features"]): Promise<void> {
+  await writeDoc(AI_FEATURE_DOC, features ?? {});
+}
+
 export async function saveConfig(c: AIConfig): Promise<void> {
-  const data = { provider: c.provider, apiKey: c.apiKey, baseUrl: c.baseUrl, model: c.model };
+  const data = { provider: c.provider, apiKey: c.apiKey, baseUrl: c.baseUrl, model: c.model, features: c.features, togetherEndpoint: c.togetherEndpoint };
   if (c.remember) {
     await writeDoc(AI_DOC_KEY, data);
     try {
-      sessionStorage.removeItem(AI_KEY);
+      for (const key of [AI_KEY, ...LEGACY_AI_KEYS]) sessionStorage.removeItem(key);
     } catch {
       /* nothing to clear */
     }
@@ -117,7 +160,8 @@ export async function complete(cfg: AIConfig, system: string, messages: Msg[], s
   let u: URL;
   try { u = new URL(cfg.baseUrl.trim()); } catch { throw new AIError("The base URL is not valid."); }
   if (u.protocol !== "https:") throw new AIError("Only https:// endpoints are allowed, so your key is never sent in plain text.");
-  if (!ALLOWED_HOSTS.includes(u.hostname)) throw new AIError(`${u.hostname} is not on the allowed list. Allowed: ${ALLOWED_HOSTS.join(", ")}. The app's security policy blocks other hosts so a bug can never send your key somewhere else.`);
+  if (!cfg.model.trim()) throw new AIError("Choose a chat model in AI settings first.");
+  if (!aiProvider(cfg) || !ALLOWED_HOSTS.includes(u.hostname)) throw new AIError(`${u.hostname} is not on the allowed list. Allowed: ${ALLOWED_HOSTS.join(", ")}. The app's security policy blocks other hosts so a bug can never send your key somewhere else.`);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 90_000);
   signal?.addEventListener("abort", () => ctl.abort());
@@ -126,7 +170,7 @@ export async function complete(cfg: AIConfig, system: string, messages: Msg[], s
     const base = cfg.baseUrl.trim().replace(/\/+$/, "");
     if (cfg.provider === "gemini") {
       res = await fetch(`${base}/models/${encodeURIComponent(cfg.model.trim())}:generateContent`, {
-        method: "POST", signal: ctl.signal,
+        method: "POST", signal: ctl.signal, redirect: "error", credentials: "omit",
         headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.apiKey.trim() },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
@@ -140,7 +184,7 @@ export async function complete(cfg: AIConfig, system: string, messages: Msg[], s
       return text.trim();
     }
     res = await fetch(`${base}/chat/completions`, {
-      method: "POST", signal: ctl.signal,
+      method: "POST", signal: ctl.signal, redirect: "error", credentials: "omit",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey.trim()}` },
       body: JSON.stringify({ model: cfg.model.trim(), messages: [{ role: "system", content: system }, ...messages] }),
     });

@@ -3,8 +3,6 @@ import type { EmbeddingConfig, EmbeddingProvider } from "./embedding-providers";
 
 export type SemanticMeta = {
   space: string; id: ""; generation: string; approval: string; indexed?: true; provider: EmbeddingProvider; model: string;
-  /** Only present when explicitly remembered. Not part of workspace export/backup. */
-  apiKey?: string;
 };
 export type SemanticVector = { start: number; end: number; headings: string[]; vector: Int8Array; norm: number };
 export type SemanticNote = {
@@ -57,7 +55,7 @@ function writeSemantic(change: (store: IDBObjectStore, tx: IDBTransaction) => vo
 const spaceRange = (space: string) => IDBKeyRange.bound([space], [space, []], true, true);
 
 /** Change config atomically. `expected` guards against overwriting another tab's opt-out or change. */
-export async function approveSemantic(space: string, config: EmbeddingConfig, remember: boolean, expected: string | null) {
+export async function approveSemantic(space: string, config: EmbeddingConfig, expected: string | null) {
   let next: SemanticMeta;
   await writeSemantic((store, tx) => {
     const req = store.get([space, ""]);
@@ -66,7 +64,7 @@ export async function approveSemantic(space: string, config: EmbeddingConfig, re
       if ((before?.approval ?? null) !== expected) { tx.abort(); return; }
       const sameModel = before?.provider === config.provider && before.model === config.model;
       next = { space, id: "", generation: sameModel ? before.generation : crypto.randomUUID(),
-        approval: crypto.randomUUID(), ...(sameModel && before.indexed ? { indexed: true } : {}), provider: config.provider, model: config.model, ...(remember ? { apiKey: config.apiKey } : {}) };
+        approval: crypto.randomUUID(), ...(sameModel && before.indexed ? { indexed: true } : {}), provider: config.provider, model: config.model };
       if (!sameModel) store.delete(spaceRange(space));
       store.put(next);
     };

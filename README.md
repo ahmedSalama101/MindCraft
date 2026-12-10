@@ -34,7 +34,7 @@ The two addresses are two separate apps with two separate sets of data. Notes ar
 
 ## Privacy of the AI features
 
-There is no MindCraft server. Your API key is stored only in this browser (IndexedDB when you keep it, sessionStorage when you uncheck "Remember the key on this device") and goes only to the provider you choose. Requests to any host outside the allowlist in `lib/allowed-hosts.json` are refused before the key is sent. Notes leave your device only when you ask a question or run an action, and only the notes picked by the local search (up to 6, trimmed) or the note you are working on. The answer shows which notes were sent.
+There is no MindCraft server. Your API key is stored only in this browser (IndexedDB when you keep it, sessionStorage when you uncheck "Remember the key on this device") and goes only to the provider you choose. Requests to any host outside the allowlist in `lib/allowed-hosts.json` are refused before the key is sent. AI → Setup has one provider and API key. Chat sends only the notes picked by retrieval (up to 6, trimmed), the source notes you select, or the note you act on. The answer shows which notes were sent. [Semantic search](docs/SEMANTIC_SEARCH.md) is off by default and has a separate confirmation for each space's index: the preview names the provider and estimates what leaves the device. Typing in search stays local; after opt-in, a submitted query can use the embedding provider when word matches are weak.
 
 ## Security
 

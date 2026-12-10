@@ -33,7 +33,7 @@ import {
 import { folderColor, resolveFolderHue } from "@/lib/folders";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, NOTE_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
-import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
+import { AssistSeen, EditConflict, assistRefusal, editIfUnchanged, withAssistText } from "@/lib/assist";
 import { linkTargets, renameLinks } from "@/lib/links";
 import { duplicateNote } from "@/lib/commands/note-commands";
 import { downloadNote } from "@/lib/export-note";
@@ -291,6 +291,7 @@ export default function App() {
   const [folders, setFolders] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState<Tab>("notes");
+  const [aiSetup, setAiSetup] = useState(false);
   const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -993,7 +994,7 @@ export default function App() {
   };
 
   const results = useMemo(() => runSearch(live, q).slice(0, 50), [q, live]);
-  const semantic = useSemantic(ready && !loadFailed ? spaceId.current : "", live, tab === "settings");
+  const semantic = useSemantic(ready && !loadFailed ? spaceId.current : "", live, tab === "ai", cfg);
   const semanticQuery = useRef<AbortController | null>(null);
   const [semanticResults, setSemanticResults] = useState<{ query: string; approval: string | undefined; hits: SemanticHit[]; status: string } | null>(null);
   useEffect(() => () => { semanticQuery.current?.abort(); }, [semantic.lookup]);
@@ -1337,7 +1338,7 @@ export default function App() {
     ...templates.map((t) => ({ id: "tpl:" + t.id, label: "New note from template: " + t.title, hint: "template", run: () => fromTemplate(t) })),
     { id: "search", label: "Search notes", run: () => { setTab("notes"); setOpen(false); document.getElementById("note-search")?.focus(); } },
     { id: "graph", label: "Open graph", run: () => { setTab("graph"); setOpen(false); } },
-    { id: "ai", label: "Open AI", run: () => { setTab("ai"); setOpen(false); } },
+    { id: "ai", label: "Open AI", run: () => { setAiSetup(false); setTab("ai"); setOpen(false); } },
     { id: "more", label: "Settings, backup and import", run: () => { setTab("settings"); setOpen(false); } },
     { id: "export", label: "Export backup (.json)", run: exportAll },
     { id: "import", label: "Import backup or .md file", run: () => fileRef.current?.click() },
@@ -1920,10 +1921,6 @@ export default function App() {
         <button onClick={resetPreferences} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Reset preferences</button>
       </div>
 
-      <SemanticSettings key={spaceId.current} semantic={semantic} spaceName={spaceName} confirm={(message) => ask({
-        title: "Build the semantic index?", message, confirmLabel: "Send and build", focusCancel: true,
-      })} />
-
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Backup</h3>
       <div className="mb-3 space-y-3">
         <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
@@ -2042,7 +2039,7 @@ export default function App() {
           <div className="flex shrink-0 items-center gap-[var(--gap-2)]">
           {/* The mark breathes and its aura breathes with it: one 3.6s cycle, transform and opacity only.
               The button clips the aura, so the glow lives inside the disc instead of bleeding onto the sheet. */}
-          <button onClick={() => setTab("ai")} aria-label="AI" aria-current={tab === "ai" ? "page" : undefined} className={`relative flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center overflow-hidden rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "ai" ? "bg-[rgb(var(--accent)/0.12)]" : "bg-[rgb(var(--sunken))]"}`}>
+          <button onClick={() => { setAiSetup(false); setTab("ai"); }} aria-label="AI" aria-current={tab === "ai" ? "page" : undefined} className={`relative flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center overflow-hidden rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "ai" ? "bg-[rgb(var(--accent)/0.12)]" : "bg-[rgb(var(--sunken))]"}`}>
             <span className="ai-aura" aria-hidden="true" />
             <span className="ai-breathe flex items-center justify-center"><AIMark size={22} animate={false} /></span>
           </button>
@@ -2154,7 +2151,17 @@ export default function App() {
           />
         )}
         {tab === "ai" ? (
-          <AIPanel key={spaceId.current} lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)} />
+          <AIPanel key={`${spaceId.current}:${aiSetup}`} space={spaceId.current}
+          onInsert={async (note, text, where, seen) => {
+            const refusal = assistRefusal(note, seen);
+            if (refusal) return { ok: false, reason: refusal };
+            try { await recordRevision(note); } catch { return { ok: false, reason: "A version of the note could not be saved, so nothing was applied." }; }
+            return applyEdit(note.id, seen, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
+          }} onLink={(note, title) => patch(note.id, { content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${title}]]\n` })} openSetup={aiSetup} indexing={!!semantic.progress} semanticSettings={
+            <SemanticSettings semantic={semantic} cfg={cfg} spaceName={spaceName} confirm={(message) => ask({
+              title: "Build the semantic index?", message, confirmLabel: "Send and build", focusCancel: true,
+            })} />
+          } lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)} />
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
@@ -2205,7 +2212,7 @@ export default function App() {
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}
             onToggleFavourite={() => { const out = session.run(toggleFavourite({ noteId: active.id, at: Date.now() })); if (!out.ok) setToast(out.reason); }}
-            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onConfirm={ask} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
+            cfg={cfg} onSetup={() => { setAiSetup(true); setTab("ai"); }} onOpenTitle={openTitle} onOpen={openNote} onConfirm={ask} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}

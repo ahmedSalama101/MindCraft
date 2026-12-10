@@ -16,7 +16,7 @@ afterEach(async () => { vi.unstubAllGlobals(); await clearSemantic(); });
 async function build(space: string, notes: Note[], signal = new AbortController().signal, progress = vi.fn()) {
   const before = await readSemantic(space);
   const plan = planIndex(notes, before, config);
-  const meta = await approveSemantic(space, config, false, before.meta?.approval ?? null);
+  const meta = await approveSemantic(space, config, before.meta?.approval ?? null);
   await buildSemantic({ plan, before, meta, config, signal, current: () => true, progress });
   return plan;
 }
@@ -38,7 +38,7 @@ describe("explicit semantic indexing", () => {
     const trash = { ...note("c", "trashed text"), deletedAt: 1 };
     await build("work", [n, b, trash]);
     const saved = await readSemantic("work");
-    expect(saved.meta?.apiKey).toBeUndefined();
+    expect(saved.meta).not.toHaveProperty("apiKey");
     expect(Object.prototype.toString.call(saved.notes.get("a")?.chunks[0].vector)).toBe("[object Int8Array]");
     expect(saved.notes.has("c")).toBe(false);
     expect((await readSemantic("home")).meta).toBeNull();

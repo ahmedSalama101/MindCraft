@@ -1,17 +1,17 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EMBEDDING_PROVIDERS, embeddingProvider, validModel, type EmbeddingConfig } from "@/lib/embedding-providers";
+import { EMBEDDING_PROVIDERS, embeddingConfigOf } from "@/lib/embedding-providers";
 import { blankSemantic, clearSemantic, approveSemantic, readSemantic, readSemanticMeta, type SemanticSnapshot } from "@/lib/semantic-store";
 import { planIndex, buildSemantic, lookupSemantic, semanticStatus, signatureOf, type LookupSemantic } from "@/lib/semantic";
+import type { AIConfig } from "@/lib/ai";
 import type { Note } from "@/lib/notes";
 
 export type SemanticBuild = { done: number; total: number };
 type ConfirmBuild = (message: string) => Promise<boolean>;
 const updates = "mindcraft:semantic-index";
 
-export function useSemantic(space: string, notes: Note[], showSettings: boolean) {
+export function useSemantic(space: string, notes: Note[], showSettings: boolean, cfg: AIConfig) {
   const [stored, setStored] = useState<{ space: string; data: SemanticSnapshot; failed?: boolean } | null>(null);
-  const [session, setSession] = useState<{ space: string; approval: string; apiKey: string } | null>(null);
   const [run, setRun] = useState<{ space: string; progress: SemanticBuild } | null>(null);
   const [feedback, setFeedback] = useState<{ space: string; text: string } | null>(null);
   const [epoch, setEpoch] = useState(0);
@@ -47,16 +47,14 @@ export function useSemantic(space: string, notes: Note[], showSettings: boolean)
   }, [space, showSettings, epoch]);
   const data = stored?.space === space ? stored.data : null;
   const meta = data?.meta;
-  const config = useMemo(() => {
-    if (!meta || !embeddingProvider(meta.provider) || !validModel(meta.provider, meta.model)) return null;
-    const key = session?.space === space && session.approval === meta.approval ? session.apiKey : meta.apiKey;
-    return key ? { provider: meta.provider, model: meta.model, apiKey: key } : null;
-  }, [meta, session, space]);
+  const draft = useMemo(() => embeddingConfigOf(cfg), [cfg]);
+  const config = meta && draft?.provider === meta.provider && draft.model === meta.model ? draft : null;
+  useEffect(() => () => { build.current?.abort(); }, [draft]);
   const counts = useMemo(() => showSettings && data?.meta ? semanticStatus(data, notes) : { complete: 0, pending: 0, chunks: 0 }, [data, notes, showSettings]);
   const say = (text: string) => { if (active.current.space === space) setFeedback({ space, text }); };
 
-  async function buildIndex(draft: EmbeddingConfig, remember: boolean, confirm: ConfirmBuild) {
-    if (!space || !data || build.current || !draft.apiKey.trim() || !validModel(draft.provider, draft.model)) return;
+  async function buildIndex(confirm: ConfirmBuild) {
+    if (!space || !data || build.current || !draft) return;
     const ctl = new AbortController();
     build.current = ctl;
     const provider = EMBEDDING_PROVIDERS[draft.provider];
@@ -75,8 +73,7 @@ export function useSemantic(space: string, notes: Note[], showSettings: boolean)
       const yes = await confirm(`Send ${count} ${count === 1 ? "note" : "notes"}, ~${tokens} tokens, to ${provider.label}. After this, searches you submit with Enter and questions you ask in AI can also send the query to ${provider.label} when word matches aren't enough. Edits don't upload on their own.${replacing ? " This replaces this space's old semantic index." : ""}\n\n${provider.privacy}`);
       if (!yes || ctl.signal.aborted || !isHere()) return;
       if (!plan.pending.every(({ note }) => current(note))) throw new Error("The notes changed. Review the new estimate to build the index.");
-      const approved = await approveSemantic(space, draft, remember, before.meta?.approval ?? null);
-      setSession(remember ? null : { space, approval: approved.approval, apiKey: draft.apiKey });
+      const approved = await approveSemantic(space, draft, before.meta?.approval ?? null);
       if (isHere()) setStored({ space, data: { meta: approved, notes: before.meta?.generation === approved.generation ? before.notes : new Map() } });
       channel.current?.postMessage({ space, stop: true });
       ctl.signal.throwIfAborted();
@@ -105,9 +102,8 @@ export function useSemantic(space: string, notes: Note[], showSettings: boolean)
     try {
       await clearSemantic(space);
       if (active.current.space === space) {
-        setSession(null);
         setStored({ space, data: blankSemantic() });
-        say("Semantic search is off. Its local index and saved key were removed.");
+        say("Semantic search is off. Its local index was removed. Your shared AI key is unchanged.");
         channel.current?.postMessage({ space, stop: true });
       }
     } catch { say("Couldn't remove the semantic index from this device."); }
@@ -132,7 +128,7 @@ export function useSemantic(space: string, notes: Note[], showSettings: boolean)
     buildIndex, disable, cancel: () => build.current?.abort(),
     loaded: !!data, failed: stored?.space === space && !!stored.failed,
     progress: run?.space === space ? run.progress : null, message: feedback?.space === space ? feedback.text : "",
-    config, meta, counts, lookup: config && meta?.indexed && !run ? lookup : undefined,
+    draft, config, meta, counts, lookup: config && meta?.indexed && !run ? lookup : undefined,
   };
 }
 
