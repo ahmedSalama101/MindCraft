@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Note } from "@/lib/notes";
+import { isBookmark } from "@/lib/favourites";
 import { noteColor } from "@/lib/note-colour";
 import {
   GRAPH_DEFAULTS,
@@ -17,6 +18,23 @@ import {
   stepSimulation,
   zoomAt,
 } from "@/lib/graph";
+
+/** A node's radius: the bigger a note's degree, the bigger its dot. */
+const nodeRadius = (deg: number) => 6 + Math.min(8, deg * 1.5);
+/** A bookmark's half-width. Slightly under the radius so the square reads as the same weight as the dot. */
+const squareHalf = (deg: number) => nodeRadius(deg) * 0.9;
+
+/** A rounded square as a path segment. Drawn by hand rather than with `roundRect`, which older Safari
+ *  does not have, and a missing call would blank every bookmark in the graph. */
+function squarePath(ctx: CanvasRenderingContext2D, x: number, y: number, half: number, radius: number) {
+  const r = Math.min(radius, half);
+  ctx.moveTo(x - half + r, y - half);
+  ctx.arcTo(x + half, y - half, x + half, y + half, r);
+  ctx.arcTo(x + half, y + half, x - half, y + half, r);
+  ctx.arcTo(x - half, y + half, x - half, y - half, r);
+  ctx.arcTo(x - half, y - half, x + half, y - half, r);
+  ctx.closePath();
+}
 
 /** The graph view.
  *
@@ -157,22 +175,32 @@ export default function Graph({
       // marked with a ring instead, so "which note am I in" never has to compete with "which folder".
       const noteOf = new Map(notes.map((n) => [n.id, n]));
       const groups = new Map<string, GraphNode[]>();
+      // A bookmark is a rounded square, not a dot: the shape says "this one is a link" before the label is
+      // read, and it keeps the same colour rule, so a folder's bookmarks still take the folder's hue.
+      const squares = new Map<string, GraphNode[]>();
       for (const n of nodes) {
         const note = noteOf.get(n.id);
         // One reader for the colour (lib/note-colour.ts): the note's own, else its folder's, else the
         // graph's own shading. The dot on the row and the tab on the open note ask the same function.
         const colour = (note ? noteColor(note, folderHues) : null) ?? (n.deg ? c.node : c.leaf);
-        const bucket = groups.get(colour);
-        if (bucket) bucket.push(n); else groups.set(colour, [n]);
+        const into = note && isBookmark(note) ? squares : groups;
+        const bucket = into.get(colour);
+        if (bucket) bucket.push(n); else into.set(colour, [n]);
       }
       for (const [colour, group] of groups) {
         ctx.fillStyle = colour;
         ctx.beginPath();
         for (const n of group) {
-          const r = 6 + Math.min(8, n.deg * 1.5);
+          const r = nodeRadius(n.deg);
           ctx.moveTo(n.x + r, n.y);
           ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
         }
+        ctx.fill();
+      }
+      for (const [colour, group] of squares) {
+        ctx.fillStyle = colour;
+        ctx.beginPath();
+        for (const n of group) squarePath(ctx, n.x, n.y, squareHalf(n.deg), 3);
         ctx.fill();
       }
       const openNode = nodes.find((n) => n.id === active);
@@ -184,7 +212,12 @@ export default function Graph({
         ctx.strokeStyle = c.active;
         ctx.lineWidth = 1.5 / v.zoom;
         ctx.beginPath();
-        ctx.arc(openNode.x, openNode.y, 6 + Math.min(8, openNode.deg * 1.5) + 0.9 / v.zoom, 0, Math.PI * 2);
+        const openNote = noteOf.get(openNode.id);
+        if (openNote && isBookmark(openNote)) {
+          squarePath(ctx, openNode.x, openNode.y, squareHalf(openNode.deg) + 0.9 / v.zoom, 3);
+        } else {
+          ctx.arc(openNode.x, openNode.y, nodeRadius(openNode.deg) + 0.9 / v.zoom, 0, Math.PI * 2);
+        }
         ctx.stroke();
         ctx.lineWidth = 1;
       }
@@ -203,7 +236,7 @@ export default function Graph({
       for (const n of nodes) {
         if (v.zoom < 0.45 && nodes.length > 150 && n.id !== active) continue;
         if (!labelled.has(n.id) && n.id !== active) continue;
-        const r = 6 + Math.min(8, n.deg * 1.5);
+        const r = nodeRadius(n.deg);
         const text = n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title;
         const ty = n.y + r + 13 / v.zoom;
         ctx.strokeText(text, n.x, ty);
