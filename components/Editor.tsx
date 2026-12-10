@@ -8,6 +8,7 @@ import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
 import { blocksOf, UNSPLIT } from "@/lib/blocks";
 import { isFavourite } from "@/lib/favourites";
+import type { Confirm } from "./ConfirmDialog";
 import { restep, SPACE, type Split } from "@/lib/block-edit";
 import { caretPointFrom } from "@/lib/caret-point";
 import { unitAt, unitsOf, unwrapItem, type Unit } from "@/lib/live";
@@ -73,6 +74,8 @@ type Props = {
   /** The star's call: it flips whether this note is a favourite. Read mode only, because the writing row's
    *  slots are the writing tools plus Undo and the star was asked for on the reading row. */
   onToggleFavourite?: () => void;
+  /** The app's own confirmation, so a client that suppresses native dialogs still gets an answer. */
+  onConfirm?: Confirm;
   /** Opens the version history panel on mount, for the note menu's "Version history" action. */
   openHistory?: boolean;
   /** The body element itself, for the window key handler: undo is the app's inside this one field and the
@@ -279,7 +282,7 @@ const ONSTATE = "bg-[rgb(var(--sunken))] text-ink";
 const MENUITEM = "block w-full rounded px-2 py-2 text-start text-sm active:bg-line";
 const MENUDIV = "my-1 h-px bg-line";
 
-export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onToggleFavourite, onReplaceAcross, onRun, onUndo, openHistory, bodyRef, mode: modeProp, onMode }: Props) {
+export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onToggleFavourite, onConfirm, onReplaceAcross, onRun, onUndo, openHistory, bodyRef, mode: modeProp, onMode }: Props) {
   /** Which surface this editor starts on. `initialMode` says one thing: a heading link asked for this note to
    *  be read, so it opens for reading. Everything else is the stored mode, and live when nothing is stored -
    *  the "edit" App passes for a new note is not a mode choice and does not decide the surface. */
@@ -1618,7 +1621,17 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                     {folders.map((f) => <option key={f} value={f}>{f}</option>)}
                   </select>
                   <div className={MENUDIV} />
-                  <button onClick={() => { if (confirm(`Move "${note.title}" to Trash? You can restore it from the trash.`)) onDelete(); }} className={`${MENUITEM} text-red-400`}>Move to Trash</button>
+                  <button onClick={async () => {
+                    // The menu closes first: a question over an open menu reads as two things at once.
+                    setMenu(false);
+                    const yes = await (onConfirm ?? (async () => true))({
+                      title: "Move to Trash?",
+                      message: `“${note.title}” moves to the trash. You can restore it from there.`,
+                      confirmLabel: "Move to Trash",
+                      destructive: true,
+                    });
+                    if (yes) onDelete();
+                  }} className={`${MENUITEM} text-red-400`}>Move to Trash</button>
                 </div>
               )}
             </div>

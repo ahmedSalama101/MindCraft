@@ -46,11 +46,14 @@ export function emptyTrash(notes: Note[]): Note[] {
 
 /** The two questions that guard emptying the trash, kept here so the flow itself is testable: both must
  *  be answered yes, and a single yes removes nothing. */
-export function confirmEmptyTrash(count: number, ask: (question: string) => boolean): boolean {
+export async function confirmEmptyTrash(
+  count: number,
+  ask: (question: string) => boolean | Promise<boolean>,
+): Promise<boolean> {
   if (count <= 0) return false;
   const first = `Delete ${count} note${count === 1 ? "" : "s"} permanently? Their content and their version history cannot be recovered.`;
-  if (!ask(first)) return false;
-  return ask("This cannot be undone. Empty the trash now?");
+  if (!(await ask(first))) return false;
+  return await ask("This cannot be undone. Empty the trash now?");
 }
 
 export const isTrashed = (n: Note) => n.deletedAt !== undefined;

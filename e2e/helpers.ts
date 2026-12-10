@@ -345,6 +345,14 @@ export async function reloadApp(page: Page): Promise<void> {
 }
 
 /** The list's + control. It opens a menu now; the note itself is one item inside it. */
+/** Answer the app's own confirmation dialog by its button label. Native window.confirm is gone from the
+ *  flows that use this, so a spec that only clicks the action would wait forever on a question it never saw. */
+export async function answerConfirm(page: Page, label = "Continue"): Promise<void> {
+  const dialog = page.getByRole("dialog").last();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: label, exact: true }).click();
+}
+
 export function newNoteButton(page: Page): Locator {
   return page.getByRole("button", { name: "New", exact: true });
 }

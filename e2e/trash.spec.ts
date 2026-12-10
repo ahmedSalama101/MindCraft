@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, noteRow, openApp, openEditorMenu, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForDialogs, waitForWorkspace, expectBodyText, expectBodyWords } from "./helpers";
+import { newNote, noteRow, openApp, openEditorMenu, openNote, readWorkspace, reloadApp, uniqueTitle, waitForWorkspace, expectBodyText, expectBodyWords } from "./helpers";
 
 /**
  * The trash: a delete must be reversible, and permanent removal must need both confirmations.
@@ -13,7 +13,6 @@ test.describe("trash", () => {
   test("delete moves the note to the trash, restore brings it back, and emptying the trash needs two confirmations", async ({
     page,
   }) => {
-    const dialogs = scriptDialogs(page);
     await openApp(page);
     const title = uniqueTitle("Trashed note");
     const content = `# ${title}\n\nthis note must come back exactly as it was\n`;
@@ -38,7 +37,12 @@ test.describe("trash", () => {
       );
     }
     await toTrash.click();
-    await waitForDialogs(dialogs, 1);
+    // The question is the app's own dialog now, not a native one: a client that suppresses native dialogs
+    // used to answer "no" here and the delete silently did nothing.
+    const moveDialog = page.getByRole("dialog", { name: "Move to Trash?" });
+    await expect(moveDialog).toBeVisible();
+    await expect(moveDialog).toContainText("restore it from there");
+    await moveDialog.getByRole("button", { name: "Move to Trash" }).click();
 
     // Gone from the tree, still on the device. A delete that removed the row fails right here.
     await expect(noteRow(page, title)).toHaveCount(0);
@@ -70,6 +74,7 @@ test.describe("trash", () => {
     await openNote(page, title);
     await openEditorMenu(page);
     await page.getByRole("button", { name: "Move to Trash" }).click();
+    await page.getByRole("dialog", { name: "Move to Trash?" }).getByRole("button", { name: "Move to Trash" }).click();
     await waitForWorkspace(
       page,
       (workspace) => workspace.notes.some((n) => n.id === id && n.deletedAt !== undefined),
@@ -78,12 +83,15 @@ test.describe("trash", () => {
     await page.getByRole("button", { name: /^Trash \(\d+\)$/ }).click();
     await expect(page.getByRole("heading", { name: "Trash" })).toBeVisible();
 
-    const beforeFirstAttempt = dialogs.messages.length;
-    dialogs.plan(true, false);
+    // First attempt: answer the first question yes and the second one no. Nothing may be purged.
     await page.getByRole("button", { name: "Empty trash" }).click();
-    await waitForDialogs(dialogs, beforeFirstAttempt + 2);
-    expect(dialogs.messages[beforeFirstAttempt]).toContain("permanently");
-    expect(dialogs.messages[beforeFirstAttempt + 1]).toContain("cannot be undone");
+    const emptyDialog = page.getByRole("dialog", { name: "Empty the trash?" });
+    await expect(emptyDialog).toBeVisible();
+    await expect(emptyDialog, "the first question says it is permanent").toContainText("permanently");
+    await emptyDialog.getByRole("button", { name: "Empty trash" }).click();
+    await expect(emptyDialog, "the second question says it cannot be undone").toContainText("cannot be undone");
+    await emptyDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(emptyDialog).toHaveCount(0);
     expect(
       (await readWorkspace(page)).notes.some((n) => n.id === id),
       "a single yes must not purge the note",
@@ -91,10 +99,11 @@ test.describe("trash", () => {
     await expect(page.getByText(title, { exact: true })).toBeVisible();
 
     // Both questions answered yes: now the note is gone from the device, not only from the screen.
-    const beforeSecondAttempt = dialogs.messages.length;
-    dialogs.plan(true, true);
     await page.getByRole("button", { name: "Empty trash" }).click();
-    await waitForDialogs(dialogs, beforeSecondAttempt + 2);
+    const bothDialog = page.getByRole("dialog", { name: "Empty the trash?" });
+    await bothDialog.getByRole("button", { name: "Empty trash" }).click();
+    await expect(bothDialog).toContainText("cannot be undone");
+    await bothDialog.getByRole("button", { name: "Empty trash" }).click();
     await waitForWorkspace(page, (workspace) => !workspace.notes.some((n) => n.id === id), "the purged note gone from the device");
     await expect(page.getByText("The trash is empty. Deleted notes stay here until you empty it.")).toBeVisible();
 

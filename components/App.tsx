@@ -45,6 +45,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon, StarIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { BOOKMARKS_FOLDER, favouritedNotes, isBookmark } from "@/lib/favourites";
+import { ConfirmDialog, type Confirm, type PendingConfirm } from "./ConfirmDialog";
 import { LIST_SORTS, readListSort, sortNotes, writeListSort, type ListSort } from "@/lib/list-sort";
 import ColourPalette from "./ColourPalette";
 import { chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
@@ -292,6 +293,16 @@ export default function App() {
   const [installEvt, setInstallEvt] = useState<any>(null);
   const [cfg, setCfg] = useState<AIConfig>(emptyConfig());
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  /** The one confirmation on screen, and the promise its answer settles. `ask` is the app's own
+   *  window.confirm: a native dialog is silently answered "no" in any client that suppresses them, which
+   *  turned the actions behind it into no-ops. */
+  const [confirmRequest, setConfirmRequest] = useState<PendingConfirm | null>(null);
+  const ask = useCallback<Confirm>((request) => new Promise<boolean>((resolve) => setConfirmRequest({ ...request, resolve })), []);
+  const answerConfirm = useCallback((answer: boolean) => {
+    const pending = confirmRequest;
+    setConfirmRequest(null);
+    pending?.resolve(answer);
+  }, [confirmRequest]);
   /** The note whose colour is being picked, and where the palette should sit. One palette for the whole
    *  list, anchored to the dot that opened it, so the list does not grow a copy of it per row. */
   const [colourFor, setColourFor] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -857,7 +868,10 @@ export default function App() {
   };
   /** The only path that removes rows in bulk, and it asks twice. */
   const emptyAll = async () => {
-    if (!confirmEmptyTrash(trashed.length, (q) => confirm(q))) return;
+    const confirmed = await confirmEmptyTrash(trashed.length, (question) =>
+      ask({ title: "Empty the trash?", message: question, confirmLabel: "Empty trash", destructive: true }),
+    );
+    if (!confirmed) return;
     // the rows reach disk before any history is touched, and the toast reports what committed
     const outcome = await emptyTrashWithHistory(
       notes,
@@ -2052,13 +2066,14 @@ export default function App() {
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}
             onToggleFavourite={() => { const out = session.run(toggleFavourite({ noteId: active.id, at: Date.now() })); if (!out.ok) setToast(out.reason); }}
-            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
+            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onConfirm={ask} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}
       </main>
       </div>
       {palette && <Palette notes={live} actions={actions} onOpenNote={openNote} onCapture={quickCapture} onClose={() => setPalette(false)} />}
+      <ConfirmDialog request={confirmRequest} onAnswer={answerConfirm} />
       {tapDebug && <TapDebug />}
     </div>
   );

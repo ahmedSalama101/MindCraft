@@ -135,29 +135,29 @@ describe("emptying the trash asks twice", () => {
     return { ask, asked };
   };
 
-  it("removes nothing when the first question is answered no", () => {
+  it("removes nothing when the first question is answered no", async () => {
     const a = answers(false, true);
-    expect(confirmEmptyTrash(2, a.ask)).toBe(false);
+    expect(await confirmEmptyTrash(2, a.ask)).toBe(false);
     expect(a.asked).toHaveLength(1);
   });
 
-  it("removes nothing when the second question is answered no", () => {
+  it("removes nothing when the second question is answered no", async () => {
     const a = answers(true, false);
-    expect(confirmEmptyTrash(2, a.ask)).toBe(false);
+    expect(await confirmEmptyTrash(2, a.ask)).toBe(false);
     expect(a.asked).toHaveLength(2);
   });
 
-  it("proceeds only when both are answered yes", () => {
+  it("proceeds only when both are answered yes", async () => {
     const a = answers(true, true);
-    expect(confirmEmptyTrash(2, a.ask)).toBe(true);
+    expect(await confirmEmptyTrash(2, a.ask)).toBe(true);
     expect(a.asked).toHaveLength(2);
     expect(a.asked[0]).toContain("permanently");
     expect(a.asked[1]).toContain("cannot be undone");
   });
 
-  it("does nothing on an empty trash", () => {
+  it("does nothing on an empty trash", async () => {
     const a = answers(true, true);
-    expect(confirmEmptyTrash(0, a.ask)).toBe(false);
+    expect(await confirmEmptyTrash(0, a.ask)).toBe(false);
     expect(a.asked).toHaveLength(0);
   });
 });

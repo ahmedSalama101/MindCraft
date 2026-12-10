@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { goToSection, openEditorMenu, scriptDialogs, seedNote, waitForWorkspace, bodyField } from "./helpers";
+import { answerConfirm, bodyField, goToSection, openEditorMenu, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
 
 /**
  * The four states the retrieval design promised a picture of, at the size the owner actually uses: 390x844.
@@ -115,6 +115,7 @@ test("a source whose note went to the Trash says so instead of vanishing", async
   await page.locator('[data-source-state="ok"]').filter({ hasText: "Budget review" }).first().click();
   await openEditorMenu(page);
   await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
+  await answerConfirm(page, "Move to Trash");
   await waitForWorkspace(page, (w) => w.notes.some((n) => n.deletedAt !== undefined), "the note in the trash");
 
   await goToSection(page, "ai");
