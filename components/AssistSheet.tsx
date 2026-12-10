@@ -33,8 +33,8 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
   };
 
   return (
-    <div className="fixed inset-0 z-30 flex items-end bg-black/60 md:items-center md:justify-center" onClick={onClose}>
-      <div className="safe-b max-h-[85dvh] w-full overflow-auto rounded-t-2xl bg-panel p-4 pb-[max(1rem,var(--safe-bottom))] md:max-w-lg md:rounded-2xl" onClick={(e) => e.stopPropagation()}>
+    <div className="motion-in fixed inset-0 z-30 flex items-end bg-black/60 md:items-center md:justify-center" onClick={onClose}>
+      <div className="motion-rise safe-b max-h-[85dvh] w-full overflow-auto rounded-t-2xl bg-panel p-4 pb-[max(1rem,var(--safe-bottom))] md:max-w-lg md:rounded-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">AI for “{note.title}”</h3><button onClick={onClose} className="rounded-md px-3 py-1 text-xl text-dim">×</button></div>
 
         {!keyed ? (

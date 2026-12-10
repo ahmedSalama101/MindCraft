@@ -141,7 +141,7 @@ export default function SpaceMenu({ live, deleted, currentId, trigger, onClose, 
       role="menu"
       aria-label="Spaces"
       style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, width: WIDTH, maxHeight: "70vh" }}
-      className="note-menu fixed z-40 overflow-auto p-1.5"
+      className="note-menu motion-pop fixed z-40 overflow-auto p-1.5"
     >
       <div className="px-3 py-1.5 text-xs text-dim">Spaces</div>
       {rowsFor.map((row, at) => draw(row, at))}

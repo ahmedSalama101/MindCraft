@@ -264,11 +264,18 @@ body :focus-visible {
 
 /* Motion. Three durations and one curve as tokens, and everything above 0 collapses under the system
    preference. Nothing in the app animates today except the palette and the sheets, which is exactly
-   what this keeps honest when they do. */
+   what this keeps honest when they do.
+
+   Every duration is under 200ms, because every one of these is a thing a person just asked for: a
+   surface that takes longer than the tap that opened it reads as the app thinking, not as the app
+   moving. --motion-micro is state feedback (a control's fill changing), --motion-standard is a surface
+   arriving or leaving, --motion-overlay is the one time a scrim and a sheet move together. The numbers
+   are the same three in components/motion.ts, which needs them in JavaScript to know when a closing
+   surface has finished leaving; a change here is a change there. */
 :root {
-  --motion-micro: 100ms;
-  --motion-standard: 200ms;
-  --motion-overlay: 300ms;
+  --motion-micro: 90ms;
+  --motion-standard: 140ms;
+  --motion-overlay: 180ms;
   --ease: cubic-bezier(.2, 0, 0, 1);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -278,6 +285,98 @@ body :focus-visible {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* THE MOTION LAYER.
+
+   Everything here is opt-in through `html[data-motion="on"]`, which `useMotionReady` sets one frame
+   after the app's first paint. That is the whole of "no motion on first paint": a surface that is on
+   screen before the attribute exists has nothing to animate from, and the attribute only appears once
+   the app has painted its own first frame. An element mounted later - a palette, a sheet, a note - is
+   already under the gate and animates.
+
+   Two mechanisms, chosen by whether the surface has to leave.
+
+   `motion-in` is an animation, for anything that only has to arrive: a tab's content, a panel, the
+   editor on a note switch. It needs no JavaScript, it cannot leave a half-faded element behind if a
+   component unmounts mid-flight, and it animates opacity only. Opacity is deliberate: a transform
+   would make the element a containing block for anything fixed inside it (the editor holds the writing
+   island and the note menu), and a size change would move text out from under the pointer.
+
+   `motion-rise` is the same for a bottom sheet, with 10px of travel so it arrives from the edge it is
+   anchored to. `motion-pop` is the menu and small-dialog entrance: 3% of scale and a fade, in the micro
+   duration.
+
+   `motion-scrim` and `motion-dialog` are transitions, for the two surfaces that are dismissed as well as
+   opened: the palette and the app's confirmation. They start in their closed state and go to
+   `data-state="open"`, and the component waits out the same duration before it unmounts (useSurface in
+   components/motion.ts), so the exit is the entrance played backwards rather than a pop.
+
+   Only those two leave slowly, and that is a rule rather than an accident: a surface that is dismissed
+   by itself - Escape, a click on the scrim, the answer to a question - can afford 140ms on the way out,
+   while a surface whose dismissal is the first half of an action (a bookmark being added, a menu row
+   being chosen) goes at once, because the action behind it must not wait for a fade. */
+html[data-motion="on"] .motion-in {
+  animation: motion-in var(--motion-standard) var(--ease) both;
+}
+@keyframes motion-in {
+  from { opacity: 0; }
+}
+
+/* A bottom sheet arrives from below: 10px and a fade, which reads as "this came up from the edge"
+   without the surface travelling across the screen. */
+html[data-motion="on"] .motion-rise {
+  animation: motion-rise var(--motion-standard) var(--ease) both;
+}
+@keyframes motion-rise {
+  from { opacity: 0; transform: translateY(10px); }
+}
+
+/* A menu or a small dialog opens where it is, 3% smaller: the eye reads the size change as the surface
+   settling, and nothing on it moves far enough for a tap to land anywhere else. Enter only - see the
+   note on dismissal below. */
+html[data-motion="on"] .motion-pop {
+  animation: motion-pop var(--motion-micro) var(--ease) both;
+}
+@keyframes motion-pop {
+  from { opacity: 0; transform: scale(.97); }
+}
+
+html[data-motion="on"] .motion-scrim {
+  opacity: 0;
+  transition: opacity var(--motion-overlay) var(--ease);
+}
+html[data-motion="on"] .motion-scrim[data-state="open"] { opacity: 1; }
+
+html[data-motion="on"] .motion-dialog {
+  opacity: 0;
+  transform: scale(.985);
+  transition: opacity var(--motion-standard) var(--ease), transform var(--motion-standard) var(--ease);
+}
+html[data-motion="on"] .motion-dialog[data-state="open"] { opacity: 1; transform: none; }
+
+html[data-motion="on"] .motion-sheet {
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity var(--motion-standard) var(--ease), transform var(--motion-standard) var(--ease);
+}
+html[data-motion="on"] .motion-sheet[data-state="open"] { opacity: 1; transform: none; }
+
+html[data-motion="on"] .motion-menu {
+  opacity: 0;
+  transform: scale(.97);
+  transition: opacity var(--motion-micro) var(--ease), transform var(--motion-micro) var(--ease);
+}
+html[data-motion="on"] .motion-menu[data-state="open"] { opacity: 1; transform: none; }
+
+/* A surface on its way out takes no pointer, so a second tap during the last 140ms lands where the
+   person aimed it rather than on a sheet that is already leaving. */
+.motion-leaving { pointer-events: none; }
+
+/* The segmented control's own feedback: the chosen tab's fill moves under the text, so the text stays
+   exactly where it was. Colour only, one micro duration, and nothing about the tap is delayed. */
+.seg-btn {
+  transition: color var(--motion-micro) var(--ease), background-color var(--motion-micro) var(--ease);
 }
 
 /* `text-accent` means "this text is in the accent hue", so it reads the text token. In the dark theme

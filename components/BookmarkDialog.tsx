@@ -88,8 +88,8 @@ export default function BookmarkDialog({ notes, onClose, onOpenExisting, onAdd }
   })();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-[var(--gap-4)] pt-[12vh]" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-label="Add a bookmark" className="w-full max-w-md rounded-xl border border-line bg-panel p-[var(--gap-4)] shadow-[var(--shadow-island)]">
+    <div className="motion-in fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-[var(--gap-4)] pt-[12vh]" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-label="Add a bookmark" className="motion-pop w-full max-w-md rounded-xl border border-line bg-panel p-[var(--gap-4)] shadow-[var(--shadow-island)]">
         <h2 className="mb-3 text-lg font-semibold">Add a bookmark</h2>
 
         <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-dim" htmlFor="bookmark-link">Link</label>

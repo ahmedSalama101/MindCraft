@@ -229,7 +229,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="motion-in flex h-full min-h-0 flex-col">
       <div className="safe-t flex items-center gap-1 px-3 pb-2 pt-[max(1rem,var(--safe-top))]">
         <BackButton onClick={onBack} />
         <h2 className="mr-2 text-lg font-bold">MindCraft AI</h2>
