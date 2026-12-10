@@ -19,9 +19,12 @@ import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate
  *  digits (٠-٩) are numbers, not letters, so they do not make a line right-to-left on their own. */
 const STRONG = /\p{L}/u;
 
-/** Letters of the scripts written right to left. Arabic and Hebrew carry almost every note this app sees;
- *  Syriac, Thaana and NKo are here because they are the same case and cost one alternative each. */
-const RIGHT_TO_LEFT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=NKo}]/u;
+/** The letters of the scripts written right to left, as code point ranges: Hebrew, Arabic (including its
+ *  supplement, extended-A and the presentation forms), Syriac, Thaana and NKo. Written as ranges rather than
+ *  `\p{Script=…}` because the TypeScript lib this project compiles against rejects script property escapes.
+ *  Every range holds letters and also marks, digits and punctuation; the letter test above runs first, so only
+ *  letters ever reach this one. */
+const RIGHT_TO_LEFT = /[\u0591-\u05F4\u0600-\u06FF\u0700-\u074F\u0750-\u077F\u0780-\u07BF\u07C0-\u07FF\u08A0-\u08FF\uFB1D-\uFB4F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
 /** The direction a line is read in: its first strong character decides, and a line with none reads left to
  *  right, which is the app's base direction. */
