@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { evidenceFor, hiddenPairs, pairKey, poolNoteVectors, readyNotes } from "./hidden-links";
+import { evidenceFor, hiddenCalibration, hiddenPairs, pairKey, poolNoteVectors, readyNotes } from "./hidden-links";
 import { signatureOf } from "./semantic";
 import type { Note } from "./notes";
 import type { SemanticSnapshot } from "./semantic-store";
 
-const meta = { space: "notes", id: "" as const, generation: "g1", approval: "ok", indexed: true as const, provider: "openai" as const, model: "m" };
+const meta = { space: "notes", id: "" as const, generation: "g1", approval: "ok", indexed: true as const, provider: "openai" as const, model: "offline-e5" };
 
 const note = (id: string, content: string, extra: Partial<Note> = {}): Note =>
   ({ id, title: id, folder: "", content, created: 1, updated: 1, ...extra }) as Note;
@@ -99,6 +99,26 @@ describe("hidden links", () => {
     const a = note("a", "x");
     const b = note("b", "y");
     expect(hiddenPairs({ meta: null, notes: new Map() }, [a, b])).toEqual([]);
+  });
+
+  it("draws nothing for a provider whose threshold was never measured", () => {
+    const a = note("a", "x");
+    const b = note("b", "y");
+    const rows = [row(a, [EAST]), row(b, [EAST])];
+    // Identical vectors: the arithmetic would link these. The refusal is about the measurement, not the data.
+    const hosted = { ...snapshot(rows).meta!, provider: "gemini" as const, model: "gemini-embedding-001" };
+    expect(hiddenPairs({ meta: hosted, notes: snapshot(rows).notes }, [a, b])).toEqual([]);
+    const verdict = hiddenCalibration(hosted);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.ok ? "" : verdict.reason).toContain("gemini-embedding-001");
+  });
+
+  it("links the same pair once its model has a measured threshold", () => {
+    const a = note("a", "x");
+    const b = note("b", "y");
+    const rows = [row(a, [EAST]), row(b, [EAST])];
+    const measured = { ...snapshot(rows).meta!, model: "offline-e5" };
+    expect(hiddenPairs({ meta: measured, notes: snapshot(rows).notes }, [a, b])).toHaveLength(1);
   });
 });
 

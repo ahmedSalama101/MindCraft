@@ -13,7 +13,7 @@ import { indexableText } from "./index-text";
 import { isDeleted, type Note } from "./notes";
 import { related } from "./retrieval";
 import { isCurrent, vectorNorm } from "./semantic";
-import type { SemanticSnapshot } from "./semantic-store";
+import type { SemanticMeta, SemanticSnapshot } from "./semantic-store";
 
 /** A passage of a note, as the index recorded it: offsets into the note's indexable text. */
 export type LinkPassage = { start: number; end: number; headings: string[] };
@@ -33,14 +33,33 @@ export type HiddenOptions = {
   /** How many links one note may carry. Three keeps a suggested graph readable; a note in twenty pairs
    *  says nothing about itself. */
   topK?: number;
-  /** Below this cosine there is no link. The default is conservative on purpose: an invented link costs
-   *  more trust than a missing one. */
+  /** An explicit line to draw at, for a measurement that is deciding what the line should be. The app does
+   *  not pass one: it uses the threshold measured for its own model (HIDDEN_MEASURED) or draws nothing. */
   min?: number;
   /** A cap on the whole picture, so a large space cannot ask the canvas for tens of thousands of lines. */
   maxPairs?: number;
 };
 
-export const HIDDEN_DEFAULTS = { topK: 3, min: 0.83, maxPairs: 600 };
+export const HIDDEN_DEFAULTS = { topK: 3, maxPairs: 600 };
+
+/** The thresholds that were actually measured, by model, and only those. One row, and it is the row
+ *  lib/hidden-links-calibration.test.ts produced: E5, run locally. A provider with no row has no number, and
+ *  this feature does not borrow one - a link drawn on a threshold nobody measured is an invented link, and an
+ *  invented link costs more trust than a missing one. A row is added by measuring, never by assuming. */
+export const HIDDEN_MEASURED: Record<string, number> = { "offline-e5": 0.83 };
+
+export type HiddenCalibration = { ok: true; min: number } | { ok: false; reason: string };
+
+/** Whether this space's vectors can carry links at all, and the line to draw them at when they can. The reason
+ *  is written for a person: it is what the surface says instead of drawing edges. */
+export function hiddenCalibration(meta: SemanticMeta | null): HiddenCalibration {
+  if (!meta) return { ok: false, reason: "Hidden links need an index before anything can be measured." };
+  const min = HIDDEN_MEASURED[meta.model];
+  if (min === undefined) {
+    return { ok: false, reason: `Hidden links have not been calibrated for ${meta.provider} ${meta.model}, so they are off.` };
+  }
+  return { ok: true, min };
+}
 
 /** One unit vector per note: the mean of its chunk vectors, pooled per dimension and normalized.
  *  Pooling rather than taking the first chunk is what makes a long note's second half count. */
@@ -108,7 +127,12 @@ function bestChunk(snapshot: SemanticSnapshot, id: string, other: Float32Array):
  * stutter in the middle of a pan.
  */
 export function hiddenPairs(snapshot: SemanticSnapshot, notes: Note[], options: HiddenOptions = {}): HiddenPair[] {
-  const { topK, min, maxPairs } = { ...HIDDEN_DEFAULTS, ...options };
+  // Refusing is the whole point of the calibration: a threshold belongs to the model it was measured on, so a
+  // provider with no measurement gets no links rather than another model's number.
+  const calibration = hiddenCalibration(snapshot.meta);
+  if (!calibration.ok) return [];
+  const { topK, maxPairs } = { ...HIDDEN_DEFAULTS, ...options };
+  const min = options.min ?? calibration.min;
   const ready = readyNotes(snapshot, notes);
   if (ready.length < 2) return [];
   const byId = new Map(ready.map((r) => [r.id, r]));

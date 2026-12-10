@@ -1,15 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { quantize } from "./embedding-providers";
-import { HIDDEN_DEFAULTS } from "./hidden-links";
+import { HIDDEN_MEASURED } from "./hidden-links";
 import type { Note } from "./notes";
 import { noteInputs } from "./semantic";
 import { vectorNorm } from "./semantic";
 
 /**
  * Where the line between "these two notes mean the same thing" and "these two notes are both about coffee"
- * actually falls, measured rather than guessed. HIDDEN_DEFAULTS.min started as a placeholder; this test is
- * what replaces it with a number.
+ * actually falls, measured rather than guessed. The shipped number lives in HIDDEN_MEASURED, keyed by the model
+ * it was measured on, and this test is what produced it and what keeps it honest.
  *
  * The fixture is pairs a person would and would not want linked: paraphrases in English, an Arabic pair and
  * an Arabic/English pair, long notes as well as short ones, and hard negatives that share a topic without
@@ -168,7 +168,7 @@ suite("hidden links: where the line actually falls (optional)", () => {
 
     console.log(`\npooled  positives: ${positives.map((s) => s.toFixed(3)).join(" ")}`);
     console.log(`pooled  negatives: ${negatives.map((s) => s.toFixed(3)).join(" ")}`);
-    console.log(`lowest positive ${positives[0].toFixed(3)}  highest negative ${negatives[negatives.length - 1].toFixed(3)}  shipped min ${HIDDEN_DEFAULTS.min}`);
+    console.log(`lowest positive ${positives[0].toFixed(3)}  highest negative ${negatives[negatives.length - 1].toFixed(3)}  shipped min ${HIDDEN_MEASURED["offline-e5"]}`);
     for (const row of measured.sort((x, y) => y.score - x.score)) {
       console.log(`${row.want ? "want" : "not "} ${row.score.toFixed(3)}  ${row.a} / ${row.b}`);
     }
@@ -182,8 +182,9 @@ suite("hidden links: where the line actually falls (optional)", () => {
     // The shipped number has to be above every pair that must not link. Missing one paraphrase is the
     // cheaper error: an invented link costs trust, a missing one costs nothing but a click.
     const worstNegative = Math.max(...measured.filter((m) => !m.want).map((m) => m.score));
-    expect(HIDDEN_DEFAULTS.min).toBeGreaterThan(worstNegative);
-    const missed = measured.filter((m) => m.want && m.score < HIDDEN_DEFAULTS.min).length;
+    const measuredMin = HIDDEN_MEASURED["offline-e5"];
+    expect(measuredMin).toBeGreaterThan(worstNegative);
+    const missed = measured.filter((m) => m.want && m.score < measuredMin).length;
     expect(missed).toBeLessThanOrEqual(1);
   });
 });
