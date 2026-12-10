@@ -40,11 +40,13 @@ function parseArgs(argv) {
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-// How many builds' hashed assets the branch carries. An HTML a device still holds asks for the chunk names
+// How many builds' hashed assets the branch carries. Three, not eight: the window that actually creates a
+// stale client is the ten minutes of HTTP caching on the HTML, and a slow publish is a worse failure than
+// a client three deploys behind. An HTML a device still holds asks for the chunk names
 // that HTML was built with; when those files are gone the entry chunk 404s and the app never leaves its
 // loading state, with the site itself healthy. This is a local-first PWA whose clients are offline for
 // days, so a stale client is normal, not exceptional.
-const KEEP_BUILDS = 8;
+const KEEP_BUILDS = 3;
 const ASSET_LOG = ".builds.json";
 
 /** Every file under `dir`, as paths relative to it, `/` separated. */

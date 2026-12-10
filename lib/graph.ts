@@ -22,7 +22,19 @@
 import { linkTargets } from "./links";
 import { type Note, findByTitle } from "./notes";
 
-export type GraphNode = { id: string; title: string; x: number; y: number; vx: number; vy: number; deg: number };
+export type GraphNode = {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  deg: number;
+  /** The idle drift offset, in graph units. Purely cosmetic: the drawing reads it and the simulation never
+   *  does, so a node's real position stays x/y and a drag picks up exactly what the finger is on. */
+  ox?: number;
+  oy?: number;
+};
 export type GraphEdge = [GraphNode, GraphNode];
 export type GraphModel = {
   nodes: GraphNode[];

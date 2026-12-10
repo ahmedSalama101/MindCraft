@@ -157,6 +157,10 @@ export default function Graph({
     function draw() {
       const c = palette();
       const v = viewRef.current;
+      // A node is drawn at its own position plus the idle drift's offset. Everything below goes through
+      // these two, so the dots, the squares, the ring and the labels move together.
+      const px = (n: GraphNode) => n.x + (n.ox ?? 0);
+      const py = (n: GraphNode) => n.y + (n.oy ?? 0);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
       ctx.translate(W / 2 + v.panX, H / 2 + v.panY);
@@ -165,7 +169,7 @@ export default function Graph({
       ctx.strokeStyle = c.edge;
       ctx.lineWidth = 1 / v.zoom;
       ctx.beginPath();
-      for (const [a, b] of edges) { ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
+      for (const [a, b] of edges) { ctx.moveTo(px(a), py(a)); ctx.lineTo(px(b), py(b)); }
       ctx.stroke();
       // One path per colour: leaves, hubs, and the one note that is open. At 2,000 notes a call per node
       // was most of the frame.
@@ -192,15 +196,15 @@ export default function Graph({
         ctx.beginPath();
         for (const n of group) {
           const r = nodeRadius(n.deg);
-          ctx.moveTo(n.x + r, n.y);
-          ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+          ctx.moveTo(px(n) + r, py(n));
+          ctx.arc(px(n), py(n), r, 0, Math.PI * 2);
         }
         ctx.fill();
       }
       for (const [colour, group] of squares) {
         ctx.fillStyle = colour;
         ctx.beginPath();
-        for (const n of group) squarePath(ctx, n.x, n.y, squareHalf(n.deg), 3);
+        for (const n of group) squarePath(ctx, px(n), py(n), squareHalf(n.deg), 3);
         ctx.fill();
       }
       const openNode = nodes.find((n) => n.id === active);
@@ -214,9 +218,9 @@ export default function Graph({
         ctx.beginPath();
         const openNote = noteOf.get(openNode.id);
         if (openNote && isBookmark(openNote)) {
-          squarePath(ctx, openNode.x, openNode.y, squareHalf(openNode.deg) + 0.9 / v.zoom, 3);
+          squarePath(ctx, px(openNode), py(openNode), squareHalf(openNode.deg) + 0.9 / v.zoom, 3);
         } else {
-          ctx.arc(openNode.x, openNode.y, nodeRadius(openNode.deg) + 0.9 / v.zoom, 0, Math.PI * 2);
+          ctx.arc(px(openNode), py(openNode), nodeRadius(openNode.deg) + 0.9 / v.zoom, 0, Math.PI * 2);
         }
         ctx.stroke();
         ctx.lineWidth = 1;
@@ -238,9 +242,9 @@ export default function Graph({
         if (!labelled.has(n.id) && n.id !== active) continue;
         const r = nodeRadius(n.deg);
         const text = n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title;
-        const ty = n.y + r + 13 / v.zoom;
-        ctx.strokeText(text, n.x, ty);
-        ctx.fillText(text, n.x, ty);
+        const ty = py(n) + r + 13 / v.zoom;
+        ctx.strokeText(text, px(n), ty);
+        ctx.fillText(text, px(n), ty);
       }
       ctx.lineWidth = 1;
     }
@@ -260,13 +264,70 @@ export default function Graph({
         // for a handful of frames that moved the picture for no reason.
         running = false;
         model.alpha = 0;
+        startDrift();
         return;
       }
       raf = requestAnimationFrame(frame);
     };
+    // Idle drift: the layout has settled, but the picture should breathe instead of freezing. It is a
+    // draw-time offset of a pixel or two, never a simulation step: no node moves in the model, so a drag
+    // still picks up exactly what the finger is on, and anything that really moves the layout stops it.
+    // 20 fps, because this is decoration: at 60 the same picture costs three times the frames.
+    const DRIFT_AMPLITUDE = 1.6; // graph units, so roughly a pixel and a half at 100%
+    const DRIFT_PERIOD_MS = 6400;
+    const DRIFT_FPS = 20;
+    const stillMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let driftRaf = 0;
+    let driftLast = 0;
+    let drifting = false;
+    const clearDrift = () => {
+      for (const n of nodes) {
+        n.ox = 0;
+        n.oy = 0;
+      }
+    };
+    const stopDrift = () => {
+      drifting = false;
+      if (driftRaf) cancelAnimationFrame(driftRaf);
+      driftRaf = 0;
+    };
+    const driftTick = (now: number) => {
+      if (!alive || !drifting) return;
+      driftRaf = requestAnimationFrame(driftTick);
+      if (now - driftLast < 1000 / DRIFT_FPS) return;
+      driftLast = now;
+      // A hand on the picture wins: while dragging, panning or pinching, a node drifting under a finger
+      // reads as the graph fighting back.
+      if (document.hidden || drag || panning || pinch.size) return;
+      const t = (now / DRIFT_PERIOD_MS) * Math.PI * 2;
+      for (let i = 0; i < nodes.length; i += 1) {
+        const n = nodes[i];
+        n.ox = Math.sin(t + i * 1.7) * DRIFT_AMPLITUDE;
+        n.oy = Math.cos(t * 0.83 + i * 1.7) * DRIFT_AMPLITUDE;
+      }
+      draw();
+    };
+    const startDrift = () => {
+      if (drifting || stillMotion.matches || nodes.length === 0) return;
+      drifting = true;
+      driftLast = 0;
+      driftRaf = requestAnimationFrame(driftTick);
+    };
+    const onMotionChange = () => {
+      if (!stillMotion.matches) return;
+      stopDrift();
+      clearDrift();
+      draw();
+    };
+    stillMotion.addEventListener("change", onMotionChange);
+
     const start = () => {
       still = 0;
       drawn = 0;
+      // The layout is about to move for a real reason, so the idle drift gets out of the way: its offsets
+      // are zeroed rather than left to ride on top of a moving simulation.
+      stopDrift();
+      clearDrift();
       if (running || !alive) return;
       running = true;
       raf = requestAnimationFrame(frame);
@@ -375,6 +436,8 @@ export default function Graph({
 
     return () => {
       alive = false;
+      stopDrift();
+      stillMotion.removeEventListener("change", onMotionChange);
       cacheLayout(full);
       cancelAnimationFrame(raf);
       ro.disconnect();
