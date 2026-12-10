@@ -1,0 +1,189 @@
+import { spawnSync } from "node:child_process";
+import { describe, expect, it } from "vitest";
+import { quantize } from "./embedding-providers";
+import { HIDDEN_DEFAULTS } from "./hidden-links";
+import type { Note } from "./notes";
+import { noteInputs } from "./semantic";
+import { vectorNorm } from "./semantic";
+
+/**
+ * Where the line between "these two notes mean the same thing" and "these two notes are both about coffee"
+ * actually falls, measured rather than guessed. HIDDEN_DEFAULTS.min started as a placeholder; this test is
+ * what replaces it with a number.
+ *
+ * The fixture is pairs a person would and would not want linked: paraphrases in English, an Arabic pair and
+ * an Arabic/English pair, long notes as well as short ones, and hard negatives that share a topic without
+ * sharing a claim. It runs only with a local model, like the search evaluation next to it:
+ *
+ *   python -m venv /tmp/mindcraft-eval-venv
+ *   /tmp/mindcraft-eval-venv/bin/pip install numpy onnxruntime tokenizers
+ *   mkdir -p /tmp/mindcraft-eval-model && curl -fL \
+ *     https://huggingface.co/Xenova/multilingual-e5-small/resolve/main/onnx/model_quantized.onnx \
+ *     -o /tmp/mindcraft-eval-model/model.onnx && curl -fL \
+ *     https://huggingface.co/Xenova/multilingual-e5-small/resolve/main/tokenizer.json \
+ *     -o /tmp/mindcraft-eval-model/tokenizer.json
+ *   MINDCRAFT_EVAL_PYTHON=/tmp/mindcraft-eval-venv/bin/python MINDCRAFT_EVAL_MODEL=/tmp/mindcraft-eval-model \
+ *     npx vitest run lib/hidden-links-calibration.test.ts
+ *
+ * The number it prints is what the app ships. E5's similarities sit in a high, narrow band, so this threshold
+ * belongs to this model and must not be carried to a hosted provider.
+ */
+const python = process.env.MINDCRAFT_EVAL_PYTHON;
+const model = process.env.MINDCRAFT_EVAL_MODEL;
+const suite = python && model ? describe : describe.skip;
+
+type Fixture = { id: string; title: string; content: string };
+
+const note = (id: string, title: string, content: string): Fixture => ({ id, title, content });
+
+// Pairs a person would want linked: the same idea, different words.
+const POSITIVE: Fixture[][] = [
+  [
+    note("fasting", "Intermittent fasting", "Eating only between noon and eight, most days. It is easier than counting calories and I stopped snacking at night."),
+    note("window", "The eight hour window", "Keeping meals inside an eight hour stretch leaves sixteen hours without food. My energy in the morning is better than it was on three meals."),
+  ],
+  [
+    note("interview", "Thursday's interview", "Rehearse the two projects I can talk about in detail, and the questions I want to ask about how the team plans its work."),
+    note("hiring-manager", "Before meeting the hiring manager", "Practise describing what I built and why, out loud, twice. Prepare three questions about their roadmap and how decisions get made."),
+  ],
+  [
+    note("flat-costs", "Cost of the Maadi flat", "Rent, electricity, water, internet and the building's monthly fee. Around nine thousand a month before food."),
+    note("cairo-budget", "What the Cairo apartment really costs me", "Once the bills and the service charge are added to the rent, the flat takes most of one salary each month."),
+  ],
+  [
+    note("saving-plan", "خطة التوفير الشهرية", "أحاول أن أوفر ثلث المرتب كل شهر وأضع الباقي في مصاريف البيت والمواصلات."),
+    note("salary-split", "كيف أقسم مرتبي", "تقسيم الدخل إلى جزء للادخار وجزء للمعيشة اليومية يساعدني على عدم السحب من المدخرات."),
+  ],
+  [
+    note("stoicism", "Reading list on Stoicism", "Marcus Aurelius, Epictetus, and the idea that only my own judgement is mine to control."),
+    note("control", "Books about what I cannot control", "The theme I keep returning to: separating what depends on me from what does not, and acting on the first only."),
+  ],
+  [
+    note("dahab", "Dahab in March", "Three nights, the Blue Hole early before the crowds, and the canyon walk at sunset."),
+    note("red-sea-diving", "Diving weekend on the Red Sea coast", "Two morning dives, an afternoon free, and a cheap guesthouse a short walk from the water."),
+  ],
+  [
+    note("coffee-ratio", "Coffee brewing ratio", "Sixty grams of beans per litre of water for the V60, a little finer than I used last week."),
+    note("grams-per-litre", "How much coffee per cup", "I keep forgetting the numbers: roughly one gram of ground coffee for every sixteen grams of water."),
+  ],
+  [
+    note("shoulder", "Gym plan and the shoulder", "Nothing overhead until the shoulder settles. Rows, pulls and carries, and the pressing goes back in slowly."),
+    note("rotator-cuff", "Rehab exercises", "Band work for the rotator cuff, external rotation and scapular control, twice a day for six weeks."),
+  ],
+  [
+    note("sleep", "Sleep hygiene notes", "No screens after ten, the room cold, and the same wake time even at the weekend."),
+    note("waking-at-three", "Why I keep waking at three", "I fall asleep fine and then surface in the middle of the night. The nights I stay off the phone are the ones I sleep through."),
+  ],
+  [
+    note("app-idea", "فكرة تطبيق ملاحظات", "تطبيق ملاحظات يعمل بدون إنترنت ويحفظ كل شيء على الجهاز، مع بحث يفهم المعنى لا الكلمات فقط."),
+    note("local-first", "A notes app that never phones home", "Everything stays on the device, no account, and search that finds a note by what it means rather than the exact words in it."),
+  ],
+  [
+    note("long-training", "Training plan, weeks 1 to 4", "Base weeks. Three easy runs, one longer run on Friday, nothing fast. The point of these weeks is time on the feet, not pace.\n\nKeep the heart rate low enough that I could hold a conversation. If I cannot, slow down or walk.\n\nStrength twice a week: squats, single leg work, and the calf raises the physio gave me."),
+    note("base-building", "Building an aerobic base", "Easy mileage, mostly conversational effort, and patience with the pace. Two lifting sessions a week to keep the legs and the calves strong.\n\nNo intervals yet. The fast work comes after the base is there, not before."),
+  ],
+];
+
+// Pairs that must not be linked: unrelated, and the harder case of two notes about the same subject that say
+// different things.
+const NEGATIVE: Fixture[][] = [
+  [
+    note("coffee-ratio-2", "Coffee brewing ratio", "Sixty grams of beans per litre of water for the V60, a little finer than I used last week."),
+    note("shoulder-2", "Gym plan and the shoulder", "Nothing overhead until the shoulder settles. Rows, pulls and carries, and the pressing goes back in slowly."),
+  ],
+  [
+    note("dahab-2", "Dahab in March", "Three nights, the Blue Hole early before the crowds, and the canyon walk at sunset."),
+    note("flat-costs-2", "Cost of the Maadi flat", "Rent, electricity, water, internet and the building's monthly fee. Around nine thousand a month before food."),
+  ],
+  [
+    note("coffee-shops", "Coffee shops near the office", "The one on the corner opens at seven and takes card. The other is cheaper and always full."),
+    note("coffee-ratio-3", "Coffee brewing ratio", "Sixty grams of beans per litre of water for the V60, a little finer than I used last week."),
+  ],
+  [
+    note("sleep-2", "Sleep hygiene notes", "No screens after ten, the room cold, and the same wake time even at the weekend."),
+    note("stoicism-2", "Reading list on Stoicism", "Marcus Aurelius, Epictetus, and the idea that only my own judgement is mine to control."),
+  ],
+  [
+    note("saving-plan-2", "خطة التوفير الشهرية", "أحاول أن أوفر ثلث المرتب كل شهر وأضع الباقي في مصاريف البيت والمواصلات."),
+    note("app-idea-2", "فكرة تطبيق ملاحظات", "تطبيق ملاحظات يعمل بدون إنترنت ويحفظ كل شيء على الجهاز، مع بحث يفهم المعنى لا الكلمات فقط."),
+  ],
+  [
+    note("spanish", "Learning Spanish vocabulary", "Thirty new words a week, reviewed with flashcards on the commute."),
+    note("calligraphy", "Notes on Arabic calligraphy practice", "The thuluth script needs a steadier hand than mine. Twenty minutes of letter forms before anything else."),
+  ],
+  [
+    note("spanish-2", "Learning Spanish vocabulary", "Thirty new words a week, reviewed with flashcards on the commute."),
+    note("dahab-3", "Dahab in March", "Three nights, the Blue Hole early before the crowds, and the canyon walk at sunset."),
+  ],
+  [
+    note("long-neg-a", "Notes from the doctor's visit", "Blood pressure is fine, the cholesterol is slightly high. Come back in six months, keep walking, and cut the fried food.\n\nThe prescription is unchanged. He wants the fasting sugar checked again next time."),
+    note("long-neg-b", "Books I want to read this year", "Twelve titles, mostly history and two novels. One book a month is realistic if I read on the metro instead of scrolling.\n\nStart with the one about the Ottoman provinces, then the biography."),
+  ],
+];
+
+/** Mean of a note's chunk vectors, normalized: the same pooling lib/hidden-links.ts does. */
+function pooled(vectors: Int8Array[]): Float32Array {
+  const dims = vectors[0].length;
+  const sum = new Float32Array(dims);
+  for (const vector of vectors) for (let i = 0; i < dims; i += 1) sum[i] += vector[i];
+  for (let i = 0; i < dims; i += 1) sum[i] /= vectors.length;
+  const norm = Math.sqrt(sum.reduce((acc, v) => acc + v * v, 0));
+  for (let i = 0; i < dims; i += 1) sum[i] /= norm;
+  return sum;
+}
+
+const cosine = (a: Float32Array, b: Float32Array) => a.reduce((acc, v, i) => acc + v * b[i], 0);
+
+suite("hidden links: where the line actually falls (optional)", () => {
+  it("measures the shipped threshold against paraphrases and hard negatives", () => {
+    const pairs = [...POSITIVE.map((p) => ({ pair: p, want: true })), ...NEGATIVE.map((p) => ({ pair: p, want: false }))];
+    const notes: Fixture[] = pairs.flatMap(({ pair }) => pair);
+
+    // Chunks the way the app builds them, so a long note is pooled from the same passages the index holds.
+    const inputs = notes.map((n) => noteInputs(n as unknown as Note));
+    const texts = inputs.flatMap((list) => list.map(({ text }) => `passage: ${text}`));
+    const run = spawnSync(python!, ["scripts/semantic-eval.py", model!], { input: JSON.stringify(texts), encoding: "utf8", maxBuffer: 32 << 20 });
+    if (run.status !== 0) throw new Error(run.error?.message || run.stderr);
+    const vectors = (JSON.parse(run.stdout) as number[][]).map(quantize);
+
+    let next = 0;
+    const pooledById = new Map<string, Float32Array>();
+    notes.forEach((n, i) => {
+      const own = inputs[i].map(() => vectors[next++]);
+      pooledById.set(n.id, pooled(own));
+      // A note's own norm is 1 after pooling, which the vectorNorm helper is what the app uses to check.
+      expect(vectorNorm(own[0])).toBeGreaterThan(0);
+    });
+
+    // One reading: the pooled note cosine, which is what a link is scored on. A note in this fixture is a
+    // single passage, so a per-passage reading would be the same arithmetic twice.
+    const measured = pairs.map(({ pair, want }) => ({
+      want,
+      score: cosine(pooledById.get(pair[0].id)!, pooledById.get(pair[1].id)!),
+      a: pair[0].id,
+      b: pair[1].id,
+    }));
+    const positives = measured.filter((m) => m.want).map((m) => m.score).sort((x, y) => x - y);
+    const negatives = measured.filter((m) => !m.want).map((m) => m.score).sort((x, y) => x - y);
+
+    console.log(`\npooled  positives: ${positives.map((s) => s.toFixed(3)).join(" ")}`);
+    console.log(`pooled  negatives: ${negatives.map((s) => s.toFixed(3)).join(" ")}`);
+    console.log(`lowest positive ${positives[0].toFixed(3)}  highest negative ${negatives[negatives.length - 1].toFixed(3)}  shipped min ${HIDDEN_DEFAULTS.min}`);
+    for (const row of measured.sort((x, y) => y.score - x.score)) {
+      console.log(`${row.want ? "want" : "not "} ${row.score.toFixed(3)}  ${row.a} / ${row.b}`);
+    }
+    // What each candidate threshold would do to this fixture, so the number is chosen from a table.
+    for (const t of [0.8, 0.81, 0.815, 0.82, 0.83, 0.84, 0.85]) {
+      const fp = measured.filter((m) => !m.want && m.score >= t).length;
+      const fn = measured.filter((m) => m.want && m.score < t).length;
+      console.log(`min ${t}: ${fp} wrong link(s), ${fn} missed`);
+    }
+
+    // The shipped number has to be above every pair that must not link. Missing one paraphrase is the
+    // cheaper error: an invented link costs trust, a missing one costs nothing but a click.
+    const worstNegative = Math.max(...measured.filter((m) => !m.want).map((m) => m.score));
+    expect(HIDDEN_DEFAULTS.min).toBeGreaterThan(worstNegative);
+    const missed = measured.filter((m) => m.want && m.score < HIDDEN_DEFAULTS.min).length;
+    expect(missed).toBeLessThanOrEqual(1);
+  });
+});

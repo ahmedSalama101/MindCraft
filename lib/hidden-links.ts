@@ -40,7 +40,7 @@ export type HiddenOptions = {
   maxPairs?: number;
 };
 
-export const HIDDEN_DEFAULTS = { topK: 3, min: 0.72, maxPairs: 600 };
+export const HIDDEN_DEFAULTS = { topK: 3, min: 0.83, maxPairs: 600 };
 
 /** One unit vector per note: the mean of its chunk vectors, pooled per dimension and normalized.
  *  Pooling rather than taking the first chunk is what makes a long note's second half count. */
