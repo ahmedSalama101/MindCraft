@@ -62,7 +62,31 @@ test.describe("phone layout", () => {
   /** A real touch, through the browser's own input pipeline, so the page sees what a finger produces:
    *  pointer events of type touch, a context menu on a long hold, a click only on a quick lift. Playwright's
    *  `tap` is a down and up with no time between them, so it cannot express a long press. */
-  async function touch(page: import("@playwright/test").Page, row: import("@playwright/test").Locator, hold: number, drag = 0) {
+  /** The hold's own time: the page's clock when the test installed one, real milliseconds when it did not.
+   *
+   *  The long press is two `window.setTimeout` calls in components/useRowMenu.ts (ACK_MS 150, LONG_PRESS_MS 500)
+   *  and the menu's lift guard reads `performance.now()`. Racing those with real time made the hold tests a
+   *  coin flip under load, so the tests that care about the exact moments install Playwright's clock and step
+   *  it themselves; a test that only needs "a hold that is long enough" leaves it alone. */
+  async function advance(page: import("@playwright/test").Page, ms: number, clock: boolean) {
+    if (ms <= 0) return;
+    if (clock) await page.clock.runFor(ms);
+    else await page.waitForTimeout(ms);
+  }
+
+  /** A clock the test steps itself, so a hold lasts exactly as long as the test says and no longer.
+   *
+   *  `clock.install()` on its own is not enough: time keeps flowing with the wall clock until the clock is
+   *  paused, so a `runFor` lands on top of however long the test's own awaits happened to take. That is the
+   *  same race in a different dress, and it is what let a lift drift past the menu's 350ms lift guard.
+   *  Pausing at the moment of install leaves the page with no time but the test's. */
+  async function freezeClock(page: import("@playwright/test").Page) {
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(now + 1000);
+  }
+
+  async function touch(page: import("@playwright/test").Page, row: import("@playwright/test").Locator, hold: number, drag = 0, clock = false) {
     const box = await row.boundingBox();
     if (!box) throw new Error("the row has no box to touch");
     const x = box.x + 40;
@@ -70,10 +94,10 @@ test.describe("phone layout", () => {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     if (drag) {
-      await page.waitForTimeout(50);
+      await advance(page, 50, clock);
       await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + drag }] });
     }
-    await page.waitForTimeout(hold);
+    await advance(page, hold, clock);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await cdp.detach();
   }
@@ -150,7 +174,7 @@ test.describe("phone layout", () => {
    *  soon as the menu appears lands inside the menu's own 350ms lift guard (`LIFT_GUARD_MS` in
    *  components/NoteMenu.tsx), which is the case a person can actually produce; holding for another half
    *  second past the open and then lifting is asking the app to run a row nobody chose. */
-  async function androidHold(page: import("@playwright/test").Page, row: import("@playwright/test").Locator, opts: { contextMenuAt?: number; cancelAfter?: boolean; total: number }) {
+  async function androidHold(page: import("@playwright/test").Page, row: import("@playwright/test").Locator, opts: { contextMenuAt?: number; cancelAfter?: boolean; total: number; clock?: boolean }) {
     const box = await row.boundingBox();
     if (!box) throw new Error("the row has no box to touch");
     const x = box.x + 40;
@@ -159,7 +183,7 @@ test.describe("phone layout", () => {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     let prevented: boolean | null = null;
     if (opts.contextMenuAt !== undefined) {
-      await page.waitForTimeout(opts.contextMenuAt);
+      await advance(page, opts.contextMenuAt, opts.clock === true);
       prevented = await row.evaluate((el, at) => {
         const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y });
         el.dispatchEvent(ev);
@@ -169,7 +193,7 @@ test.describe("phone layout", () => {
         await row.evaluate((el) => el.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch", pointerId: 1 })));
       }
     }
-    await page.waitForTimeout(Math.max(0, opts.total - (opts.contextMenuAt ?? 0)));
+    await advance(page, Math.max(0, opts.total - (opts.contextMenuAt ?? 0)), opts.clock === true);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await cdp.detach();
     return prevented;
@@ -180,12 +204,13 @@ test.describe("phone layout", () => {
     const row = await listWith(page, title);
     // contextmenu at 400ms, before our 500ms timer would have fired, then Chrome's pointercancel, then the
     // lift 200ms later, the way a finger lifts once the menu is there.
-    const prevented = await androidHold(page, row, { contextMenuAt: 400, cancelAfter: true, total: 600 });
+    await freezeClock(page);
+    const prevented = await androidHold(page, row, { contextMenuAt: 400, cancelAfter: true, total: 600, clock: true });
     expect(prevented, "the page must cancel the contextmenu event so Chrome's own menu and text selection never appear").toBe(true);
     await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
     await expect(bodyField(page), "the note must not open behind the menu").toHaveCount(0);
     // And it is still there after the lift, not closed by the cancel or the lift.
-    await page.waitForTimeout(300);
+    await page.clock.runFor(300);
     await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
   });
 
@@ -194,7 +219,8 @@ test.describe("phone layout", () => {
     const row = await listWith(page, title);
     // A longer "touch and hold delay" setting: our 500ms timer opens the menu, Chrome's contextmenu arrives at
     // 600ms, and the lift follows at 750ms.
-    const prevented = await androidHold(page, row, { contextMenuAt: 600, cancelAfter: true, total: 750 });
+    await freezeClock(page);
+    const prevented = await androidHold(page, row, { contextMenuAt: 600, cancelAfter: true, total: 750, clock: true });
     expect(prevented).toBe(true);
     await expect(page.getByRole("menu", { name: "Note actions" })).toHaveCount(1);
     await expect(bodyField(page)).toHaveCount(0);
@@ -203,7 +229,8 @@ test.describe("phone layout", () => {
   test("a finger that drifts a little while it holds is still a long press", async ({ page }) => {
     const title = uniqueTitle("Drift");
     const row = await listWith(page, title);
-    await touch(page, row, 700, 10);
+    await freezeClock(page);
+    await touch(page, row, 700, 10, true);
     await expect(page.getByRole("menu", { name: "Note actions" }), "10px of drift is a finger, not a scroll").toBeVisible();
   });
 
