@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { TAG_SUGGEST_LIMITS, parseTagSuggestions, tagRequest, tagsLine, withTags } from "./auto-tags";
+import { parseTagSuggestions, tagRequest, tagsLine, withTags, TAG_SUGGEST_LIMITS } from "./auto-tags";
 import type { Note } from "./notes";
-import { tagsIn } from "./tags";
+import { tagsIn, frontmatterTags } from "./tags";
 
 const mk = (over: Partial<Note>): Note => ({ id: "a1", title: "A note", folder: "", content: "", created: 0, updated: 0, ...over });
 
@@ -40,22 +40,38 @@ describe("the tags a reply proposes", () => {
 });
 
 describe("writing the chosen tags into a note", () => {
-  it("appends one tag line and leaves everything before it untouched", () => {
+  it("puts them in the note's own tags property and leaves its text alone", () => {
     const before = "# Groceries\n\n- milk\n";
-    expect(withTags(before, ["work", "food"])).toBe("# Groceries\n\n- milk\n\n#work #food\n");
+    const out = withTags(before, ["work", "food"]);
+    expect(frontmatterTags(out)).toEqual(["work", "food"]);
+    expect(out.endsWith("# Groceries\n\n- milk\n")).toBe(true);
+    expect(out).not.toContain("#work");
   });
 
-  it("does not write a name the note already carries", () => {
-    expect(withTags("# T\n\n#work\n", ["work", "food"])).toBe("# T\n\n#work\n\n#food\n");
+  it("merges into the list the note already has rather than replacing it", () => {
+    const out = withTags("---\ntags: [old]\n---\nBody\n", ["new"]);
+    expect(frontmatterTags(out)).toEqual(["old", "new"]);
+    expect(out.endsWith("Body\n")).toBe(true);
+  });
+
+  it("keeps the note's own spelling of the key instead of growing a second list", () => {
+    const out = withTags("---\ntag: [a]\n---\nB\n", ["b"]);
+    expect(frontmatterTags(out)).toEqual(["a", "b"]);
+    expect(out.match(/^tags?:/gm)).toEqual(["tag:"]);
+  });
+
+  it("does not write a name the note already carries, in its text or in its property", () => {
     expect(withTags("# T\n\n#work\n", ["work"])).toBe("# T\n\n#work\n");
+    expect(frontmatterTags(withTags("---\ntags: [a]\n---\nB\n", ["a"]))).toEqual(["a"]);
+    const mixed = withTags("# T\n\n#work\n", ["work", "food"]);
+    expect(frontmatterTags(mixed)).toEqual(["food"]);
+    expect(mixed).toContain("#work\n");
   });
 
-  it("writes a tag line into a note that is empty", () => {
-    expect(withTags("", ["work"])).toBe("#work\n");
-  });
-
-  it("writes tags the note's own reader finds", () => {
-    expect(tagsIn(withTags("# T\n\nwords\n", ["ideas/read", "مشاريع"]))).toEqual(["ideas/read", "مشاريع"]);
+  it("gives a note with no block one at the top, and the reader finds the tags", () => {
+    const out = withTags("", ["work"]);
+    expect(out.startsWith("---\n")).toBe(true);
+    expect(tagsIn(out, frontmatterTags(out))).toEqual(["work"]);
   });
 
   it("formats a line the way a person writes one", () => {

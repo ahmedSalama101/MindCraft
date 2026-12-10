@@ -24,11 +24,14 @@ const action = "rounded-lg bg-line px-3 py-2 text-sm disabled:opacity-40";
 /** Suggested tags for one note.
  *
  *  A suggestion is a proposal with a button: the names arrive, the person unchecks any they do not want, and
- *  only the ones left ticked are appended as one tag line. The write goes through the same unchanged-note
- *  check as every other AI edit, so a note edited in another tab while the model was answering is left
- *  alone rather than tagged with names chosen for text that has moved. */
-export function TagSuggest({ note, cfg, onSetup, onInsert, onNotice }: Base & {
-  onInsert: (text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
+ *  only the ones left ticked are written into the note's own `tags` property, beside the tags it already has.
+ *  One tag list per note: the row in the properties block is that list, and it can be edited or removed there
+ *  like any property he typed. The write goes through the same unchanged-note check as every other AI edit,
+ *  so a note edited in another tab while the model was answering is left alone rather than tagged with names
+ *  chosen for text that has moved. */
+export function TagSuggest({ note, cfg, onSetup, onTags, onNotice }: Base & {
+  /** Writes the names into the note's own tags property, merged with what is already there. */
+  onTags: (tags: string[], seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
 }) {
   const [busy, setBusy] = useState(false);
   const [names, setNames] = useState<string[] | null>(null);
@@ -58,11 +61,11 @@ export function TagSuggest({ note, cfg, onSetup, onInsert, onNotice }: Base & {
 
   const add = async () => {
     if (!seen || !picked.size) return;
-    const have = new Set(tagsIn(note.content));
+    const have = new Set(noteTags(note));
     const fresh = [...picked].filter((tag) => !have.has(tag));
     if (!fresh.length) { setErr("Those tags are already on this note."); return; }
     setApplying(true); setErr("");
-    const result = await onInsert(`\n\n${tagsLine(fresh)}\n`, "end", seen);
+    const result = await onTags(fresh, seen);
     setApplying(false);
     if (!result.ok) { setErr(result.reason ?? "Nothing was applied."); return; }
     onNotice?.(`Added ${tagsLine(fresh)}.`);

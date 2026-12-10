@@ -70,8 +70,10 @@ const DRAFT_SYSTEM = `You write a new Markdown note for the user. Use the provid
 - Link related source notes with [[Exact Note Title]] where natural.
 - Reply with the note only, no preamble, no code fences.`;
 
-export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNote, createNote, onBack, onNotice, lookupSemantic, semanticSettings, indexing, openSetup, space, onInsert, onLink, onTrashNote, confirm, createNoteInPlace, onEnableAI }: {
+export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNote, createNote, onBack, onNotice, lookupSemantic, semanticSettings, indexing, openSetup, space, onInsert, onTags, onLink, onTrashNote, confirm, createNoteInPlace, onEnableAI }: {
   onInsert: (note: Note, text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
+  /** Writes suggested tags into the note's own tags property, merged with the tags it already has. */
+  onTags: (note: Note, tags: string[], seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
   onLink: (note: Note, title: string) => void;
   /** Moving a note to the Trash, and the app's own confirmation, for the one merge flow that offers it. */
   onTrashNote: (id: string) => void;
@@ -299,7 +301,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
           </select>
         </label>
         {toolNote && <AssistSheet key={toolNote.id} inline note={toolNote} notes={notes} cfg={cfg} onSetup={() => setSub("setup")} onClose={() => setToolId("")}
-          onInsert={(text, where, seen) => onInsert(toolNote, text, where, seen)} onLink={(title) => onLink(toolNote, title)}
+          onInsert={(text, where, seen) => onInsert(toolNote, text, where, seen)} onTags={(tags, seen) => onTags(toolNote, tags, seen)} onLink={(title) => onLink(toolNote, title)}
           createNote={createNote} onNotice={onNotice} onEnable={onEnableAI} />}
       </div>}
 

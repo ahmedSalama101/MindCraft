@@ -16,6 +16,7 @@ import { headingElement, headingNodeAt, scrollToHeading } from "@/lib/anchors";
 import { toggleTaskAt } from "@/lib/tasks";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig, type AIFeature } from "@/lib/ai";
+import { withTags } from "@/lib/auto-tags";
 import AssistSheet from "./AssistSheet";
 import SelectionActions from "./SelectionActions";
 import { replaceSelection } from "@/lib/selection-actions";
@@ -1034,6 +1035,20 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     return onApplyEdit(note.id, seen, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
   };
 
+  /** Applies suggested tags into the note's own tags property, by the same route an assist edit takes: the note
+   *  has to be the one the person was looking at, a version is written first, and the write refuses if the note
+   *  moved underneath. The tags it already has are merged into, never replaced. */
+  const applyTags = async (tags: string[], seen: AssistSeen) => {
+    const refusal = assistRefusal(note, seen);
+    if (refusal) return { ok: false as const, reason: refusal };
+    try {
+      await recordRevision(note);
+    } catch {
+      return { ok: false as const, reason: "A version of this note could not be saved, so no tag was added. Try again in a moment." };
+    }
+    return onApplyEdit(note.id, seen, (n) => ({ ...n, content: withTags(n.content, tags) }));
+  };
+
   /** Applies an AI result over the words that were selected, by the same route an assist edit takes: the note
    *  has to be the one the person was looking at, a version is written first, and the write refuses if the note
    *  moved underneath. The selection is replaced only where it still is; a range that no longer exists is
@@ -1372,6 +1387,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       {ai && (
         <AssistSheet note={note} notes={notes} cfg={cfg} onClose={() => setAi(false)} onSetup={() => { setAi(false); onSetup(); }}
           onInsert={applyAssist}
+          onTags={applyTags}
           createNote={(title, content) => onCreateNote?.(title, content)}
           onEnable={(id) => onEnableAI?.(id)}
           onLink={(t) => onChange({ content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${t}]]\n` })} />

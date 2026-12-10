@@ -34,6 +34,7 @@ import { folderColor, resolveFolderHue } from "@/lib/folders";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, NOTE_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
 import { AssistSeen, EditConflict, assistRefusal, editIfUnchanged, withAssistText } from "@/lib/assist";
+import { withTags } from "@/lib/auto-tags";
 import { linkTargets, renameLinks } from "@/lib/links";
 import { duplicateNote } from "@/lib/commands/note-commands";
 import { downloadNote } from "@/lib/export-note";
@@ -2201,6 +2202,11 @@ export default function App() {
             if (refusal) return { ok: false, reason: refusal };
             try { await recordRevision(note); } catch { return { ok: false, reason: "A version of the note could not be saved, so nothing was applied." }; }
             return applyEdit(note.id, seen, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
+          }} onTags={async (note, tags, seen) => {
+            const refusal = assistRefusal(note, seen);
+            if (refusal) return { ok: false, reason: refusal };
+            try { await recordRevision(note); } catch { return { ok: false, reason: "A version of the note could not be saved, so no tag was added." }; }
+            return applyEdit(note.id, seen, (n) => ({ ...n, content: withTags(n.content, tags) }));
           }} onLink={(note, title) => patch(note.id, { content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${title}]]\n` })} openSetup={aiSetup} indexing={!!semantic.progress} semanticSettings={
             <SemanticSettings semantic={semantic} cfg={cfg} spaceName={spaceName} confirm={(message) => ask({
               title: "Build the semantic index?", message, confirmLabel: "Send and build", focusCancel: true,

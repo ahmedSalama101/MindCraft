@@ -2,13 +2,16 @@
  *
  *  A suggestion is not an edit. The model replies with candidate names, this file keeps only the ones that
  *  are tags by the app's own rule, and nothing is written until the person picks a name and the write goes
- *  through the note's unchanged-since-it-was-read check. The names are appended as one `#a #b` line, which is
- *  how the app already reads a tag: no property block is rewritten, no existing text moves, and undo takes
- *  the whole line back in one step.
+ *  through the note's unchanged-since-it-was-read check. The names go into the note's own `tags` property,
+ *  the one the properties block, the panel and the tag scanner all already read, so a note has one tag list
+ *  and one place to look at it. An existing list is merged into, never replaced, and the note's text is not
+ *  touched.
  */
 import { indexableText } from "./index-text";
 import type { Note } from "./notes";
-import { noteTags, tagsIn } from "./tags";
+import { parseFrontmatter } from "./frontmatter";
+import { setField } from "./properties";
+import { frontmatterTags, noteTags, tagsIn } from "./tags";
 
 export const TAG_SUGGEST_LIMITS = {
   /** The most note text one request carries. */
@@ -69,16 +72,20 @@ export function parseTagSuggestions(reply: string, existing: readonly string[] =
 /** The line a set of names is written as. */
 export const tagsLine = (tags: readonly string[]) => tags.map((tag) => `#${tag}`).join(" ");
 
-/** The note with the chosen names appended as one tag line.
+/** The note with the chosen names in its own `tags` property.
  *
- *  A name the note already carries is not written again, so tapping the same suggestion twice, or accepting
- *  a name that arrived in another tab in the meantime, adds nothing. The line goes after a blank line at the
- *  end of the note, which is where a person would write it and where the tag scanner reads it. */
+ *  Merged into whatever the property already holds rather than replacing it, so a note he tagged by hand keeps
+ *  its tags and gains the new ones. A name the note already carries - in the property, or written inline in
+ *  its text, which the same scanner reads - is not written again, so accepting a name that arrived in another
+ *  tab meanwhile adds nothing. The note's text is never touched: no line is appended, nothing moves, and a
+ *  note with no frontmatter gets one at the top, which is the only place the property is read from. */
 export function withTags(content: string, tags: readonly string[]): string {
-  const have = new Set(tagsIn(content));
-  const fresh = tags.filter((tag) => !have.has(tag));
+  const have = new Set(tagsIn(content, frontmatterTags(content)));
+  const fresh = tags.map((tag) => tag.trim().toLowerCase()).filter((tag) => tag && !have.has(tag));
   if (!fresh.length) return content;
-  const line = tagsLine(fresh);
-  const base = content.replace(/\s+$/, "");
-  return base ? `${base}\n\n${line}\n` : `${line}\n`;
+  // A note that already names the property `tag` keeps that spelling instead of growing a second list.
+  const key = parseFrontmatter(content)?.properties.find((p) => ["tags", "tag"].includes(p.key.trim().toLowerCase()))?.key ?? "tags";
+  const existing = frontmatterTags(content);
+  const written = new Set(existing.map((tag) => tag.toLowerCase()));
+  return setField(content, { key, type: "tags", values: [...existing, ...fresh.filter((tag) => !written.has(tag))] });
 }

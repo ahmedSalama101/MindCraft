@@ -29,10 +29,12 @@ function FeatureOff({ label, hint, onEnable }: { label: string; hint: string; on
   );
 }
 
-export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInsert, onLink, createNote, onNotice, onEnable, inline = false }: {
+export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInsert, onTags, onLink, createNote, onNotice, onEnable, inline = false }: {
   inline?: boolean;
   note: Note; notes: Note[]; cfg: AIConfig; onSetup: () => void; onClose: () => void;
-  onInsert: (text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>; onLink: (title: string) => void;
+  onInsert: (text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
+  /** Writes suggested tags into the note's own tags property, merged with the tags it already has. */
+  onTags: (tags: string[], seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>; onLink: (title: string) => void;
   /** Saving a proposal as a new note, and saying that it happened. Both are the person's action, not the
    *  sheet's: nothing here writes to a note on its own. */
   createNote: (title: string, content: string) => void;
@@ -96,7 +98,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
 
         <div className="mb-4 border-t border-line pt-3">
           {tagsOn
-            ? <TagSuggest note={note} notes={notes} cfg={cfg} onSetup={onSetup} onInsert={onInsert} createNote={createNote} onNotice={onNotice} />
+            ? <TagSuggest note={note} notes={notes} cfg={cfg} onSetup={onSetup} onTags={onTags} createNote={createNote} onNotice={onNotice} />
             : <FeatureOff label="Tags" hint="Suggest tags for this note from its own text." onEnable={onEnable && (() => onEnable("tags"))} />}
         </div>
 
