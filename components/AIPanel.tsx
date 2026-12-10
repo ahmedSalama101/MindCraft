@@ -2,18 +2,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AIConfig, AIError, Msg, complete, hasKey } from "@/lib/ai";
 import { Note, activeNotes, findByTitle, norm, uniqueTitle } from "@/lib/notes";
-import { SearchIndex, addToIndex, buildIndexInSlices, noteBlock, removeFromIndex } from "@/lib/retrieval";
+import { SearchIndex, addToIndex, buildIndexInSlices, noteBlock, removeFromIndex, rankWith } from "@/lib/retrieval";
 import {
   ANSWER_SYSTEM,
+  ANSWER_LIMITS,
   Source,
   SOURCE_STATE_LABEL,
   planAnswer,
+  planFromRanked,
   planForNotes,
   providerName,
   sentLine,
   sourceState,
   validateCitations,
 } from "@/lib/answer";
+import { cascade, lexicalAnswerStrong, type LookupSemantic } from "@/lib/semantic";
 import { renderMarkdown } from "@/lib/markdown";
 import AISetup from "./AISetup";
 import BackButton from "./BackButton";
@@ -33,6 +36,7 @@ type Turn =
       unsourced?: boolean;
       /** A question that matched nothing: the turn is the two ways forward, not an answer. */
       empty?: string;
+      checkedMeaning?: boolean;
       /** This answer was made over the 3 latest notes because the person asked for that. */
       fallback?: boolean;
       error?: boolean;
@@ -54,7 +58,8 @@ const DRAFT_SYSTEM = `You write a new Markdown note for the user. Use the provid
 - Link related source notes with [[Exact Note Title]] where natural.
 - Reply with the note only, no preamble, no code fences.`;
 
-export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNote, createNote, onBack, onNotice }: {
+export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNote, createNote, onBack, onNotice, lookupSemantic }: {
+  lookupSemantic?: LookupSemantic;
   notes: Note[]; cfg: AIConfig; setCfg: (c: AIConfig) => void; activeId: string | null;
   /** Every note in the space, trash included. The source rows need the trash to say a note moved there
    *  rather than that it vanished. Defaults to `notes`, which is what the tests pass. */
@@ -86,6 +91,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
 
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns, busy, building]);
   useEffect(() => { keptTurns = turns; }, [turns]);
+  useEffect(() => () => { ctl.current?.abort(); }, []);
   const keyed = hasKey(cfg);
   const everyNote = allNotes ?? notes;
 
@@ -148,12 +154,24 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
     if (override === undefined) setInput("");
     setBusy(true);
     const index = await ensureIndex();
-    const plan = planAnswer(activeNotes(everyNote), q, { index, boostId: activeId || undefined });
+    const boostId = activeId || undefined;
+    const ranked = rankWith(index, q, { boostId, limit: ANSWER_LIMITS.maxNotes });
+    let plan = planFromRanked(ranked, q);
+    const checkedMeaning = !!lookupSemantic && !lexicalAnswerStrong(index, q, ranked);
+    if (checkedMeaning) {
+      const search = new AbortController();
+      ctl.current = search;
+      try {
+        const hits = await lookupSemantic(q, ranked, ANSWER_LIMITS.maxNotes, search.signal);
+        if (hits.length) plan = planFromRanked(cascade(ranked, hits, ANSWER_LIMITS.maxNotes), q);
+      } catch { /* Word matches are still usable. */ }
+      if (search.signal.aborted) { setBusy(false); return; }
+    }
     setTurns((t) => [...t, { role: "user", content: q }]);
     if (plan.sources.length === 0) {
       // Nothing matched, so nothing is sent. The two ways forward are offered instead of a fallback nobody
       // asked for: the panel does not quietly decide that the 3 newest notes are about the question.
-      setTurns((t) => [...t, { role: "assistant", content: "", empty: q }]);
+      setTurns((t) => [...t, { role: "assistant", content: "", empty: q, checkedMeaning }]);
       setBusy(false);
       return;
     }
@@ -252,7 +270,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
               <div key={i} className="ms-10 rounded-2xl rounded-ee-sm bg-accent/20 px-3 py-2 text-[15px]" dir="auto">{t.content}</div>
             ) : t.empty ? (
               <div key={i} className="me-6 rounded-2xl rounded-es-sm bg-panel px-3 py-3 text-sm">
-                <p className="mb-2">No note in this space matches that, so nothing was sent to the model.</p>
+                <p className="mb-2">{t.checkedMeaning ? "No note in this space matches that, so no notes were sent to the answer model." : "No note in this space matches that, so nothing was sent to the model."}</p>
                 <div className="flex flex-wrap gap-2">
                   <button onClick={() => inputRef.current?.focus()} className="rounded-lg bg-line px-3 py-2 text-sm">Try different words</button>
                   <button onClick={() => askLatest(t.empty!)} disabled={busy} className="rounded-lg bg-line px-3 py-2 text-sm text-accent disabled:opacity-40">Ask my 3 latest notes</button>

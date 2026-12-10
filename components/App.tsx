@@ -5,6 +5,10 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
+import SemanticSettings from "./SemanticSettings";
+import { useSemantic, broadcastSemanticErase } from "./useSemantic";
+import { clearSemantic, countSemanticRows } from "@/lib/semantic-store";
+import { cascade, type SemanticHit } from "@/lib/semantic";
 import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
 import { debugFlag } from "@/lib/tap-debug";
 import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, docKeys, putRecords, readDoc, readRecord, setPurgeInProgress, setStoreUnreadable, storeIsUnreadable, updateDoc } from "@/lib/store";
@@ -35,7 +39,7 @@ import { duplicateNote } from "@/lib/commands/note-commands";
 import { downloadNote } from "@/lib/export-note";
 import { LARGE_NOTE_CHARS } from "@/lib/limits";
 import { tagCounts, hasTag, noteTags } from "@/lib/tags";
-import { runSearch, snippetTerm } from "@/lib/search";
+import { parseQuery, runSearch, snippetTerm } from "@/lib/search";
 import { type Theme, applyAccent, applyTheme, legacyTheme } from "@/lib/theme";
 import { accentTokens } from "@/lib/accent";
 import AccentPicker from "./AccentPicker";
@@ -989,6 +993,30 @@ export default function App() {
   };
 
   const results = useMemo(() => runSearch(live, q).slice(0, 50), [q, live]);
+  const semantic = useSemantic(ready && !loadFailed ? spaceId.current : "", live, tab === "settings");
+  const semanticQuery = useRef<AbortController | null>(null);
+  const [semanticResults, setSemanticResults] = useState<{ query: string; approval: string | undefined; hits: SemanticHit[]; status: string } | null>(null);
+  useEffect(() => () => { semanticQuery.current?.abort(); }, [semantic.lookup]);
+  const searchByMeaning = async (text: string) => {
+    if (!semantic.lookup || !text.trim() || text.length > 1000 || results.length >= 3) return;
+    const parsed = parseQuery(text);
+    // Exact, tag and folder filters are deliberate constraints, not something to reinterpret remotely.
+    if (!parsed.words.length || parsed.exact.length || parsed.tags.length || parsed.paths.length || /(?:^|\s)(?:tag|path):/i.test(text)) return;
+    semanticQuery.current?.abort();
+    const ctl = new AbortController();
+    semanticQuery.current = ctl;
+    setSemanticResults({ query: text, approval: semantic.meta?.approval, hits: [], status: "Searching by meaning…" });
+    try {
+      const hits = await semantic.lookup(text, results.map((note) => ({ note })), 20, ctl.signal);
+      if (!ctl.signal.aborted) setSemanticResults({ query: text, approval: semantic.meta?.approval, hits, status: hits.length ? "Includes matches by meaning" : "No extra matches by meaning." });
+    } catch {
+      if (!ctl.signal.aborted) setSemanticResults({ query: text, approval: semantic.meta?.approval, hits: [], status: "Couldn't search by meaning. Word matches are still shown." });
+    }
+  };
+  const submitted = semantic.lookup && semanticResults?.query === q && semanticResults.approval === semantic.meta?.approval ? semanticResults : null;
+  const displayResults = submitted?.hits.length
+    ? cascade(results.map((note) => ({ note })), submitted.hits.filter(({ note }) => live.includes(note)), 50)
+    : results;
   const tags = useMemo(() => tagCounts(live), [live]);
   /** Each note's tags as one string, for the rows. A map of strings rather than lists so a row's props stay
    *  identical between keystrokes and the memoised row is skipped. */
@@ -1590,7 +1618,7 @@ export default function App() {
   const eraseAll = async () => {
     const yes = await ask({
       title: "Erase everything?",
-      message: "Every note, every folder and the saved AI key go from this device. This cannot be undone.",
+      message: "Every note, every folder, the semantic index and saved API keys go from this device. This cannot be undone.",
       confirmLabel: "Erase everything",
       destructive: true,
     });
@@ -1606,13 +1634,17 @@ export default function App() {
     // write already asked for has committed, and the flag then stops anything new.
     try { await serial(async () => undefined); } catch { /* a failed write has already been reported */ }
     purging.current = true;
+    semantic.cancel();
+    semanticQuery.current?.abort();
     setPurgeInProgress(true);
+    broadcastSemanticErase();
     // Every step used to be swallowed, and the page reloaded whatever happened. A purge that half worked
     // then looked exactly like one that worked: the app came back with some of the notes still there, or
     // with the offline copy still able to restore them, and nothing said so.
     const failures: string[] = [];
     try { await clearAllStored(); } catch { failures.push("the saved notes"); }
     try { await clearDocs(); } catch { failures.push("the note documents"); }
+    try { await clearSemantic(); } catch { failures.push("the semantic index"); }
     // The preferences are device data like any other: erase-all that left a colour behind is a habit of
     // leaving things behind (ADR-0012 amendment 1, rule 8).
     try { await resetSettings(); await clearLegacyPreferences(); } catch { failures.push("the saved preferences"); }
@@ -1629,6 +1661,7 @@ export default function App() {
       remaining = doc;
       if (doc && (doc.notes.length || doc.folders.length)) left.push(`${doc.notes.length} ${doc.notes.length === 1 ? "note" : "notes"}`);
     } catch { left.push("notes that could not be read back"); }
+    try { if (await countSemanticRows()) left.push("the semantic index"); } catch { left.push("the semantic index could not be checked"); }
     // Version history lives in the same store as the notes, one `revisions:<id>` record per note, and it
     // holds the note's text. A purge that cleared the workspace record but not those records has not
     // erased the notes: it has erased the list they were in.
@@ -1765,7 +1798,8 @@ export default function App() {
   /** What is in the field, shown in place of the tree while there is a query. */
   const resultsPane = (
     <div className="flex-1 overflow-auto px-2 pb-4">
-      {results.length === 0 && (
+      {submitted?.status && <p role="status" className="px-3 py-2 text-xs text-dim">{submitted.status}</p>}
+      {displayResults.length === 0 && (
         <div className="p-4">
           <p className="text-sm text-dim">Nothing matches &ldquo;{q}&rdquo;.</p>
           <button onClick={() => setPalette(true)} className="mt-2 rounded-lg border border-line px-2.5 py-1.5 text-xs text-dim active:bg-line">
@@ -1773,9 +1807,12 @@ export default function App() {
           </button>
         </div>
       )}
-      {results.map((n) => (
-        <NoteResultRow key={n.id} id={n.id} title={n.title} detail={snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder")} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />
-      ))}
+      {displayResults.map((row) => {
+        const n = "note" in row ? row.note : row;
+        const detail = "passage" in row ? row.passage.text.replace(/\s+/g, " ").trim().slice(0, 140)
+          : snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder");
+        return <NoteResultRow key={n.id} id={n.id} title={n.title} detail={detail} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
+      })}
     </div>
   );
 
@@ -1882,6 +1919,10 @@ export default function App() {
         )}
         <button onClick={resetPreferences} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Reset preferences</button>
       </div>
+
+      <SemanticSettings key={spaceId.current} semantic={semantic} spaceName={spaceName} confirm={(message) => ask({
+        title: "Build the semantic index?", message, confirmLabel: "Send and build", focusCancel: true,
+      })} />
 
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">Backup</h3>
       <div className="mb-3 space-y-3">
@@ -2055,8 +2096,15 @@ export default function App() {
               <input
                 id="note-search"
                 value={q}
-                onChange={(e) => { setQ(e.target.value); setTab("notes"); }}
-                onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } if (e.key === "Enter" && e.currentTarget.value.startsWith(">")) { e.preventDefault(); setQ(""); setPalette(true); } }}
+                onChange={(e) => { semanticQuery.current?.abort(); setSemanticResults(null); setQ(e.target.value); setTab("notes"); }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                  if (e.key === "Escape") { semanticQuery.current?.abort(); setSemanticResults(null); setQ(""); e.currentTarget.blur(); }
+                  if (e.key === "Enter" && !e.repeat) {
+                    if (e.currentTarget.value.startsWith(">")) { e.preventDefault(); setQ(""); setPalette(true); }
+                    else void searchByMeaning(e.currentTarget.value);
+                  }
+                }}
                 placeholder="Search notes"
                 dir="auto"
                 aria-label="Search notes"
@@ -2106,7 +2154,7 @@ export default function App() {
           />
         )}
         {tab === "ai" ? (
-          <AIPanel notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)} />
+          <AIPanel key={spaceId.current} lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)} />
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">

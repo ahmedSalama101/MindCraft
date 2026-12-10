@@ -12,12 +12,13 @@
 import type { Note } from "./notes";
 
 const DB_NAME = "mindcraft";
-/** Version 2 adds the `settings` store (ADR-0012 amendment 1). The upgrade only creates it: nothing that
- *  is already stored is touched, so a device that upgrades walks away with its notes exactly as they were
- *  and one empty preferences store. */
-const DB_VERSION = 2;
+/** v2 added settings (ADR-0012 amendment 1); v3 adds the empty semantic store and its space index.
+ *  Upgrades never rewrite notes. An older v2 build can't reopen a v3 database, so roll back app code
+ *  without rolling back this version/store addition. */
+const DB_VERSION = 3;
 export const DOCS = "docs";
 export const SETTINGS_STORE = "settings";
+export const SEMANTIC_STORE = "semantic";
 
 /** The notebook of a device that has not been split into spaces yet. It is the key the migration reads,
  *  proves, and deletes (lib/spaces.ts), and nothing writes it again: a record written here after the move
@@ -94,7 +95,7 @@ function refuseWhenPurging(): void {
 
 /** Refuses a write for either reason: a start that could not read, or a purge in progress. One function so
  *  a writer cannot honour one refusal and forget the other. */
-function refuseWrite(): void {
+export function refuseWrite(): void {
   refuseWhenPurging();
   refuseWhenUnreadable();
 }
@@ -117,12 +118,15 @@ export function openDb(): Promise<IDBDatabase> {
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains(DOCS)) db.createObjectStore(DOCS, { keyPath: "key" });
+        if (!db.objectStoreNames.contains(SEMANTIC_STORE)) {
+          db.createObjectStore(SEMANTIC_STORE, { keyPath: ["space", "id"] }).createIndex("space", "space");
+        }
         if (!db.objectStoreNames.contains(SETTINGS_STORE)) db.createObjectStore(SETTINGS_STORE, { keyPath: "key" });
       };
       request.onsuccess = () => {
         const db = request.result;
         // another tab wants a newer version: let it, rather than blocking the upgrade
-        db.onversionchange = () => db.close();
+        db.onversionchange = () => { db.close(); dbp = null; };
         resolve(db);
       };
       request.onerror = () => reject(request.error ?? new Error("The database could not be opened."));

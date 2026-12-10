@@ -91,16 +91,16 @@ function sourceBlock(n: number, source: Source, passages: Passage[]): string {
  *  A note that cannot fit the remaining budget is dropped whole rather than sent half a passage, and the
  *  sources list is built from what actually went, so the row under the answer never claims a note that was
  *  not sent. */
-function planFromRanked(
-  ranked: { note: Note }[],
+export function planFromRanked(
+  ranked: { note: Note; passage?: Passage }[],
   query: string,
 ): AnswerPlan {
   const picked: { source: Source; passages: Passage[] }[] = [];
   let chars = 0;
-  for (const { note } of ranked) {
+  for (const { note, passage } of ranked) {
     const room = ANSWER_LIMITS.maxInjectedChars - chars;
     if (room <= 0) break;
-    const passages = passagesFor(note, query, {
+    const passages = passage ? [passage] : passagesFor(note, query, {
       windowChars: ANSWER_LIMITS.maxPassageChars,
       noteChars: Math.min(ANSWER_LIMITS.maxNoteChars, room),
       windows: 2,
