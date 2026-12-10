@@ -28,10 +28,25 @@ export function readListSort(): ListSort {
   }
 }
 
+/** Components that draw the order, so a change here reaches them without a second copy of the mode in state. */
+const sortListeners = new Set<() => void>();
+
+export function subscribeListSort(listener: () => void): () => void {
+  sortListeners.add(listener);
+  return () => { sortListeners.delete(listener); };
+}
+
+/** What the server and the first client render say. The page is static HTML, so neither can know what this
+ *  browser last chose; the stored value arrives through the subscription, not through a state set in an effect. */
+export function readListSortOnServer(): ListSort {
+  return "title";
+}
+
 export function writeListSort(mode: ListSort): void {
   try {
     localStorage.setItem(KEY, mode);
   } catch { /* nothing to remember it with */ }
+  for (const listener of sortListeners) listener();
 }
 
 /** The order a list draws in. Every order is total: title breaks a tie, so two notes edited in the same

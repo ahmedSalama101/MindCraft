@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseFrontmatter } from "./frontmatter";
-import { fieldsOf, frontmatterState, inferType, propertyLines, removeField, setField, yamlValue } from "./properties";
+import { fieldsOf, frontmatterState, inferType, propertyLines, readPropertyTypes, readPropertyTypesOnServer, removeField, setField, subscribePropertyTypes, writePropertyType, yamlValue } from "./properties";
 
 const note = (block: string, body = "Body text.\n") => `---\n${block}\n---\n${body}`;
 
@@ -127,5 +127,44 @@ describe("a block that cannot be read", () => {
 
   it("says unreadable for a block that is not key and value", () => {
     expect(frontmatterState("---\njust some words\n---\nBody.\n")).toBe("unreadable");
+  });
+});
+
+describe("the property types remembered on the device", () => {
+  it("reads no chosen types when nothing is stored, and the stored ones otherwise", () => {
+    localStorage.clear();
+    expect(readPropertyTypes()).toEqual({});
+    writePropertyType("author", "text");
+    expect(readPropertyTypes()).toEqual({ author: "text" });
+  });
+
+  it("hands back the same object while the stored string has not changed", () => {
+    localStorage.clear();
+    writePropertyType("due", "date");
+    expect(readPropertyTypes()).toBe(readPropertyTypes());
+  });
+
+  it("reads a broken record as none, and a write replaces it", () => {
+    localStorage.setItem("mindcraft:property-types", "{not json");
+    expect(readPropertyTypes()).toEqual({});
+    writePropertyType("pages", "number");
+    expect(readPropertyTypes()).toEqual({ pages: "number" });
+  });
+
+  it("reads no chosen types on the server", () => {
+    localStorage.clear();
+    writePropertyType("author", "tags");
+    expect(readPropertyTypesOnServer()).toEqual({});
+  });
+
+  it("tells its subscribers when a type is written, and lets them leave", () => {
+    localStorage.clear();
+    const heard = vi.fn();
+    const stop = subscribePropertyTypes(heard);
+    writePropertyType("rating", "number");
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+    writePropertyType("rating", "text");
+    expect(heard).toHaveBeenCalledTimes(1);
   });
 });

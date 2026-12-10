@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { sortNotes } from "./list-sort";
+import { describe, expect, it, vi } from "vitest";
+import { readListSort, readListSortOnServer, sortNotes, subscribeListSort, writeListSort } from "./list-sort";
 import type { Note } from "./notes";
 
 const note = (title: string, created: number, updated: number): Note => ({ id: title, title, folder: "", content: "", created, updated });
@@ -30,5 +30,31 @@ describe("sortNotes", () => {
   it("breaks a tie by title, so two notes cannot swap between renders", () => {
     const tied = [note("two", 1, 5), note("one", 1, 5)];
     expect(sortNotes(tied, "updated").map((n) => n.title)).toEqual(["one", "two"]);
+  });
+});
+
+describe("the order remembered on the device", () => {
+  it("reads title when nothing is stored, and the stored order otherwise", () => {
+    localStorage.clear();
+    expect(readListSort()).toBe("title");
+    writeListSort("updated");
+    expect(readListSort()).toBe("updated");
+  });
+
+  it("reads title on the server, whatever this browser last chose", () => {
+    localStorage.clear();
+    writeListSort("created");
+    expect(readListSortOnServer()).toBe("title");
+  });
+
+  it("tells its subscribers when the order is written, and lets them leave", () => {
+    localStorage.clear();
+    const heard = vi.fn();
+    const stop = subscribeListSort(heard);
+    writeListSort("tag");
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+    writeListSort("title");
+    expect(heard).toHaveBeenCalledTimes(1);
   });
 });

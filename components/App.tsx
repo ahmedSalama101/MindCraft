@@ -46,7 +46,7 @@ import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, Not
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { BOOKMARKS_FOLDER, favouritedNotes, isBookmark } from "@/lib/favourites";
 import { ConfirmDialog, type Confirm, type PendingConfirm } from "./ConfirmDialog";
-import { LIST_SORTS, readListSort, sortNotes, writeListSort, type ListSort } from "@/lib/list-sort";
+import { LIST_SORTS, readListSort, readListSortOnServer, sortNotes, subscribeListSort, writeListSort, type ListSort } from "@/lib/list-sort";
 import ColourPalette from "./ColourPalette";
 import { chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
@@ -310,10 +310,10 @@ export default function App() {
     const box = el.getBoundingClientRect();
     setColourFor({ id, x: Math.max(8, Math.min(box.left, window.innerWidth - 208)), y: box.bottom + 8 });
   }, []);
-  /** How the notes list is ordered. Read from the device after mount: the page is static HTML, so the first
-   *  paint cannot know what this browser last chose. */
-  const [sortBy, setSortBy] = useState<ListSort>("title");
-  useEffect(() => { setSortBy(readListSort()); }, []);
+  /** How the notes list is ordered. Read through the store rather than a state set in an effect: the page is
+   *  static HTML, so the server render and the first client render both say title, and the stored order
+   *  arrives with the subscription. */
+  const sortBy = useSyncExternalStore(subscribeListSort, readListSort, readListSortOnServer);
   const [palette, setPalette] = useState(false);
   // The flag lives in the URL, which only the browser has, so read it through a store instead of state set from
   // an effect: the server render and the first client render both say no.
@@ -1627,7 +1627,7 @@ export default function App() {
     <div className="flex-1 overflow-auto px-2 pb-4">
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
         <span className="text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">Notes</span>
-        <SortMenu mode={sortBy} onPick={(m) => { setSortBy(m); writeListSort(m); }} />
+        <SortMenu mode={sortBy} onPick={writeListSort} />
       </div>
       {(() => {
         const loose = sortNotes(live.filter((n) => !n.folder && !isBookmark(n)), sortBy, (n) => noteTags(n));

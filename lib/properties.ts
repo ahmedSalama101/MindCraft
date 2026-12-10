@@ -41,6 +41,48 @@ const DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
 const NUMBER = /^-?\d+(\.\d+)?$/;
 
 /** The type a value looks like, when nobody has said otherwise. */
+/** The types a person chose, by property name, remembered on this device.
+ *
+ *  A plain markdown file has nowhere to keep a type, and Obsidian keeps them per vault for the same reason.
+ *  It is a store read through `useSyncExternalStore` rather than component state set from an effect: the
+ *  note then renders once with the types it has instead of twice, and a type chosen in one place reaches
+ *  every reader of it. The snapshot is cached by the stored string, because `useSyncExternalStore` compares
+ *  snapshots by identity and a fresh object on every read would re-render forever.
+ */
+const TYPES_KEY = "mindcraft:property-types";
+const NO_TYPES: Record<string, PropertyType> = {};
+let typesCache: { raw: string | null; value: Record<string, PropertyType> } | null = null;
+const typeListeners = new Set<() => void>();
+
+export function readPropertyTypes(): Record<string, PropertyType> {
+  let raw: string | null = null;
+  try { raw = window.localStorage.getItem(TYPES_KEY); } catch { /* a blocked store reads as none */ }
+  if (!typesCache || typesCache.raw !== raw) {
+    let value = NO_TYPES;
+    if (raw) {
+      try { value = JSON.parse(raw) as Record<string, PropertyType>; } catch { /* a broken record reads as none */ }
+    }
+    typesCache = { raw, value };
+  }
+  return typesCache.value;
+}
+
+export function subscribePropertyTypes(listener: () => void): () => void {
+  typeListeners.add(listener);
+  return () => { typeListeners.delete(listener); };
+}
+
+/** The server has no store, and neither has the first client render: both read as no chosen types. */
+export function readPropertyTypesOnServer(): Record<string, PropertyType> {
+  return NO_TYPES;
+}
+
+export function writePropertyType(key: string, type: PropertyType): void {
+  const next = { ...readPropertyTypes(), [key]: type };
+  try { window.localStorage.setItem(TYPES_KEY, JSON.stringify(next)); } catch { /* see above */ }
+  for (const listener of typeListeners) listener();
+}
+
 export function inferType(key: string, values: readonly string[], list: boolean): PropertyType {
   const name = key.trim().toLowerCase();
   // The tags property is the one name Obsidian reserves for its own type, and the three default list names

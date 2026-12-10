@@ -1,5 +1,5 @@
 "use client";
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { SLASH_ITEMS, applyHeading, applySlash, slashAt, slashItems } from "@/lib/slash";
 import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInBody, titleInHeader, stripTitleHeading, type TitleSurface } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
@@ -27,10 +27,14 @@ import { BINDINGS, type Binding, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
 import { marksAt } from "@/lib/editor/marks";
 import { commandCaret } from "@/lib/editor/caret";
-import { fieldsOf, removeField, setField } from "@/lib/properties";
+import { fieldsOf, readPropertyTypes, readPropertyTypesOnServer, removeField, setField, subscribePropertyTypes, writePropertyType } from "@/lib/properties";
 import type { Field, PropertyType } from "@/lib/properties";
 import PropertiesPanel, { type PanelTab } from "./PropertiesPanel";
 import CodeMirrorSurface, { type SurfaceHandle } from "./CodeMirrorSurface";
+
+/** What the outline draws when the rows it holds were scanned from other text. One shared empty array, so the
+ *  panel does not see a new prop identity on every render. */
+const NO_HEADINGS: Heading[] = [];
 
 type Props = {
   /** The shortcut table in force, with the person's own choices applied. Defaults when not given. */
@@ -353,21 +357,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
   // The note panel: properties and outline, two tabs of one panel. `null` is closed.
   const [panel, setPanel] = useState<PanelTab | null>(null);
-  /** Types the person chose, by property name. Remembered here rather than in the note: a plain markdown file
-   *  has nowhere to keep a type, and Obsidian keeps them per vault for the same reason. */
-  const [propertyTypes, setPropertyTypes] = useState<Record<string, PropertyType>>({});
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem("mindcraft:property-types");
-      if (raw) setPropertyTypes(JSON.parse(raw) as Record<string, PropertyType>);
-    } catch { /* a broken or blocked store is not worth a note that will not open */ }
-  }, []);
+  /** Types the person chose, by property name, read from the device store rather than copied into state here:
+   *  a plain markdown file has nowhere to keep a type, and Obsidian keeps them per vault for the same reason. */
+  const propertyTypes = useSyncExternalStore(subscribePropertyTypes, readPropertyTypes, readPropertyTypesOnServer);
   const rememberType = (key: string, type: PropertyType) => {
-    setPropertyTypes((prev) => {
-      const next = { ...prev, [key]: type };
-      try { window.localStorage.setItem("mindcraft:property-types", JSON.stringify(next)); } catch { /* see above */ }
-      return next;
-    });
+    // The store writes the record and tells this component, so there is no second copy to keep in step.
+    writePropertyType(key, type);
     // Changing a type changes the shape of the value too, so the note is written with the new type at once.
     const field = fieldsOf(note.content, propertyTypes).find((f) => f.key === key);
     if (field) setContent(setField(note.content, { ...field, type }));
@@ -1039,14 +1034,13 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // Scanned when the outline opens and again once the person stops typing, never on every character: the
   // scan walks the whole note through that mask, and paying it per keystroke is what made an open outline
   // cost the note its typing (audit O7).
-  const [headings, setHeadings] = useState<Heading[]>([]);
+  /** The outline rows, and the note text they were scanned from. Keeping the text beside the rows is what
+   *  lets the effect below stop clearing state when the panel closes: rows that belong to other text are not
+   *  drawn, and rows for the same text are still the right rows, so there is nothing to setState about. */
+  const [headings, setHeadings] = useState<{ from: string; rows: Heading[] }>({ from: "", rows: [] });
   const scannedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (panel !== "outline") {
-      scannedFor.current = null;
-      setHeadings((h) => (h.length ? [] : h));
-      return;
-    }
+    if (panel !== "outline") { scannedFor.current = null; return; }
     if (scannedFor.current === note.content) return;
     const opening = scannedFor.current === null;
     const t = setTimeout(() => {
@@ -1054,7 +1048,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       const all = headingsIn(note.content);
       // The note's own name is not a section of it. The header above already says it, and reading draws the
       // body without that line, so a row for it pointed at a heading the reader cannot see (audit O4).
-      setHeadings(removed > 0 ? all.slice(1) : all);
+      setHeadings({ from: note.content, rows: removed > 0 ? all.slice(1) : all });
     }, opening ? 0 : 180);
     return () => clearTimeout(t);
   }, [panel, note.content, removed]);
@@ -1390,7 +1384,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           <div className="absolute inset-x-0 top-0 shadow-[var(--shadow-island)]">
             <PropertiesPanel
               content={note.content}
-              headings={headings}
+              headings={headings.from === note.content ? headings.rows : NO_HEADINGS}
               tab={panel}
               onTab={setPanel}
               onClose={() => setPanel(null)}
