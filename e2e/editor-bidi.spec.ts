@@ -53,3 +53,46 @@ test("End and Home stay on the line the caret is on, and typing at either end la
   await page.keyboard.insertText("Y");
   await expect.poll(async () => (await bodyText(page)).split("\n")[ARABIC_LINE]).toMatch(/^Yهذا سطر عربي/);
 });
+
+/** The caret's position as "line index : offset inside that line", read from CodeMirror's selection state.
+ *
+ *  Decorations split a line into several text nodes, so a node-local offset is not comparable from one press
+ *  to the next; this counts the line's text as one string, which is what the note holds.
+ */
+async function caretAt(page: import("@playwright/test").Page): Promise<string> {
+  return page.evaluate(() => {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return "none";
+    const range = selection.getRangeAt(0);
+    const start = range.startContainer;
+    const element = start.nodeType === Node.TEXT_NODE ? start.parentElement : (start as HTMLElement);
+    const line = element?.closest(".cm-line");
+    if (!line) return "none";
+    const lines = Array.from(document.querySelectorAll(".cm-line"));
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let offset = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node === start) return `${lines.indexOf(line)}:${offset + range.startOffset}`;
+      offset += (node.textContent ?? "").length;
+    }
+    return "none";
+  });
+}
+
+test("ArrowLeft on an Arabic line steps through that line, one position at a time", async ({ page }) => {
+  await openMixedNote(page);
+  const line = page.locator(".cm-line").nth(ARABIC_LINE);
+  await line.click();
+  await page.keyboard.press("Home");
+  expect(await caretAt(page), "Home puts the caret at the line's start").toBe(`${ARABIC_LINE}:0`);
+  const walk: string[] = [];
+  for (let i = 0; i < 10; i += 1) {
+    await page.keyboard.press("ArrowLeft");
+    walk.push(await caretAt(page));
+  }
+  // Right to left, the caret walks forward through the line and stays on it. Before each line had a direction
+  // of its own the first press left the line altogether and the rest wandered through the line above it.
+  expect(walk, "ten presses walk the line and stay on it").toEqual(
+    Array.from({ length: 10 }, (_, i) => `${ARABIC_LINE}:${i + 1}`),
+  );
+});

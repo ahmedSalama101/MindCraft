@@ -65,6 +65,22 @@ export const lineDirections = ViewPlugin.fromClass(
   { decorations: (plugin) => plugin.decorations },
 );
 
+/** What this does not fix, measured rather than guessed.
+ *
+ *  At a line break between two directions the caret can bounce between the two positions that share a column.
+ *  On this build, from the end of an Arabic line (line 2, offset 39) ArrowLeft goes to the start of the line
+ *  below (3:0), and ArrowLeft there comes back to 2:39. Before this extension, the same presses from 2:39 gave
+ *  3:0 and then 3:3, 3:2, 3:1, 3:4, 3:5, 3:31 - the boundary was broken either way, only differently.
+ *
+ *  The cause is that CodeMirror keeps the caret's column across a line break, and at that boundary the two
+ *  positions are in the same column. Three fixes were tried and measured: swapping the arrow keys on a
+ *  right-to-left line (worse: it reversed the within-line walk this file exists to fix), and two versions of a
+ *  keymap that crosses the break logically (both bounced, because at the boundary "forward on a right-to-left
+ *  line" and "backward on a left-to-right line" name the same position). Doing it properly needs a
+ *  direction-of-travel rule - once the caret has crossed into a right-to-left line while moving backwards, keep
+ *  moving logically backwards - which is a change of behaviour that should be decided, not guessed.
+ */
+
 /** What the editor's extension set adds for direction: the per-line attribute above, and the facet that makes
  *  CodeMirror read it. */
 export const perLineDirection: Extension = [EditorView.perLineTextDirection.of(true), lineDirections];
