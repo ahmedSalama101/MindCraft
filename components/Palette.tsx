@@ -171,7 +171,10 @@ export default function Palette({
       setIdx(0);
       return;
     }
-    close();
+    // Choosing a row closes at once, not after the fade: the row's own work starts on this frame and the
+    // palette must not still be on screen, or the next shortcut would be toggling a surface that is
+    // already on its way out. The exit is for the dismissals that do nothing else - Escape and the scrim.
+    onClose();
     row.run?.();
   };
 
@@ -224,7 +227,7 @@ export default function Palette({
   const saveCapture = () => {
     const t = text.trim();
     if (!t) return;
-    close();
+    onClose();
     onCapture(t);
   };
 
