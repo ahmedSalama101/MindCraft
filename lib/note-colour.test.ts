@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chosenHue, noteColor, noteHueFrom, withNoteColour } from "./note-colour";
+import { chosenHue, migrateWelcomeColour, noteColor, noteHue, noteHueFrom, withNoteColour } from "./note-colour";
 import type { Note } from "./notes";
 
 const note = (content: string, folder = ""): Note => ({ id: "n1", title: "n1", folder, content, created: 0, updated: 0 });
@@ -40,5 +40,26 @@ describe("a note's colour", () => {
 
   it("does not read a colour out of a value that is not a hue", () => {
     expect(noteHueFrom("---\ncolor: red\n---\n\nbody\n")).toBeNull();
+  });
+});
+
+const n = (over: Partial<Note>): Note => ({ id: "x", title: "x", folder: "", content: "", created: 0, updated: 0, ...over });
+
+describe("the colour an old welcome note carried", () => {
+  it("is taken out of that note, and out of no other", () => {
+    const welcome = n({ id: "w1", title: "Welcome to MindCraft", content: "---\ncolor: 68\n---\n\n# Welcome to MindCraft\n\nmy own words" });
+    const mine = n({ id: "m1", title: "My note", content: "---\ncolor: 120\n---\n\nsomething I wrote" });
+    const out = migrateWelcomeColour([welcome, mine]);
+    expect(noteHue(out[0])).toBeNull();
+    expect(out[0].content).toContain("my own words");
+    expect(noteHue(out[1])).toBe(120);
+    expect(out[1].content).toBe(mine.content);
+  });
+
+  it("leaves the note untouched when it has no colour, and does not move its timestamp", () => {
+    const plain = n({ id: "w2", title: "Welcome to MindCraft", content: "# Welcome to MindCraft\n\nhello" });
+    expect(migrateWelcomeColour([plain])[0]).toBe(plain);
+    const coloured = n({ id: "w3", title: "Welcome to MindCraft", content: "---\ncolor: 68\n---\n\nhi", updated: 1000 });
+    expect(migrateWelcomeColour([coloured])[0].updated).toBe(1000);
   });
 });

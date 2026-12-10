@@ -38,6 +38,26 @@ export function noteHueFrom(content: string): number | null {
 
 export const noteHue = (note: Note): number | null => noteHueFrom(note.content);
 
+/** The seeded welcome note, with the colour property taken out of it.
+ *
+ *  Older builds seeded that note with a colour of its own, and it surfaced as a "color" row in the note's
+ *  properties - the one place a colour was never supposed to be. Only a note titled exactly the seed title is
+ *  touched, and only its colour key: anything else in that note, including words he added to it, is left
+ *  alone, and no other note is read for this at all. `updated` is deliberately not moved, so a migration is
+ *  not mistaken for him editing the note this week. */
+export const WELCOME_TITLE = "Welcome to MindCraft";
+export function migrateWelcomeColour(notes: Note[]): Note[] {
+  let changed = false;
+  const out = notes.map((note) => {
+    if (note.title !== WELCOME_TITLE) return note;
+    const front = parseFrontmatter(note.content);
+    if (!front || !front.properties.some((property) => isColourKey(property.key))) return note;
+    changed = true;
+    return { ...note, content: removeField(note.content, NOTE_COLOUR_KEY) };
+  });
+  return changed ? out : notes;
+}
+
 /** The colour a note is drawn in: its own if it has one, its folder's otherwise, and null when it has
  *  neither (an unfiled note with no colour of its own), so a caller can fall back to its own palette. */
 export function noteColor(note: Note, folderHues: Record<string, number> | undefined): string | null {

@@ -377,3 +377,17 @@ describe("transclusion: ![[Target]]", () => {
     expect(html).not.toContain("data-task");
   });
 });
+
+describe("a note's properties block", () => {
+  it("never draws the colour as a row, and still draws the properties he typed", () => {
+    const html = renderMarkdown("---\ncolor: 68\ntags: work\nstatus: done\n---\n\n# Body\n", []);
+    expect(html).toContain("tags");
+    expect(html).toContain("status");
+    expect(html).not.toContain("color");
+    expect(html).not.toContain("68");
+  });
+
+  it("draws nothing at all when the colour is the only property", () => {
+    expect(renderMarkdown("---\ncolor: 68\n---\n\nbody", [])).not.toContain("property");
+  });
+});

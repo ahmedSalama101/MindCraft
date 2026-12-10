@@ -1,5 +1,6 @@
 import type { MigrationOutcome } from "./migrate";
 import { type Note, type NoteRepairs, migrateBrand, sanitizeFolders, sanitizeNotesWithReport } from "./notes";
+import { migrateWelcomeColour } from "./note-colour";
 
 /** What the app may do at startup, decided before anything is written.
  *
@@ -28,7 +29,7 @@ export type StartupResult =
  *  must not be two different readings of the same record (lib/spaces.ts). */
 export const loadStoredNotes = (raw: unknown): { notes: Note[]; repairs: NoteRepairs } => {
   const report = sanitizeNotesWithReport(raw, { repairBrokenRecords: true });
-  return { notes: migrateBrand(report.notes), repairs: report.repairs };
+  return { notes: migrateWelcomeColour(migrateBrand(report.notes)), repairs: report.repairs };
 };
 
 export async function decideStartup(deps: StartupDeps): Promise<StartupResult> {
