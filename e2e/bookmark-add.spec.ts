@@ -134,8 +134,9 @@ test("the palette's Add bookmark… opens the same dialog", async ({ page }) => 
   const search = page.getByPlaceholder("Search notes or run a command");
   await expect(search).toBeVisible();
   await search.fill("bookmark");
-  // The palette row carries its hint beside the label, so its accessible name is "Add bookmark… link".
-  await page.getByRole("button", { name: /^Add bookmark/ }).click();
+  // The palette row carries its hint beside the label, so its accessible name is "Add bookmark… link". It is
+  // an option in the palette's listbox, which is what the arrow keys move through and what Enter runs.
+  await page.getByRole("option", { name: /^Add bookmark/ }).click();
   await expect(dialog(page)).toBeVisible();
   await shot(page, "03-palette");
   await page.keyboard.press("Escape");

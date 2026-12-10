@@ -1264,6 +1264,30 @@ export default function App() {
     { id: "folder", label: "New folder", run: newFolder },
     { id: "today", label: "Open today's daily note", hint: dayTitle(), run: openDaily },
     { id: "theme", label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, run: toggleTheme },
+    // Two lists that open inside the palette rather than closing it. The theme switch above stays as it is:
+    // it is the one keystroke a person who flips themes all day uses, and a page in front of it would be a
+    // step added to the path that was already the shortest.
+    {
+      id: "themepick",
+      label: "Theme…",
+      hint: "light, dark or the device",
+      sub: [
+        { id: "theme:light", label: "Light", hint: prefs.theme === "light" ? "current" : undefined, run: () => { void setThemeMode("light"); } },
+        { id: "theme:dark", label: "Dark", hint: prefs.theme === "dark" ? "current" : undefined, run: () => { void setThemeMode("dark"); } },
+        { id: "theme:system", label: "Match the device", hint: prefs.theme === "system" ? "current" : undefined, run: () => { void setThemeMode("system"); } },
+      ],
+    },
+    {
+      id: "sort",
+      label: "Sort notes by…",
+      hint: "the order of the notes list",
+      sub: LIST_SORTS.map((sort) => ({
+        id: "sort:" + sort.mode,
+        label: sort.label,
+        hint: sortBy === sort.mode ? "current" : undefined,
+        run: () => { setSortBy(sort.mode); writeListSort(sort.mode); },
+      })),
+    },
     { id: "tplnew", label: "New template", hint: "Templates", run: newTemplate },
     ...templates.map((t) => ({ id: "tpl:" + t.id, label: "New note from template: " + t.title, hint: "template", run: () => fromTemplate(t) })),
     { id: "search", label: "Search notes", run: () => { setTab("notes"); setOpen(false); document.getElementById("note-search")?.focus(); } },

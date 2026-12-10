@@ -37,13 +37,18 @@ const buttonWith = (root: HTMLElement, text: string) => {
   return found;
 };
 /** A palette row. Its text is the label, the hint and the shortcut run together, so it is matched by the
- *  label it starts with, with an optional further filter for the two rows that share a prefix. */
-const paletteEntry = (root: HTMLElement, label: string, extra: (text: string) => boolean = () => true) => {
-  const found = buttons(root).find((b) => {
-    const text = (b.textContent ?? "").trim();
+ *  label it starts with, with an optional further filter for the two rows that share a prefix.
+ *
+ *  A row is a `role="option"` in the palette's listbox, not a button: the list is one combobox/listbox
+ *  control the arrow keys move through, and a row that was also a button would be a second thing Tab could
+ *  reach inside it. */
+const paletteRow = (root: HTMLElement, label: string, extra: (text: string) => boolean = () => true) => {
+  const rows = Array.from(root.querySelectorAll<HTMLElement>('[role="option"]'));
+  const found = rows.find((row) => {
+    const text = (row.textContent ?? "").trim();
     return text.startsWith(label) && extra(text);
   });
-  if (!found) throw new Error(`no palette row starts with "${label}"; the rows read: ${buttons(root).map((b) => (b.textContent ?? "").trim()).join(" | ")}`);
+  if (!found) throw new Error(`no palette row starts with "${label}"; the rows read: ${rows.map((r) => (r.textContent ?? "").trim()).join(" | ")}`);
   return found;
 };
 const buttonLabelled = (root: HTMLElement, label: string) => {
@@ -82,7 +87,7 @@ const createFromPalette = async (root: HTMLElement) => {
   const search = root.querySelector<HTMLInputElement>('input[placeholder="Search notes or run a command"]');
   if (!search) throw new Error("the palette did not open");
   await typeInto(search, "New note");
-  await click(paletteEntry(root, "New note", (t) => !t.startsWith("New note from template")));
+  await click(paletteRow(root, "New note", (t) => !t.startsWith("New note from template")));
 };
 const pressKey = async (target: EventTarget, key: string) => {
   await act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true })); });
@@ -151,7 +156,7 @@ describe("creating a note at the root", () => {
     await writeDoc(WORKSPACE_KEY, { notes: [], folders: [] });
     await mount();
     await pressKey(document.body, "k");
-    await click(paletteEntry(container, "New note", (t) => !t.includes("template")));
+    await click(paletteRow(container, "New note", (t) => !t.includes("template")));
     expect(noteRows(container)).toContain("Untitled");
   });
 
@@ -183,7 +188,7 @@ describe("creating a note at the root", () => {
     // The palette shows six commands before a query narrows them, so the template is reached by typing its
     // name, which is also how a person reaches it.
     await typeInto(search as HTMLInputElement, "Daily");
-    await click(paletteEntry(container, "New note from template: Daily"));
+    await click(paletteRow(container, "New note from template: Daily"));
     const rows = noteRows(container);
     expect(rows.some((t) => t.startsWith("Daily "))).toBe(true);
   });
