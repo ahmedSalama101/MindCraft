@@ -1,0 +1,148 @@
+/** The links a note's meaning implies but its text never wrote.
+ *
+ *  A note's chunks are already embedded (lib/semantic-store.ts), so this is arithmetic over vectors that
+ *  are on the device: no network call, no provider key, nothing new stored. Each note - a bookmark
+ *  included, because a bookmark's content is the page it clipped - is pooled into one unit vector, and two
+ *  notes are linked when those vectors are close enough.
+ *
+ *  What comes back is deliberately small: the best few pairs per note and the two passages that carried the
+ *  score. A link is a suggestion, so the modal that opens on one can show the evidence rather than a story
+ *  about the evidence.
+ */
+import { isDeleted, type Note } from "./notes";
+import { isCurrent, vectorNorm } from "./semantic";
+import type { SemanticSnapshot } from "./semantic-store";
+
+/** A passage of a note, as the index recorded it: offsets into the note's indexable text. */
+export type LinkPassage = { start: number; end: number; headings: string[] };
+
+export type HiddenPair = {
+  /** The two notes, in a stable order: `a` sorts before `b`, so a pair is never reported twice. */
+  a: string;
+  b: string;
+  /** Cosine of the two pooled vectors, 0 to 1. */
+  score: number;
+  /** The chunk from each side that matched best: what the modal shows as the reason. */
+  aPassage: LinkPassage;
+  bPassage: LinkPassage;
+};
+
+export type HiddenOptions = {
+  /** How many links one note may carry. Three keeps a suggested graph readable; a note in twenty pairs
+   *  says nothing about itself. */
+  topK?: number;
+  /** Below this cosine there is no link. The default is conservative on purpose: an invented link costs
+   *  more trust than a missing one. */
+  min?: number;
+  /** A cap on the whole picture, so a large space cannot ask the canvas for tens of thousands of lines. */
+  maxPairs?: number;
+};
+
+export const HIDDEN_DEFAULTS = { topK: 3, min: 0.72, maxPairs: 600 };
+
+/** One unit vector per note: the mean of its chunk vectors, pooled per dimension and normalized.
+ *  Pooling rather than taking the first chunk is what makes a long note's second half count. */
+function pooled(vectors: Int8Array[]): Float32Array | null {
+  const dims = vectors[0]?.length ?? 0;
+  if (!dims) return null;
+  const sum = new Float32Array(dims);
+  let used = 0;
+  for (const vector of vectors) {
+    if (vector.length !== dims) continue;
+    for (let i = 0; i < dims; i += 1) sum[i] += vector[i];
+    used += 1;
+  }
+  if (!used) return null;
+  for (let i = 0; i < dims; i += 1) sum[i] /= used;
+  let norm = 0;
+  for (let i = 0; i < dims; i += 1) norm += sum[i] * sum[i];
+  if (!norm) return null;
+  const scale = 1 / Math.sqrt(norm);
+  for (let i = 0; i < dims; i += 1) sum[i] *= scale;
+  return sum;
+}
+
+type Ready = { id: string; vector: Float32Array };
+
+/** The notes that can take part: not deleted, still matching the index, and holding at least one vector. */
+export function readyNotes(snapshot: SemanticSnapshot, notes: Note[]): Ready[] {
+  const meta = snapshot.meta;
+  if (!meta) return [];
+  const out: Ready[] = [];
+  for (const note of notes) {
+    if (isDeleted(note)) continue;
+    const row = snapshot.notes.get(note.id);
+    if (!isCurrent(row, note, meta)) continue;
+    const vector = pooled(row.chunks.map((chunk) => chunk.vector));
+    if (vector) out.push({ id: note.id, vector });
+  }
+  // A stable order, so two runs over the same data produce the same pairs in the same order.
+  return out.sort((x, y) => x.id.localeCompare(y.id));
+}
+
+/** The best chunk of `row` against a pooled vector, which is the passage the modal shows. */
+function bestChunk(snapshot: SemanticSnapshot, id: string, other: Float32Array): LinkPassage | null {
+  const row = snapshot.notes.get(id);
+  if (!row) return null;
+  let best: LinkPassage | null = null;
+  let bestScore = -Infinity;
+  for (const chunk of row.chunks) {
+    if (chunk.vector.length !== other.length || !chunk.norm) continue;
+    let dot = 0;
+    for (let i = 0; i < other.length; i += 1) dot += other[i] * chunk.vector[i];
+    const score = dot / chunk.norm;
+    if (score <= bestScore) continue;
+    bestScore = score;
+    best = { start: chunk.start, end: chunk.end, headings: chunk.headings };
+  }
+  return best;
+}
+
+/**
+ * The pairs a space's notes imply, best first.
+ *
+ * O(n^2) in the number of notes, which is why it is called from a worker and cached per index generation
+ * rather than from a render: at his size it is instant, and at 2,000 notes it is one long pass, not a
+ * stutter in the middle of a pan.
+ */
+export function hiddenPairs(snapshot: SemanticSnapshot, notes: Note[], options: HiddenOptions = {}): HiddenPair[] {
+  const { topK, min, maxPairs } = { ...HIDDEN_DEFAULTS, ...options };
+  const ready = readyNotes(snapshot, notes);
+  if (ready.length < 2) return [];
+  const byId = new Map(ready.map((r) => [r.id, r]));
+  // Every pair above the threshold, best first, then taken greedily while both ends still have room. A
+  // pair is a suggestion, and the thing that makes suggestions unreadable is one note in fifteen of them,
+  // so the limit is enforced on the picture rather than per side: each note ends with at most `topK`.
+  const candidates: { a: string; b: string; score: number }[] = [];
+  for (let i = 0; i < ready.length; i += 1) {
+    const a = ready[i];
+    for (let j = i + 1; j < ready.length; j += 1) {
+      const b = ready[j];
+      let dot = 0;
+      for (let k = 0; k < a.vector.length; k += 1) dot += a.vector[k] * b.vector[k];
+      // `dot` is already a cosine: both vectors are unit length.
+      if (dot >= min) candidates.push({ a: a.id, b: b.id, score: dot });
+    }
+  }
+  candidates.sort((x, y) => y.score - x.score || x.a.localeCompare(y.a) || x.b.localeCompare(y.b));
+  const used = new Map<string, number>();
+  const pairs: HiddenPair[] = [];
+  for (const { a, b, score } of candidates) {
+    if (pairs.length >= maxPairs) break;
+    if ((used.get(a) ?? 0) >= topK || (used.get(b) ?? 0) >= topK) continue;
+    const aPassage = bestChunk(snapshot, a, byId.get(b)!.vector);
+    const bPassage = bestChunk(snapshot, b, byId.get(a)!.vector);
+    if (!aPassage || !bPassage) continue;
+    used.set(a, (used.get(a) ?? 0) + 1);
+    used.set(b, (used.get(b) ?? 0) + 1);
+    pairs.push({ a, b, score, aPassage, bPassage });
+  }
+  return pairs;
+}
+
+/** The pair's key, for the graph to match a click back to the link it drew. */
+export const pairKey = (a: string, b: string) => (a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`);
+
+/** Exported for the tests that pin the pooling rule: a note's vector is the mean of its chunks. */
+export const poolNoteVectors = pooled;
+export const normOf = vectorNorm;
