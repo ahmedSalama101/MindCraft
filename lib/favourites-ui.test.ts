@@ -52,6 +52,12 @@ const byLabel = (label: string) => container.querySelector<HTMLElement>(`button[
 const buttonSaying = (text: string) =>
   Array.from(container.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === text);
 
+/** Every button whose visible label is exactly this title: the same row in whichever list is on screen. */
+const rowsSaying = (title: string) =>
+  Array.from(container.querySelectorAll("button")).filter(
+    (b) => (((b.querySelector("span")?.textContent ?? b.textContent) ?? "").trim() === title),
+  );
+
 const openNote = async (title: string) => {
   const row = Array.from(container.querySelectorAll("button")).find((b) => ((b.querySelector("span")?.textContent ?? b.textContent) ?? "").trim() === title);
   if (!row) throw new Error(`no note row reads "${title}"`);
@@ -107,41 +113,68 @@ describe("the star on the reading bar", () => {
   });
 });
 
-describe("the favourites section", () => {
-  it("is not there when nothing is favourited", async () => {
+/** The tab is a place, not a section: it holds what the star writes, and it is reached the way Notes and
+ *  Bookmarks are, from the row of tabs. */
+describe("the favourites tab", () => {
+  it("sits beside Notes and Bookmarks and says what it is when it is empty", async () => {
     await writeDoc(WORKSPACE_KEY, { notes: [note({ title: "One" })], folders: [] });
     await mountApp();
-    expect(buttonSaying("Favourites")).toBeUndefined();
+    const labels = Array.from(container.querySelectorAll("button"))
+      .map((b) => (b.textContent ?? "").trim())
+      .filter((t) => t === "Notes" || t === "Bookmarks" || t === "Favourites");
+    expect(labels).toEqual(["Notes", "Bookmarks", "Favourites"]);
+    await click(buttonSaying("Favourites")!);
+    await settle(30);
+    expect(container.textContent).toContain("No favourites yet");
+    // The star is the only way in, so the empty state points at it rather than offering a second path.
+    expect(buttonSaying("Save a link")).toBeUndefined();
   });
 
-  it("splits the notes from the bookmarks, and leaves a trashed one out", async () => {
-    const favourited = note({ title: "Starred note", favouritedAt: 200 });
+  it("lists a starred note and a starred bookmark, newest mark first, and leaves a trashed one out", async () => {
+    const starred = note({ title: "Starred note", favouritedAt: 200 });
     const bookmark = note({ title: "Starred link", folder: "Bookmarks", content: "https://example.com/page", favouritedAt: 300 });
     const trashed = note({ title: "Starred and trashed", favouritedAt: 400, deletedAt: 500 });
-    await writeDoc(WORKSPACE_KEY, { notes: [favourited, bookmark, trashed], folders: ["Bookmarks"] });
+    await writeDoc(WORKSPACE_KEY, { notes: [starred, bookmark, trashed], folders: ["Bookmarks"] });
     await mountApp();
-
-    const header = buttonSaying("Favourites");
-    expect(header, "the section is drawn once something is in it").toBeTruthy();
-    // Two live favourites, not three: the trashed one keeps its mark on the record and is left out of the list.
-    expect(header!.parentElement?.textContent).toContain("2");
-    expect(container.textContent).toContain("Notes");
-    expect(container.textContent).toContain("Bookmarks");
-    // The bookmark is listed with the site it points at, the same row the Bookmarks pane draws.
-    expect(container.textContent).toContain("example.com");
-    expect(container.textContent).not.toContain("Starred and trashed");
-    // A favourite is a shortcut, not a move: it is still in its folder as well.
-    const rows = Array.from(container.querySelectorAll("button")).filter((b) => ((b.querySelector("span")?.textContent ?? "") ?? "").trim() === "Starred note");
-    expect(rows.length, "the note is in the section and in the tree").toBeGreaterThan(1);
+    await click(buttonSaying("Favourites")!);
+    await settle(30);
+    const text = container.textContent ?? "";
+    expect(text).toContain("Starred note");
+    // The bookmark keeps the row the Bookmarks pane draws, so it reads as a link and not as a note.
+    expect(text).toContain("example.com");
+    // Two live favourites, not three: the trashed one keeps its mark on the record and is not listed.
+    expect(text).not.toContain("Starred and trashed");
+    expect(text.indexOf("Starred link"), "the newest mark is first").toBeLessThan(text.indexOf("Starred note"));
   });
 
-  it("folds, and stays folded", async () => {
-    await writeDoc(WORKSPACE_KEY, { notes: [note({ title: "Starred note", favouritedAt: 200 })], folders: [] });
+  it("is a shortcut, not a move: the note is still in the tree", async () => {
+    const starred = note({ title: "Starred note", favouritedAt: 200 });
+    await writeDoc(WORKSPACE_KEY, { notes: [starred], folders: [] });
     await mountApp();
-    const header = buttonSaying("Favourites")!;
-    expect(header.getAttribute("aria-expanded")).toBe("true");
-    await click(header);
+    await click(buttonSaying("Favourites")!);
     await settle(30);
-    expect(buttonSaying("Favourites")!.getAttribute("aria-expanded")).toBe("false");
+    expect(rowsSaying("Starred note").length, "once in the favourites pane").toBe(1);
+    await click(buttonSaying("Notes")!);
+    await settle(30);
+    expect(rowsSaying("Starred note").length, "and once in the notes tree").toBe(1);
+    // Nothing is left above the tree now that favourites has its own place.
+    expect(container.textContent).not.toContain("No favourites yet");
+  });
+
+  it("takes the tag filter the way the other two lists do", async () => {
+    const tagged = note({ title: "Tagged favourite", content: "hello #demo", favouritedAt: 200 });
+    const plain = note({ title: "Plain favourite", content: "hello", favouritedAt: 300 });
+    await writeDoc(WORKSPACE_KEY, { notes: [tagged, plain], folders: [] });
+    await mountApp();
+    const chip = Array.from(container.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim().startsWith("#demo"));
+    expect(chip, "the tag chip sits in the notes pane").toBeTruthy();
+    await click(chip!);
+    await settle(30);
+    await click(buttonSaying("Favourites")!);
+    await settle(30);
+    const text = container.textContent ?? "";
+    expect(text).toContain("1 favourite tagged #demo");
+    expect(text).toContain("Tagged favourite");
+    expect(text).not.toContain("Plain favourite");
   });
 });
