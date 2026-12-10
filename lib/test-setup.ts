@@ -38,3 +38,21 @@ if (typeof globalThis.crypto?.randomUUID !== "function") {
     configurable: true,
   });
 }
+
+/** jsdom has no layout, so a Range has no rectangles. CodeMirror measures the text it draws with
+ *  `getClientRects`, and a Range without it throws the moment the surface mounts - which is what turned the
+ *  whole editor into a crash in every test that opens a note once CodeMirror became the only surface. An
+ *  empty rectangle is a lie about geometry, but it is the smallest one that lets the editor mount; nothing
+ *  here asserts where a caret is on screen. */
+if (typeof Range !== "undefined") {
+  const proto = Range.prototype as unknown as Record<string, unknown>;
+  if (typeof proto.getClientRects !== "function") {
+    proto.getClientRects = () => Object.assign([] as unknown[], { item: () => null });
+  }
+  if (typeof proto.getBoundingClientRect !== "function") {
+    proto.getBoundingClientRect = () => ({
+      x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0,
+      toJSON: () => ({}),
+    });
+  }
+}

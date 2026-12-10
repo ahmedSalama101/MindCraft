@@ -64,6 +64,23 @@ export function scrollToHeading(root: ParentNode, heading: string): boolean {
   return scroller(headingElement(root, heading));
 }
 
+/** The rendered heading an outline row names.
+ *
+ *  Found by text and level rather than by id, because the ids are slugs: two sections can be called the same
+ *  thing (`h-notes`, `h-notes-2`), and the outline knows which one it means by where the row sits among the
+ *  headings that read alike. `occurrence` is that place, counted from zero.
+ */
+export function headingNodeAt(root: ParentNode, text: string, level: number, occurrence: number): HTMLElement | null {
+  let seen = 0;
+  for (const el of Array.from(root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"))) {
+    if (el.tagName.toLowerCase() !== `h${level}`) continue;
+    if ((el.textContent ?? "").trim() !== text) continue;
+    if (seen === occurrence) return el;
+    seen += 1;
+  }
+  return null;
+}
+
 /** Scrolls to a `^id` block. */
 export function scrollToBlock(root: ParentNode, name: string): boolean {
   return scroller(root.querySelector(`[id="${CSS_escape(blockId(name))}"]`));

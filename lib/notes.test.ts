@@ -489,6 +489,10 @@ describe("the body under a title", () => {
     expect(withoutTitleHeading("Shopping", "milk\n\n# Shopping\n")).toBe("milk\n\n# Shopping\n");
     expect(withoutTitleHeading("Shopping", "\uFEFF#  shopping \n\nmilk")).toBe("milk");
     expect(withoutTitleHeading("Untitled", "# Untitled\n\n")).toBe("");
+    // A note that is only its heading: no line ending after the title line, and the line is still the title.
+    expect(withoutTitleHeading("Shopping", "# Shopping")).toBe("");
+    expect(withoutTitleHeading("Shopping", "# Shopping   ")).toBe("");
+    expect(withoutTitleHeading("Shopping", "# Other")).toBe("# Other");
     // The length the cut took is what puts a task box's marker offset back into the note: a body offset plus
     // what was removed is the note offset, and the box would flip the wrong characters without it.
     for (const [title, content] of [

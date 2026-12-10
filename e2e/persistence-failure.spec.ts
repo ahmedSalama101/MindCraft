@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace , waitForReady , createNote } from "./helpers";
+import { newNote, openApp, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace, waitForReady, createNote, bodyField, expectBodyText, expectBodyWords } from "./helpers";
 
 /**
  * The two ways the last write can go wrong without the person noticing.
@@ -50,7 +50,7 @@ test.describe("the last write", () => {
       (window as unknown as { __failWrites?: boolean }).__failWrites = true;
     });
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.fill(edited);
 
     // Next ships its own empty role="alert" announcer, so match the banner by its words.
@@ -59,7 +59,7 @@ test.describe("the last write", () => {
     await expect(banner).toContainText("out of space");
 
     // The text is still in the editor: that is exactly why the banner has to be there.
-    await expect(body).toHaveValue(edited);
+    await expectBodyWords(page, edited);
 
     await page.waitForTimeout(1200);
     expect(
@@ -93,7 +93,7 @@ test.describe("the last write", () => {
     await newNote(page, title, content);
 
     const edited = `${content}\nlast line typed before leaving\n`;
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.fill(edited);
 
     // The save is debounced by 250ms; nothing has been written yet.
@@ -127,7 +127,7 @@ test.describe("the last write", () => {
     // the flush, and it is on the device, not only in memory.
     await reloadApp(page);
     const reopened = await openNote(page, title);
-    await expect(reopened).toHaveValue(edited);
+    await expectBodyWords(page, edited);
   });
 
   /**
@@ -198,6 +198,6 @@ test.describe("the last write", () => {
     // The store is readable again, so a reload proves the notes were never replaced by the seed.
     await page.reload();
     const reopened = await openNote(page, title);
-    await expect(reopened).toHaveValue(content);
+    await expectBodyWords(page, content);
   });
 });

@@ -3,7 +3,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } fr
 import { SLASH_ITEMS, applyHeading, applySlash, slashAt, slashItems } from "@/lib/slash";
 import { Note, backlinks, editableTitle, norm, safeFileName, textDirection, titleInBody, titleInHeader, stripTitleHeading, type TitleSurface } from "@/lib/notes";
 import { outboundLinks, unlinkedMentions } from "@/lib/link-panels";
-import { headingsIn } from "@/lib/headings";
+import { headingsIn, type Heading } from "@/lib/headings";
 import { linkSuggestions, type LinkSuggestion } from "@/lib/link-suggest";
 import { renderChunks, renderMarkdown } from "@/lib/markdown";
 import { blocksOf, UNSPLIT } from "@/lib/blocks";
@@ -11,7 +11,7 @@ import { isFavourite } from "@/lib/favourites";
 import { restep, SPACE, type Split } from "@/lib/block-edit";
 import { caretPointFrom } from "@/lib/caret-point";
 import { unitAt, unitsOf, unwrapItem, type Unit } from "@/lib/live";
-import { headingElement, scrollToHeading } from "@/lib/anchors";
+import { headingElement, headingNodeAt, scrollToHeading } from "@/lib/anchors";
 import { toggleTaskAt } from "@/lib/tasks";
 import { useProgressiveChunks } from "@/lib/progressive";
 import { AIConfig } from "@/lib/ai";
@@ -24,6 +24,12 @@ import FindBar from "./FindBar";
 import { AIMark, AttachIcon, BackIcon, LinkIcon, MoreIcon, OutlineIcon, StarIcon } from "./icons";
 import { BINDINGS, type Binding, resolve } from "@/lib/commands/keymap";
 import type { CommandCall } from "@/lib/commands/types";
+import { marksAt } from "@/lib/editor/marks";
+import { commandCaret } from "@/lib/editor/caret";
+import { fieldsOf, removeField, setField } from "@/lib/properties";
+import type { Field, PropertyType } from "@/lib/properties";
+import PropertiesPanel, { type PanelTab } from "./PropertiesPanel";
+import CodeMirrorSurface, { type SurfaceHandle } from "./CodeMirrorSurface";
 
 type Props = {
   /** The shortcut table in force, with the person's own choices applied. Defaults when not given. */
@@ -112,7 +118,9 @@ export function titleFromFirstHeading(
   currentTitle = "",
 ): string | null {
   if (!headingIsTitle) return null;
-  const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*\r?\n/.exec(content);
+  // The end of the document counts as a line ending: a note that is nothing but its heading is the shape a
+  // person starts with, and its name has to follow the line like any other.
+  const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*(?:\r?\n|$)/.exec(content);
   const next = m?.[1]?.trim();
   if (!next) return null;
   return norm(next) === norm(currentTitle) ? null : next;
@@ -131,6 +139,7 @@ const STROKE = {
 } as const;
 
 function Glyph({ children, nudge = 0 }: { children: React.ReactNode; nudge?: number }) {
+
   return (
     <span className="flex h-5 w-5 items-center justify-center" style={nudge ? { transform: `translateY(${nudge}px)` } : undefined}>
       {children}
@@ -251,9 +260,15 @@ function LetterGlyph({ children, nudge = 0 }: { children: React.ReactNode; nudge
 
 /** One button in the formatting bar. Defined once, outside Editor, so React sees the same component
  *  type on every render instead of a new one. */
-function Btn({ children, onClick, label }: { children: React.ReactNode; onClick: () => void; label: string }) {
+function Btn({ children, onClick, label, pressed }: { children: React.ReactNode; onClick: () => void; label: string; pressed?: boolean }) {
   return (
-    <button aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-sm text-ink active:bg-line">{children}</button>
+    <button
+      aria-label={label}
+      aria-pressed={pressed}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-sm active:bg-line ${pressed ? "bg-line text-accent" : "text-ink"}`}
+    >{children}</button>
   );
 }
 
@@ -291,6 +306,25 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   /** The two surfaces `titleInHeader` and `titleInBody` know about. Live is a writing mode, so it follows the
    *  same rule edit does: when the body's first line is the note's own title, that heading is the title. */
   const surface: TitleSurface = mode === "read" ? "read" : "edit";
+  /** Which surface writes the body: the block editor every visitor gets today, or the CodeMirror surface
+   *  behind ?editor=codemirror. Resolved after mount (the page is static HTML), so the old editor is what the
+   *  first paint draws and the flag can only change what comes after it. Read mode is unaffected either way. */
+  /** Where the caret is in the CodeMirror surface, in the note's own offsets. Kept here so the island's
+   *  commands (a heading, bold, an insert) act on the caret the person can see, exactly as they do with a
+   *  textarea's. */
+  const [cmCaret, setCmCaret] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
+  /** Whether the surface has ever reported a caret of its own. Until it has, there is no caret to act on, and
+   *  a command that assumed 0 wrote at the top of the note (audit T1, T14, T15) - see lib/editor/caret.ts. */
+  const cmTouched = useRef(false);
+  /** Which marks are on at the caret, so the toolbar can say so. Read from the same rules the decorations use. */
+  const cmMarks = marksAt(note.content, cmCaret.start, cmCaret.end);
+  /** The surface itself, so the island's Undo and Redo can act on the history that owns the note body. */
+  const cmRef = useRef<SurfaceHandle | null>(null);
+  /** A caret the app asks the surface for: after an insert, a find that revealed a match, an attach that
+   *  landed at the offset it was picked from. `seq` makes two requests for one place distinct. */
+  const [cmRequest, setCmRequest] = useState<{ at: number; end: number; seq: number } | null>(null);
+  const cmSeq = useRef(0);
+  const cmSelect = (at: number, end: number = at) => setCmRequest({ at, end, seq: ++cmSeq.current });
   const [menu, setMenu] = useState(false);
   /** The Heading control's menu. One control, six levels: the bar has room for a menu but not for three
    *  more buttons on a 390 screen. */
@@ -314,7 +348,27 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const [linkDismissed, setLinkDismissed] = useState<string | null>(null);
   const linkRowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
-  const [outline, setOutline] = useState(false);
+  // The note panel: properties and outline, two tabs of one panel. `null` is closed.
+  const [panel, setPanel] = useState<PanelTab | null>(null);
+  /** Types the person chose, by property name. Remembered here rather than in the note: a plain markdown file
+   *  has nowhere to keep a type, and Obsidian keeps them per vault for the same reason. */
+  const [propertyTypes, setPropertyTypes] = useState<Record<string, PropertyType>>({});
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("mindcraft:property-types");
+      if (raw) setPropertyTypes(JSON.parse(raw) as Record<string, PropertyType>);
+    } catch { /* a broken or blocked store is not worth a note that will not open */ }
+  }, []);
+  const rememberType = (key: string, type: PropertyType) => {
+    setPropertyTypes((prev) => {
+      const next = { ...prev, [key]: type };
+      try { window.localStorage.setItem("mindcraft:property-types", JSON.stringify(next)); } catch { /* see above */ }
+      return next;
+    });
+    // Changing a type changes the shape of the value too, so the note is written with the new type at once.
+    const field = fieldsOf(note.content, propertyTypes).find((f) => f.key === key);
+    if (field) setContent(setField(note.content, { ...field, type }));
+  };
   const [find, setFind] = useState(false);
   const [title, setTitle] = useState(editableTitle(note.title, note.content));
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -466,6 +520,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const refused = split.blocks.length === 1 && split.blocks[0].kind === UNSPLIT;
   /** The reading container, which is what a heading link scrolls and what a task click edits through. */
   const readRef = useRef<HTMLDivElement>(null);
+  /** The floating note panel, measured so a jump in reading can land below it rather than behind it. */
+  const panelWrap = useRef<HTMLDivElement>(null);
   const [jumpTick, setJumpTick] = useState(0);
   const jumpTries = useRef(0);
 
@@ -578,6 +634,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // The `/` menu: only while editing, only at the start of the caret's line, and never once Escape has
   // closed it for the query that is there now. Typing another character opens it again, which is what a
   // person who dismissed it by accident expects.
+  // Both menus read the note and the caret, and the caret is the same number on either surface: the surface
+  // reports its own selection in the note's offsets, so `/` at the start of a line and a `[[` being typed
+  // open the same menu they always did. Only the keys differ, and those are routed below.
   const typed = mode !== "read" ? slashAt(note.content, sel) : null;
   const typedKey = typed ? `${typed.start}:${typed.query}` : null;
   const slash = typed && typedKey !== slashDismissed ? typed : null;
@@ -707,7 +766,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   const setContent = (content: string, caret?: number, caretEnd?: number) => {
     onChange({ content });
     syncTitleFromHeading(content);
-    if (caret !== undefined) pendingSelection.current = { start: caret, end: caretEnd ?? caret };
+    if (caret === undefined) return;
+    // Whichever surface is writing gets the caret: the textarea through a ref that the next commit fills, the
+    // CodeMirror surface through a request it applies itself.
+    cmSelect(caret, caretEnd ?? caret);
   };
   // Copying the note as Markdown lives in the More menu, which is the one place a note's own actions
   // live: a second button for it on the row offered the same two things the menu already had.
@@ -849,24 +911,33 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     if (w) { e.preventDefault(); onOpenTitle(w); }
   };
 
+  /** The keys the open menu owns, for either surface. Returns true when the key was used, so the caller
+   *  knows not to let the editor have it too: CodeMirror would turn Enter into a newline and ArrowDown into a
+   *  line move while the menu is open, and the textarea would do the same. One function, so the two surfaces
+   *  cannot drift into taking different keys.
+   *
+   *  The `/` menu owns the arrows, Enter, Tab and Escape only while it is open, and only while there is
+   *  something to choose: otherwise a note whose line starts with a slash would stop taking new lines. It is
+   *  checked first, and it keeps the keys it does not use, because the two menus are never open on the same
+   *  caret. */
+  const menuKey = (key: string): boolean => {
+    if (slash && slashList.length) {
+      if (key === "ArrowDown") { setSlashIdx((i) => (i + 1) % slashList.length); return true; }
+      if (key === "ArrowUp") { setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return true; }
+      if (key === "Enter" || key === "Tab") { runSlash(slashList[Math.min(slashIdx, slashList.length - 1)]); return true; }
+      if (key === "Escape") { setSlashDismissed(typedKey); return true; }
+      return false;
+    }
+    // The `[[` menu, on the same terms: only while it is open, and only the keys it uses.
+    if (!linkOpen) return false;
+    if (key === "ArrowDown") { moveLink(1); return true; }
+    if (key === "ArrowUp") { moveLink(-1); return true; }
+    if (key === "Enter" || key === "Tab") { pick(suggestions[linkCursor]); return true; }
+    if (key === "Escape") { setLinkDismissed(linkKey); return true; }
+    return false;
+  };
   const onBodyKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      // The `/` menu owns the arrows, Enter and Escape only while it is open, and only while there
-      // is something to choose: otherwise a note whose line starts with a slash would stop taking
-      // new lines. It is checked first, and it keeps the keys it does not use, because the two
-      // menus are never open on the same caret.
-      if (slash && slashList.length) {
-        if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashList.length); return; }
-        if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return; }
-        if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runSlash(slashList[Math.min(slashIdx, slashList.length - 1)]); return; }
-        if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(typedKey); }
-        return;
-      }
-      // The `[[` menu, on the same terms: only while it is open, and only the keys it uses.
-      if (!linkOpen) return;
-      if (e.key === "ArrowDown") { e.preventDefault(); moveLink(1); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); moveLink(-1); return; }
-      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(suggestions[linkCursor]); return; }
-      if (e.key === "Escape") { e.preventDefault(); setLinkDismissed(linkKey); }
+      if (menuKey(e.key)) e.preventDefault();
   };
   const onBodyPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const files = Array.from(e.clipboardData?.files ?? []);
@@ -901,6 +972,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  local to that unit and has to be moved by the unit's start before anything in the note is computed from
    *  it. In source mode the textarea is the note and the offset is already the note's. */
   const caretOf = (el: HTMLTextAreaElement | null): { start: number; end: number } => {
+    // The CodeMirror surface is not a textarea, so its caret comes from the surface itself. Everything the
+    // island does with a caret (a heading, a wrap, an insert, the slash menu's place) then works the same on
+    // either surface.
+    if (!el) return commandCaret(cmTouched.current ? cmCaret : null, note.content.length);
     const base = mode === "live" ? activeUnit?.start ?? 0 : 0;
     return { start: base + (el?.selectionStart ?? 0), end: base + (el?.selectionEnd ?? 0) };
   };
@@ -957,7 +1032,44 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   // Through the same non-prose mask the link scanner uses: a `#` line inside a fenced code block is code,
   // not a heading, and listing it here was a bug the outline could be jumped to but the note had no such
   // place to go.
-  const headings = useMemo(() => headingsIn(note.content), [note.content]);
+  //
+  // Scanned when the outline opens and again once the person stops typing, never on every character: the
+  // scan walks the whole note through that mask, and paying it per keystroke is what made an open outline
+  // cost the note its typing (audit O7).
+  const [headings, setHeadings] = useState<Heading[]>([]);
+  const scannedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (panel !== "outline") {
+      scannedFor.current = null;
+      setHeadings((h) => (h.length ? [] : h));
+      return;
+    }
+    if (scannedFor.current === note.content) return;
+    const opening = scannedFor.current === null;
+    const t = setTimeout(() => {
+      scannedFor.current = note.content;
+      const all = headingsIn(note.content);
+      // The note's own name is not a section of it. The header above already says it, and reading draws the
+      // body without that line, so a row for it pointed at a heading the reader cannot see (audit O4).
+      setHeadings(removed > 0 ? all.slice(1) : all);
+    }, opening ? 0 : 180);
+    return () => clearTimeout(t);
+  }, [panel, note.content, removed]);
+
+  /** Escape closes the note panel from anywhere, not only from inside it: the panel floats over the note,
+   *  and a key pressed in the note while it was open used to leave it there (audit O6). Captured at the
+   *  window so the panel answers before the note's own Escape does. */
+  useEffect(() => {
+    if (!panel) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPanel(null);
+    };
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
+  }, [panel]);
 
   /** ⌘F and ⇧⌘F open the find bar, Esc closes it. Resolved through the same table App uses, so the
    *  shortcut cannot drift from the one the palette shows. Only the commands this component owns are
@@ -980,7 +1092,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
    *  unit the range is in first: the textarea does not exist until that unit is the active one, so setting a
    *  selection before it mounts is a selection on nothing. */
   const reveal = (start: number, end: number = start) => {
-    setOutline(false);
+    setPanel(null);
+    // One surface holds the whole note, so revealing a match is putting the selection in it.
+    cmSelect(start, end); return;
     if (mode === "edit") {
       requestAnimationFrame(() => {
         ta.current?.focus();
@@ -1002,7 +1116,26 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       ta.current?.scrollIntoView({ block: "center" });
     });
   };
-  const jumpTo = (offset: number) => reveal(offset);
+  /** An outline row. In a writing surface it puts the caret in the heading, as it always has. In reading it
+   *  scrolls to the section and leaves the note in reading: jumping to a place in a note you are reading is
+   *  not a reason to start editing it, which is what it used to do (audit O1). */
+  const jumpToHeading = (heading: Heading, occurrence: number) => {
+    if (mode !== "read") { reveal(heading.offset); return; }
+    const root = readRef.current;
+    if (!root) return;
+    const go = () => {
+      const el = headingNodeAt(root, heading.text, heading.level, occurrence);
+      if (!el) return false;
+      // The panel floats over the top of the note, so the section is put below it instead of under it.
+      const clear = panelWrap.current?.offsetHeight ?? 0;
+      const top = el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop;
+      root.scrollTop = Math.max(0, top - clear - 8);
+      return true;
+    };
+    if (go()) return;
+    // A long note is drawn in parts and the section may not be drawn yet: ask for the rest, then try again.
+    if (chunks.length > shownCount) { showAtLeast(chunks.length); requestAnimationFrame(go); }
+  };
 
   /** Where in a unit's source a pointer landed.
    *
@@ -1139,6 +1272,50 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     };
   }, [headingMenu]);
 
+  // The two menus draw the same way over either surface, so they are one element each and every branch
+  // that can have them open renders the same thing. Before this they were written out beside the textarea,
+  // which is why the new surface had no menu at all: there was no second copy to render.
+  const slashStrip = slash && slashList.length > 0 ? (
+      <div className="mb-[var(--island-clearance)] max-h-56 shrink-0 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
+        {slashList.map((item, i) => (
+          <button
+            key={item.id}
+            role="option"
+            aria-selected={i === slashIdx}
+            // onMouseDown, not onClick: a click that lands after the textarea has lost the caret
+            // would insert at the wrong place.
+            onMouseDown={(e) => { e.preventDefault(); runSlash(item); }}
+            className={`flex w-full items-center gap-2 px-3 py-2 text-start text-sm ${i === slashIdx ? "bg-line text-ink" : "text-dim"}`}
+          >
+            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            <span className="shrink-0 font-mono text-xs text-dim">{item.hint}</span>
+          </button>
+        ))}
+      </div>
+  ) : null;
+  const linkStrip = linkOpen ? (
+      // Named, because a suggestion pill and a sidebar note row can carry the same title and a reader
+      // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
+      // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
+      // cursor is on, so it reports a state that exists.
+      <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="mb-[var(--island-clearance)] flex shrink-0 gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
+        {suggestions.map((s, i) => (
+          <button
+            key={s.key}
+            id={linkOptionId(i)}
+            ref={(el) => { linkRowRefs.current[i] = el; }}
+            role="option"
+            aria-selected={i === linkCursor}
+            onMouseDown={(e) => e.preventDefault()}
+            onPointerMove={(e) => hoverLink(i, e.pointerType)}
+            onClick={() => pick(s)}
+            title={s.hint}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${i === linkCursor ? "bg-accent text-on-accent" : "bg-line text-accent-ink"}`}
+          >{s.label}</button>
+        ))}
+      </div>
+  ) : null;
+
   return (
     <div className="relative flex h-full flex-col bg-panel">
       {/* The header is the title and the meta line, and nothing else: every control lives on the island at
@@ -1202,13 +1379,26 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         </div>
       )}
 
-      {outline && (
-        <div className="max-h-48 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
-          <div className="mb-1 text-xs uppercase tracking-wide text-dim">Outline</div>
-          {headings.length === 0 && <div className="text-dim">No headings yet. Start a line with # to add one.</div>}
-          {headings.map((h, i) => (
-            <button key={i} onClick={() => jumpTo(h.offset)} className="block w-full truncate py-1 text-start text-ink active:bg-line" style={{ paddingInlineStart: (h.level - 1) * 12 }} dir="auto">{h.text}</button>
-          ))}
+      {panel && (
+        // A zero-height slot with the panel floating inside it: the panel is a view of the note, and opening
+        // it used to push the note down and take the row the writing starts on (audit O2, O8). It draws over
+        // the note instead, the way the app's other floating cards do.
+        <div ref={panelWrap} className="relative z-30 h-0 shrink-0">
+          <div className="absolute inset-x-0 top-0 shadow-[var(--shadow-island)]">
+            <PropertiesPanel
+              content={note.content}
+              headings={headings}
+              tab={panel}
+              onTab={setPanel}
+              onClose={() => setPanel(null)}
+              onSetField={(field: Field) => setContent(setField(note.content, field))}
+              onRemoveField={(key: string) => setContent(removeField(note.content, key))}
+              types={propertyTypes}
+              onType={rememberType}
+              onJump={jumpToHeading}
+              currentOffset={sel}
+            />
+          </div>
         </div>
       )}
 
@@ -1264,138 +1454,30 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           dangerouslySetInnerHTML={{ __html: html }}
         />
         </>
-      ) : mode === "live" && !refused ? (
-        <>
-          <div
-            className={`prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
-            dir="auto" onMouseDown={onLiveDown} onClick={onLiveClick}
-          >
-            {groups.map((g, gi) => {
-              const Tag = g.tag;
-              // The block in source carries the metrics of the kind it is drawn as. The class changes with the
-              // text and the element does not: a field whose element changed as the text did would be replaced
-              // under the caret, and the keystroke that changed it would be the one that was lost.
-              const kind = blockStyle(note.content.slice(g.items[0].unit.start, g.items[0].unit.end));
-              return Tag === null ? (
-                <div key={`g${gi}`} data-unit={g.items[0].index} style={kind}>
-                  {g.items[0].index === shownActive
-                    ? liveTextarea(g.items[0].unit, g.items[0].index)
-                    : <Rendered index={g.items[0].index} notes={notes} text={note.content.slice(g.items[0].unit.start, g.items[0].unit.end)} />}
-                </div>
-              ) : (
-                <Tag key={`g${gi}`}>
-                  {g.items.map(({ unit, index }) => index === shownActive ? (
-                    <li key={index} data-unit={index}>{liveTextarea(unit, index)}</li>
-                  ) : (
-                    <RenderedItem key={index} index={index} notes={notes} text={note.content.slice(unit.start, unit.end)} />
-                  ))}
-                </Tag>
-              );
-            })}
-          </div>
-          {slash && slashList.length > 0 && (
-            <div className="mb-[var(--island-clearance)] max-h-56 shrink-0 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
-              {slashList.map((item, i) => (
-                <button
-                  key={item.id}
-                  role="option"
-                  aria-selected={i === slashIdx}
-                  // onMouseDown, not onClick: a click that lands after the textarea has lost the caret
-                  // would insert at the wrong place.
-                  onMouseDown={(e) => { e.preventDefault(); runSlash(item); }}
-                  className={`flex w-full items-center gap-2 px-3 py-2 text-start text-sm ${i === slashIdx ? "bg-line text-ink" : "text-dim"}`}
-                >
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  <span className="shrink-0 font-mono text-xs text-dim">{item.hint}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {linkOpen && (
-            // Named, because a suggestion pill and a sidebar note row can carry the same title and a reader
-            // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
-            // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
-            // cursor is on, so it reports a state that exists.
-            <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="mb-[var(--island-clearance)] flex shrink-0 gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
-              {suggestions.map((s, i) => (
-                <button
-                  key={s.key}
-                  id={linkOptionId(i)}
-                  ref={(el) => { linkRowRefs.current[i] = el; }}
-                  role="option"
-                  aria-selected={i === linkCursor}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onPointerMove={(e) => hoverLink(i, e.pointerType)}
-                  onClick={() => pick(s)}
-                  title={s.hint}
-                  className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${i === linkCursor ? "bg-accent text-on-accent" : "bg-line text-accent-ink"}`}
-                >{s.label}</button>
-              ))}
-            </div>
-          )}
-        </>
       ) : (
+        // One surface for the whole note, in live and edit mode alike: the stored markdown, with headings,
+        // bold, italics, inline code, links and wikilinks drawn where they stand. The block editor below is
+        // untouched and is still what every visitor without the flag gets.
         <>
-          <textarea
-            ref={(el) => { ta.current = el; if (bodyRef) bodyRef.current = el; }} value={note.content} dir="auto" spellCheck={false}
-            onChange={(e) => { onChange({ content: e.target.value }); syncTitleFromHeading(e.target.value); setSel(e.target.selectionStart); }}
-            onSelect={(e) => setSel((e.target as HTMLTextAreaElement).selectionStart)}
-            onKeyDown={onBodyKeyDown}
-            onPaste={onBodyPaste}
-            onDrop={onBodyDrop}
-            onDragOver={onBodyDragOver}
-            // A screenshot is on the clipboard, or a file is dragged in: both are the ordinary way to get
-            // one into a note, and neither existed. Only files are handled here, so pasting text keeps the
-            // browser's own behaviour (including the undo stack that comes with it).
-
-            placeholder="Start writing… link notes with [[double brackets]]"
-            // The caret stays in the textarea while the menu is open, so the row the cursor is on has to be
-            // announced from here: a screen reader follows `aria-activedescendant`, and without it the
-            // arrows move a selection the reader never hears. `aria-controls` names the list being driven.
-            aria-activedescendant={linkOpen ? linkOptionId(linkCursor) : undefined}
-            aria-controls={linkOpen ? linkMenuId : undefined}
-            className={`${stripOpen ? "" : "mb-[var(--island-clearance)]"} min-h-0 flex-1 resize-none bg-transparent p-4 text-[length:var(--text-body-lg)] leading-[var(--leading-reading)] outline-none md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
+        <div
+          className={`prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
+          dir="auto"
+        >
+          <CodeMirrorSurface
+            ref={cmRef}
+            value={note.content}
+            caret={cmRequest ?? undefined}
+            ariaLabel="Note body"
+            onChange={(content) => { onChange({ content }); syncTitleFromHeading(content); }}
+            onSelection={(range) => { cmTouched.current = true; setCmCaret(range); setSel(range.start); }}
+            onPasteFiles={(files, text) => { if (text) insert(text); void onAttach(files); }}
+            onDropFiles={(files) => { void onAttach(files); }}
+            onKey={(event) => menuKey(event.key)}
+            menu={linkOpen ? { activeDescendant: linkOptionId(linkCursor), controls: linkMenuId } : null}
           />
-          {slash && slashList.length > 0 && (
-            <div className="mb-[var(--island-clearance)] max-h-56 shrink-0 overflow-auto border-t border-line bg-panel py-1" role="listbox" aria-label="Insert">
-              {slashList.map((item, i) => (
-                <button
-                  key={item.id}
-                  role="option"
-                  aria-selected={i === slashIdx}
-                  // onMouseDown, not onClick: a click that lands after the textarea has lost the caret
-                  // would insert at the wrong place.
-                  onMouseDown={(e) => { e.preventDefault(); runSlash(item); }}
-                  className={`flex w-full items-center gap-2 px-3 py-2 text-start text-sm ${i === slashIdx ? "bg-line text-ink" : "text-dim"}`}
-                >
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  <span className="shrink-0 font-mono text-xs text-dim">{item.hint}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {linkOpen && (
-            // Named, because a suggestion pill and a sidebar note row can carry the same title and a reader
-            // (or a test) has to be able to tell which one it is. A listbox with a real cursor: the arrows
-            // move it, Enter takes it, Escape closes the menu, and `aria-selected` is true of the row the
-            // cursor is on, so it reports a state that exists.
-            <div id={linkMenuId} role="listbox" aria-label="Link to a note" className="mb-[var(--island-clearance)] flex shrink-0 gap-2 overflow-x-auto border-t border-line bg-panel px-2 py-2">
-              {suggestions.map((s, i) => (
-                <button
-                  key={s.key}
-                  id={linkOptionId(i)}
-                  ref={(el) => { linkRowRefs.current[i] = el; }}
-                  role="option"
-                  aria-selected={i === linkCursor}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onPointerMove={(e) => hoverLink(i, e.pointerType)}
-                  onClick={() => pick(s)}
-                  title={s.hint}
-                  className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${i === linkCursor ? "bg-accent text-on-accent" : "bg-line text-accent-ink"}`}
-                >{s.label}</button>
-              ))}
-            </div>
-          )}
+        </div>
+        {slashStrip}
+        {linkStrip}
         </>
       )}
 
@@ -1415,8 +1497,8 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                   them. Seven fits at 390 wide with a 44px touch target and a 4px gap, so the island stays two
                   rows tall and no row is left half empty. */}
               <div className="grid grid-cols-7 items-center gap-1">
-                <Btn label="Bold" onClick={() => insert("**", "**", "bold")}><LetterGlyph>B</LetterGlyph></Btn>
-                <Btn label="Italic" onClick={() => insert("*", "*", "italic")}>
+                <Btn label="Bold" pressed={cmMarks?.bold} onClick={() => insert("**", "**", "bold")}><LetterGlyph>B</LetterGlyph></Btn>
+                <Btn label="Italic" pressed={cmMarks?.italic} onClick={() => insert("*", "*", "italic")}>
                   {/* A slanted stem between two serifs. A bare slanted I at this size is a slash. */}
                   <Glyph>
                     <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
@@ -1424,11 +1506,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                     </svg>
                   </Glyph>
                 </Btn>
-                <Btn label="Strikethrough" onClick={() => insert("~~", "~~", "text")}>
+                <Btn label="Strikethrough" pressed={cmMarks?.strike} onClick={() => insert("~~", "~~", "text")}>
                   <Glyph><span className="relative text-[13.5px] font-semibold leading-none">S<span aria-hidden="true" className="absolute -left-[2px] -right-[2px] top-1/2 h-px bg-current" /></span></Glyph>
                 </Btn>
-                <Btn label="Inline code" onClick={() => insert("`", "`", "code")}><CodeGlyph /></Btn>
-                <Btn label="Link" onClick={() => insert("[[", "]]")}><LinkGlyph /></Btn>
+                <Btn label="Inline code" pressed={cmMarks?.code} onClick={() => insert("`", "`", "code")}><CodeGlyph /></Btn>
+                <Btn label="Link" pressed={cmMarks?.link} onClick={() => insert("[[", "]]")}><LinkGlyph /></Btn>
                 <Btn label="Math" onClick={() => insert("$", "$", "x")}><MathGlyph /></Btn>
                 <Btn label="Image" onClick={() => { attachIndex.current = caretOf(ta.current).start; openPicker("image/*"); }}><ImageGlyph /></Btn>
               </div>
@@ -1442,6 +1524,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                     aria-label="Heading"
                     aria-haspopup="menu"
                     aria-expanded={headingMenu}
+                    aria-pressed={cmMarks ? cmMarks.heading > 0 : undefined}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setHeadingMenu(!headingMenu)}
                     className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-sm text-ink active:bg-line ${headingMenu ? ONSTATE : ""}`}
@@ -1454,10 +1537,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                     </Glyph>
                   </button>
                 </div>
-                <Btn label="List" onClick={() => linePrefix("- ")}><BulletGlyph /></Btn>
-                <Btn label="Numbered list" onClick={() => linePrefix("1. ")}><NumberGlyph /></Btn>
-                <Btn label="Task" onClick={() => linePrefix("- [ ] ")}><TaskGlyph /></Btn>
-                <Btn label="Quote" onClick={() => linePrefix("> ")}><QuoteGlyph /></Btn>
+                <Btn label="List" pressed={cmMarks?.bullet} onClick={() => linePrefix("- ")}><BulletGlyph /></Btn>
+                <Btn label="Numbered list" pressed={cmMarks?.ordered} onClick={() => linePrefix("1. ")}><NumberGlyph /></Btn>
+                <Btn label="Task" pressed={cmMarks?.task} onClick={() => linePrefix("- [ ] ")}><TaskGlyph /></Btn>
+                <Btn label="Quote" pressed={cmMarks?.quote} onClick={() => linePrefix("> ")}><QuoteGlyph /></Btn>
                 <Btn label="Embed note" onClick={() => insert("![[", "]]")}><EmbedGlyph /></Btn>
                 <span aria-hidden="true" />
               </div>
@@ -1499,9 +1582,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                 slots on the reading row are the reading set, and nine controls in one row is what
                 pushed Read off the edge of a 390 screen. */}
             {mode !== "read" && (onUndo
-              ? <button onClick={onUndo} aria-label="Undo last change" className={NAVBTN}>↶</button>
+              ? <button onClick={() => { if (cmRef.current) cmRef.current.undo(); else onUndo(); }} aria-label="Undo last change" className={NAVBTN}>↶</button>
               : <span aria-hidden="true" className="h-11 w-11 shrink-0" />)}
-            <button onClick={() => setOutline(!outline)} aria-label="Outline" aria-pressed={outline} className={`${NAVBTN} ${outline ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
+            <button onClick={() => setPanel(panel ? null : "outline")} aria-label="Outline" aria-pressed={panel !== null} className={`${NAVBTN} ${panel ? ONSTATE : "text-dim"}`}><OutlineIcon size={18} /></button>
             <button onClick={() => setAi(true)} aria-label="AI assist" className="flex h-11 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[rgb(var(--accent)/0.12)] px-[var(--gap-2)] text-sm font-medium text-accent active:opacity-90"><AIMark size={18} animate={false} /><span className="hidden md:inline">AI</span></button>
             {/* The one mode control on the bar: it switches between reading and writing, and its name is
                 what it switches to. Source is the third surface and it lives in the more menu, because it is
@@ -1523,9 +1606,6 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
                       <button onClick={() => { setLinks(!links); setMenu(false); }} className={MENUITEM}>Links and backlinks</button>
                       <button onClick={() => { setHist(!hist); setMenu(false); }} className={MENUITEM}>Version history ({history.length})</button>
                       <div className={MENUDIV} />
-                      {/* The third surface: the whole note in one textarea, for a selection that spans
-                          blocks. Its name is what it switches to, like the primary button's. */}
-                      <button onClick={() => { setMode(mode === "edit" ? "live" : "edit"); setMenu(false); }} className={MENUITEM}>{mode === "edit" ? "Live preview" : "Source"}</button>
                       <div className={MENUDIV} />
                     </>
                   )}
@@ -1557,7 +1637,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             // Attach item) leaves the caret where the person left it.
             if (at !== null && typeof inserted === "number") {
               const target = at + inserted;
-              setCaretAfterAttach({ target, length: note.content.length + inserted });
+              // The surface puts the caret after the reference itself, in the same commit the new text lands
+              // in: it has no re-rendered textarea to wait for.
+              cmSelect(target);
               // The block on screen follows the caret the attach leaves behind, not `active`: leaving it on
               // the offset the caret came from drags the source back to that line, which is a picture
               // inserted at the end of a line being typed in front of. The offset is known here, so the

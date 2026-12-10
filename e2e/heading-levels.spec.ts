@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, scriptDialogs, uniqueTitle } from "./helpers";
+import { newNote, openApp, scriptDialogs, uniqueTitle, bodyField, expectBodyText } from "./helpers";
 
 /**
  * The outline stopped at four levels and kept a heading's closing hashes, so a note that used h5 or h6 had
@@ -16,11 +16,13 @@ test.describe("heading levels and closing hashes", () => {
     await newNote(page, title, `# Top\n\n##### Five\n\n###### Six\n\n## Closed ##\n`);
 
     await page.getByRole("button", { name: "Outline" }).click();
-    await expect(page.getByRole("button", { name: "Five", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Six", exact: true })).toBeVisible();
+    // The outline is a list of rows, each a level badge and the heading's name.
+    const outline = page.getByRole("list", { name: "Outline" });
+    await expect(outline.getByText("Five", { exact: true })).toBeVisible();
+    await expect(outline.getByText("Six", { exact: true })).toBeVisible();
     // The name is the words, not the punctuation that closed the line.
-    await expect(page.getByRole("button", { name: "Closed", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Closed ##", exact: true })).toHaveCount(0);
+    await expect(outline.getByText("Closed", { exact: true })).toBeVisible();
+    await expect(outline.getByText("Closed ##", { exact: true })).toHaveCount(0);
   });
 
   test("the [[ menu offers an h5 heading and links to it by name", async ({ page }) => {
@@ -31,7 +33,7 @@ test.describe("heading levels and closing hashes", () => {
     const source = uniqueTitle("Deep source");
     await newNote(page, source, `# ${source}\n\nsee `);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target}#`);
@@ -42,6 +44,6 @@ test.describe("heading levels and closing hashes", () => {
     const menu = page.getByLabel("Link to a note");
     await expect(menu.getByText("Deep point", { exact: true })).toBeVisible();
     await menu.getByText("Deep point", { exact: true }).click();
-    await expect(body).toHaveValue(new RegExp(`\\[\\[${target}#Deep point\\]\\]$`));
+    await expectBodyText(page, new RegExp(`\\[\\[${target}#Deep point\\]\\]$`));
   });
 });

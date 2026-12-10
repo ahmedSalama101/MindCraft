@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, readWorkspace, setMode, uniqueTitle, waitForWorkspace } from "./helpers";
+import { newNote, openApp, openNote, readWorkspace, setMode, uniqueTitle, waitForWorkspace, bodyField, expectBodyText } from "./helpers";
 
 /**
  * Transclusion in read mode: `![[Target]]` draws the target's body inside the note that embeds it, under
@@ -72,7 +72,7 @@ test("an embed of a note that was never written says so, and its create action m
   // The new note opens in the mode the app ships in, which is Live: the name is the note's first line, and
   // the first line is read from the source, so the surface is switched the way a person switches it.
   await setMode(page, "edit");
-  await expect(page.getByPlaceholder(/Start writing/)).toHaveValue(new RegExp(`^# ${missing}`));
+  await expectBodyText(page, new RegExp(`^# ${missing}`));
   await waitForWorkspace(page, (workspace) => workspace.notes.some((n) => n.title === missing), "the note the create action made");
 });
 
@@ -92,7 +92,7 @@ test("two notes that embed each other render once, say so, and leave the app res
 
   // The tab is not hung: the mode switch still works and the body still takes a keystroke.
   await page.getByRole("button", { name: "Edit", exact: true }).click();
-  await expect(page.getByPlaceholder(/Start writing/)).toBeVisible();
+  await expect(bodyField(page)).toBeVisible();
 });
 
 test("an embed inside a fenced code block is text, not an embed", async ({ page }) => {

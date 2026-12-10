@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Note } from "@/lib/notes";
-import { folderColor } from "@/lib/folders";
+import { noteColor } from "@/lib/note-colour";
 import {
   GRAPH_DEFAULTS,
   type GraphNode,
@@ -155,11 +155,13 @@ export default function Graph({
       // folder takes the folder's hue - the same value the list dot and the note's edge tab read - and a
       // note with no folder keeps the graph's own colouring. The open note keeps its folder colour and is
       // marked with a ring instead, so "which note am I in" never has to compete with "which folder".
-      const folderOf = new Map(notes.map((n) => [n.id, n.folder]));
+      const noteOf = new Map(notes.map((n) => [n.id, n]));
       const groups = new Map<string, GraphNode[]>();
       for (const n of nodes) {
-        const folder = folderOf.get(n.id) ?? "";
-        const colour = folder ? folderColor(folder, folderHues) : n.deg ? c.node : c.leaf;
+        const note = noteOf.get(n.id);
+        // One reader for the colour (lib/note-colour.ts): the note's own, else its folder's, else the
+        // graph's own shading. The dot on the row and the tab on the open note ask the same function.
+        const colour = (note ? noteColor(note, folderHues) : null) ?? (n.deg ? c.node : c.leaf);
         const bucket = groups.get(colour);
         if (bucket) bucket.push(n); else groups.set(colour, [n]);
       }

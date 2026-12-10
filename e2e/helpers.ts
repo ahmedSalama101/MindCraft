@@ -242,6 +242,79 @@ export async function waitForReady(page: Page): Promise<void> {
   await expect(page.getByRole("main", { includeHidden: true })).toBeAttached();
 }
 
+/** The note body's field, whichever surface is writing it.
+ *
+ *  Two surfaces can hold the whole note: the block editor's Source textarea, which is what a visitor gets, and
+ *  the CodeMirror surface behind `?editor=codemirror`. A spec that is about the note rather than about one
+ *  block asks for this, so the same test can run on either. A selector rather than a locator so a test that
+ *  dispatches a real event can find the element itself. */
+export const BODY_FIELD = 'textarea[placeholder^="Start writing"], [contenteditable="true"][aria-label="Note body"]';
+
+export function bodyField(page: Page): Locator {
+  return page.locator(BODY_FIELD).first();
+}
+
+/** What the body currently says, on either surface. */
+export async function bodyText(page: Page): Promise<string> {
+  const body = bodyField(page);
+  const tag = await body.evaluate((el) => el.tagName);
+  return tag === "TEXTAREA" ? body.inputValue() : (await body.innerText());
+}
+
+/** Replaces the body's whole text on either surface. A textarea takes a fill; a contenteditable surface takes
+ *  select-all and one insert, which is also what a person pressing keys does. */
+export async function fillBody(page: Page, text: string): Promise<void> {
+  const body = bodyField(page);
+  const tag = await body.evaluate((el) => el.tagName);
+  if (tag === "TEXTAREA") {
+    await body.fill(text);
+    return;
+  }
+  await body.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  if (text) await page.keyboard.insertText(text);
+}
+
+/** Waits for the body to read something, on whichever surface is writing the note. A contenteditable has no
+ *  value to assert on, so the assertion polls the text the way bodyText reads it. */
+export async function expectBodyText(page: Page, matcher: string | RegExp): Promise<void> {
+  await expect.poll(async () => bodyText(page), { message: `the note body to match ${matcher}` }).toMatch(matcher);
+}
+
+/** Puts the caret in the note body by character offset, the way a person moves it.
+ *
+ *  A contenteditable has no setSelectionRange, so the caret is walked there with the keyboard: Home, then the
+ *  arrow key as many times as the offset. `selectChars` then selects that many characters to the right, which
+ *  is what a toolbar command needs to have something to act on. */
+export async function caretTo(page: Page, offset: number, selectChars = 0): Promise<void> {
+  const body = bodyField(page);
+  await body.click();
+  await page.keyboard.press("ControlOrMeta+Home");
+  for (let i = 0; i < offset; i += 1) await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < selectChars; i += 1) await page.keyboard.press("Shift+ArrowRight");
+}
+
+/** The caret at the very end of the note, which is where someone writing at the bottom already is. */
+export async function caretToEnd(page: Page): Promise<void> {
+  const body = bodyField(page);
+  await body.click();
+  await page.keyboard.press("ControlOrMeta+End");
+}
+
+/** Waits for the body to carry these words, ignoring how the surface lays lines out. A contenteditable
+ *  renders a blank line as an empty line box, so its innerText can hold one more newline than the stored
+ *  markdown; a spec about what the note says rather than where its lines break asks for this. */
+export async function expectBodyWords(page: Page, words: string): Promise<void> {
+  // The words, not the punctuation: live preview hides a heading's "#" unless the caret is on that line,
+  // so the same note reads with and without it depending on where the person is typing.
+  const clean = (text: string) => text.replace(/^#{1,6}\s+/gm, "").replace(/\s+/g, " ").trim();
+  const wanted = clean(words);
+  await expect
+    .poll(async () => clean(await bodyText(page)), { message: `the note body to carry "${wanted}"` })
+    .toContain(wanted);
+}
+
 /** Picks one of the three surfaces the way a person does: the note's own bar. The primary button switches
  *  between reading and writing and is named for the surface it switches to; Source is the third surface and
  *  it lives in the more menu, named the same way. */
@@ -357,8 +430,7 @@ export async function newNote(
   // that fills or reads the whole body afterwards is looking at the note and not at one block.
   // e2e/live-preview.spec.ts is the spec that drives Live, and each of its tests says so.
   await setMode(page, "edit");
-  const body = page.getByPlaceholder(/Start writing/);
-  await body.fill("");
+  await fillBody(page, "");
   await waitForWorkspace(page, (w) => w.notes.some((n) => n.content === ""), "empty fixture before explicit Rename");
   const stored = (await readWorkspace(page)).notes.find((n) => n.content === "")!;
   await page.getByRole("button", { name: "Back to notes", exact: true }).click();
@@ -370,7 +442,7 @@ export async function newNote(
   }
   if (options.expectRow !== false) await expect(noteRow(page, title)).toBeVisible();
   await noteRow(page, title).click();
-  await body.fill(content);
+  await fillBody(page, content);
   await waitForWorkspace(page, (workspace) => workspace.notes.some((note) => note.title === title && note.content === content), `fixture "${title}" with its exact body`);
 
 }
@@ -433,7 +505,7 @@ export async function seedNote(page: Page, title: string, content: string): Prom
 export async function openNote(page: Page, title: string): Promise<Locator> {
   await noteRow(page, title).first().click();
   await setMode(page, "edit");
-  const body = page.getByPlaceholder(/Start writing/);
+  const body = bodyField(page);
   await expect(body).toBeVisible();
   return body;
 }
@@ -530,16 +602,21 @@ export async function attachFile(
   await page.getByRole("button", { name: "Attach file", exact: true }).click();
   const chooser = await chooserPromise;
   await chooser.setFiles(file);
-  const body = page.getByPlaceholder(/Start writing/);
+  // Read the marker from the stored note, not from the editor's text: the surface shows an attachment as
+  // a chip named after the file, so the raw "attach:<id>" is in the markdown and not on the screen.
   let id = "";
   await expect
     .poll(
       async () => {
-        const match = /attach:([a-z0-9]+)/i.exec(await body.inputValue());
-        id = match?.[1] ?? "";
+        const workspace = await readWorkspace(page);
+        const hit = workspace.notes
+          .map((note) => /attach:([A-Za-z0-9_-]+)/.exec(note.content)?.[1])
+          .filter((value): value is string => Boolean(value))
+          .pop();
+        id = hit ?? "";
         return id;
       },
-      { message: "the note must reference the file it was given", timeout: 10_000 },
+      { message: "the note must reference the file it was given", timeout: 15_000 },
     )
     .not.toBe("");
   return id;

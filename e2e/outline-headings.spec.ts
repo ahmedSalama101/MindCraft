@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace } from "./helpers";
+import { newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, bodyField, expectBodyText } from "./helpers";
 
 /**
  * Two things a note's headings feed: the outline, and the `[[` autocomplete.
@@ -18,9 +18,11 @@ test.describe("headings", () => {
 
     // The editor's own Outline button, which is on screen at this width.
     await page.getByRole("button", { name: "Outline", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Visible", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Also visible", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "not a heading", exact: true })).toHaveCount(0);
+    // The outline is a list of rows, each a level badge and the heading's name.
+    const outline = page.getByRole("list", { name: "Outline" });
+    await expect(outline.getByText("Visible", { exact: true })).toBeVisible();
+    await expect(outline.getByText("Also visible", { exact: true })).toBeVisible();
+    await expect(outline.getByText("not a heading", { exact: true })).toHaveCount(0);
   });
 
   test("typing [[Note# offers that note's headings and links to the one chosen", async ({ page }) => {
@@ -31,7 +33,7 @@ test.describe("headings", () => {
     const source = uniqueTitle("Heading source");
     await newNote(page, source, `# ${source}\n\nsee `);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target}#`);
@@ -42,7 +44,7 @@ test.describe("headings", () => {
     await expect(rows.getByRole("option", { name: "code only", exact: true })).toHaveCount(0);
 
     await rows.getByRole("option", { name: "Methods", exact: true }).click();
-    await expect(body).toHaveValue(new RegExp(`\\[\\[${target}#Methods\\]\\]$`));
+    await expectBodyText(page, new RegExp(`\\[\\[${target}#Methods\\]\\]$`));
     await waitForWorkspace(
       page,
       (workspace) => workspace.notes.some((note) => note.title === source && note.content.includes(`[[${target}#Methods]]`)),
@@ -60,14 +62,14 @@ test.describe("headings", () => {
     const source = uniqueTitle("Plain source");
     await newNote(page, source, `# ${source}\n\nsee `);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target.slice(0, 10)}`);
     await page.getByRole("listbox", { name: "Link to a note" }).getByRole("option", { name: target, exact: true }).click();
-    await expect(body).toHaveValue(new RegExp(`\\[\\[${target}\\]\\]$`));
+    await expectBodyText(page, new RegExp(`\\[\\[${target}\\]\\]$`));
     await body.type(" and more");
-    await expect(body).toHaveValue(new RegExp(`\\[\\[${target}\\]\\] and more$`));
+    await expectBodyText(page, new RegExp(`\\[\\[${target}\\]\\] and more$`));
     await waitForWorkspace(
       page,
       (workspace) => workspace.notes.some((note) => note.title === source && note.content.includes(`[[${target}]] and more`)),
@@ -83,15 +85,15 @@ test.describe("headings", () => {
     const source = uniqueTitle("Alias source");
     await newNote(page, source, `# ${source}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await page.keyboard.press("Control+End");
     await body.type(`[[${target.slice(0, 8)}`);
     await page.getByRole("listbox", { name: "Link to a note" }).getByRole("option", { name: /with different text/ }).click();
-    await expect(body).toHaveValue(new RegExp(`\\[\\[${target}\\|\\]\\]$`));
+    await expectBodyText(page, new RegExp(`\\[\\[${target}\\|\\]\\]$`));
     // Typed text lands before the closing brackets, which is the point of the alias row.
     await body.type("shown");
-    await expect(body).toHaveValue(new RegExp(`\\[\\[${target}\\|shown\\]\\]$`));
+    await expectBodyText(page, new RegExp(`\\[\\[${target}\\|shown\\]\\]$`));
     expect((await readWorkspace(page)).notes.find((n) => n.title === source)).toBeTruthy();
   });
 });

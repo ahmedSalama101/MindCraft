@@ -34,7 +34,7 @@ import { linkTargets, renameLinks } from "@/lib/links";
 import { duplicateNote } from "@/lib/commands/note-commands";
 import { downloadNote } from "@/lib/export-note";
 import { LARGE_NOTE_CHARS } from "@/lib/limits";
-import { tagCounts, hasTag } from "@/lib/tags";
+import { tagCounts, hasTag, noteTags } from "@/lib/tags";
 import { runSearch, snippetTerm } from "@/lib/search";
 import { type Theme, applyAccent, applyTheme, legacyTheme } from "@/lib/theme";
 import { accentTokens } from "@/lib/accent";
@@ -45,6 +45,9 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon, StarIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
 import { BOOKMARKS_FOLDER, favouriteCount, favouriteGroups, isBookmark } from "@/lib/favourites";
+import { LIST_SORTS, readListSort, sortNotes, writeListSort, type ListSort } from "@/lib/list-sort";
+import ColourPalette from "./ColourPalette";
+import { chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
 import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
 import { reconcile } from "@/lib/merge-notes";
@@ -63,7 +66,10 @@ const previewCache = new WeakMap<Note, string>();
 const previewOf = (n: Note) => {
   const hit = previewCache.get(n);
   if (hit !== undefined) return hit;
-  const text = n.content
+  // The frontmatter is the note's properties, not its words: a row that previewed them read
+  // "--- year: --- aragraph one", which is neither the note nor a useful summary of it.
+  const body = parseFrontmatter(n.content)?.body ?? n.content;
+  const text = body
     .replace(/^#{1,6}\s.*$/gm, "")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/[*_`>#[\]]/g, "")
@@ -85,6 +91,8 @@ import SpaceMenu from "./SpaceMenu";
 import BookmarkDialog, { type BookmarkDraft } from "./BookmarkDialog";
 import { DAMAGED_LIST, indexIsDamaged } from "@/lib/rescue-view";
 import type { CommandCall } from "@/lib/commands/types";
+import { parseFrontmatter } from "@/lib/frontmatter";
+import { IS_PREVIEW, keepPreviewFresh } from "@/lib/preview-freshness";
 
 /** Direct writers that are not commands: the known bypasses of the command layer.
  *
@@ -118,7 +126,6 @@ type Tab = "notes" | "bookmarks" | "graph" | "ai" | "settings";
  *  changes is a few pixels away, and a second list of folders in Settings would be a second truth about
  *  what folders exist. Twelve hues, because the interface owns saturation and lightness and the person
  *  owns only the hue - which is what keeps a colour chosen in light mode readable in dark. */
-const FOLDER_HUES = [0, 22, 42, 68, 96, 150, 178, 205, 232, 265, 296, 326];
 
 function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number; onPick: (h: number | null) => void }) {
   const [open, setOpen] = useState(false);
@@ -135,24 +142,7 @@ function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number;
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} aria-hidden="true" />
           <div className="absolute end-0 top-8 z-30 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
-            <div className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">Colour</div>
-            <div className="grid grid-cols-6 gap-1.5 px-1">
-              {FOLDER_HUES.map((h) => (
-                <button
-                  key={h}
-                  aria-label={`Colour ${h}`}
-                  onClick={() => { onPick(h); setOpen(false); }}
-                  className={`h-6 w-6 rounded-full ${Math.abs(hue - h) < 1 ? "ring-2 ring-ink ring-offset-2 ring-offset-[rgb(var(--panel))]" : ""}`}
-                  style={{ background: `hsl(${h} 62% 52%)` }}
-                />
-              ))}
-            </div>
-            <button
-              onClick={() => { onPick(null); setOpen(false); }}
-              className="mt-2 w-full rounded-md px-2 py-1.5 text-start text-xs text-dim active:bg-[rgb(var(--sunken))]"
-            >
-              Default from name
-            </button>
+            <ColourPalette hue={hue} clearLabel="Default from name" onPick={(h) => { onPick(h); setOpen(false); }} />
           </div>
         </>
       )}
@@ -219,6 +209,45 @@ async function loadPreferences(): Promise<{ settings: Settings; problems: Settin
 const NO_NOTES: Note[] = [];
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
+/** How the list is ordered, as a menu in the list's own header. The name of the current order is the
+ *  button, so the list says how it is sorted without being opened. */
+function SortMenu({ mode, onPick }: { mode: ListSort; onPick: (mode: ListSort) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const label = LIST_SORTS.find((s) => s.mode === mode)?.label ?? "Title";
+  // Closing on a press outside is the same rule every other menu in the app follows.
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", h);
+    return () => document.removeEventListener("pointerdown", h);
+  }, [open]);
+  return (
+    <div ref={ref} className="relative shrink-0">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Sort notes by ${label}`}
+        className="rounded-md px-1.5 py-1 text-[10px] uppercase tracking-[0.09em] text-dim active:bg-line"
+      >{label}</button>
+      {open && (
+        <div role="menu" aria-label="Sort notes" className="absolute end-0 top-full z-30 w-40 rounded-xl border border-line bg-panel p-1 shadow-[var(--shadow-island)]">
+          {LIST_SORTS.map((s) => (
+            <button
+              key={s.mode}
+              role="menuitemradio"
+              aria-checked={s.mode === mode}
+              onClick={() => { setOpen(false); onPick(s.mode); }}
+              className={`block w-full rounded px-2 py-2 text-start text-sm ${s.mode === mode ? "bg-line text-ink" : "text-dim"}`}
+            >{s.label}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** One bookmark: the link it holds and the site it points at. Both the Bookmarks pane and the favourites
  *  list draw this row, so a bookmark looks the same wherever it is listed. Opening it opens the note; the
  *  arrow opens the link in a new tab. */
@@ -265,6 +294,17 @@ export default function App() {
   const [installEvt, setInstallEvt] = useState<any>(null);
   const [cfg, setCfg] = useState<AIConfig>(emptyConfig());
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  /** The note whose colour is being picked, and where the palette should sit. One palette for the whole
+   *  list, anchored to the dot that opened it, so the list does not grow a copy of it per row. */
+  const [colourFor, setColourFor] = useState<{ id: string; x: number; y: number } | null>(null);
+  const openColour = useCallback((id: string, el: HTMLElement) => {
+    const box = el.getBoundingClientRect();
+    setColourFor({ id, x: Math.max(8, Math.min(box.left, window.innerWidth - 208)), y: box.bottom + 8 });
+  }, []);
+  /** How the notes list is ordered. Read from the device after mount: the page is static HTML, so the first
+   *  paint cannot know what this browser last chose. */
+  const [sortBy, setSortBy] = useState<ListSort>("title");
+  useEffect(() => { setSortBy(readListSort()); }, []);
   const [palette, setPalette] = useState(false);
   // The flag lives in the URL, which only the browser has, so read it through a store instead of state set from
   // an effect: the server render and the first client render both say no.
@@ -429,7 +469,11 @@ export default function App() {
       loadAllUrls();
       setReady(true);
       navigator.storage?.persist?.();
-      if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
+      // A preview keeps no offline copy and follows the build that is live (lib/preview-freshness.ts): the
+      // installed app is the only thing that should ever answer from a cache, because it is the only thing
+      // whose staleness nobody can see.
+      if (IS_PREVIEW) void keepPreviewFresh(base);
+      else if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {});
     })();
     return () => {
       cancelled = true;
@@ -683,6 +727,12 @@ export default function App() {
       const clean = f.trim().replace(/^\/+|\/+$/g, "");
       if (clean !== n.folder) patch(n.id, { folder: clean });
     } },
+    { id: "colour", label: "Colour…", onSelect: () => {
+      // The long press is how a thumb reaches this on a phone: the row menu is already there, so the palette
+      // opens from it rather than taking the press away from the menu the person also needs.
+      const el = noteMenu?.trigger;
+      if (el) openColour(n.id, el);
+    } },
     { id: "duplicate", label: "Duplicate", onSelect: () => {
       const out = session.run(duplicateNote({ noteId: n.id, id: uid(), at: Date.now() }));
       setToast(out.ok ? `Duplicated "${n.title}"` : out.reason);
@@ -906,7 +956,21 @@ export default function App() {
 
   const results = useMemo(() => runSearch(live, q).slice(0, 50), [q, live]);
   const tags = useMemo(() => tagCounts(live), [live]);
-  const tagged = useMemo(() => (tagFilter ? live.filter((n) => hasTag(n, tagFilter)) : []), [live, tagFilter]);
+  /** Each note's tags as one string, for the rows. A map of strings rather than lists so a row's props stay
+   *  identical between keystrokes and the memoised row is skipped. */
+  const tagsByNote = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of live) {
+      // The same reading the chips and the filter use, so a row cannot disagree with the tag it was
+      // filtered by: the note's own frontmatter tags count, not only the ones written inline.
+      const t = noteTags(n);
+      if (t.length) m.set(n.id, t.join(", "));
+    }
+    return m;
+  }, [live]);
+  // A tag filter belongs to the notebook, not to one list, and it must not put a bookmark back in the notes
+  // list: the unfiltered tree leaves bookmark notes out, so the filtered one has to as well.
+  const tagged = useMemo(() => (tagFilter ? live.filter((n) => !isBookmark(n) && hasTag(n, tagFilter)) : []), [live, tagFilter]);
 
   const [gq, setGq] = useState("");
   const [gFolder, setGFolder] = useState("");
@@ -1540,7 +1604,7 @@ export default function App() {
             {favourites.notes.length > 0 && (
               <div>
                 <p className="px-[var(--gap-3)] pb-0.5 pt-1 text-[10px] uppercase tracking-[0.09em] text-dim">Notes</p>
-                {favourites.notes.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+                {favourites.notes.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
               </div>
             )}
             {favourites.bookmarks.length > 0 && (
@@ -1555,11 +1619,19 @@ export default function App() {
     );
   })();
 
+  /** The folders the notes tree draws. Bookmarks is a place of its own with its own list, so its folder is
+   *  not repeated here: one item kind, one list (the split Ahmed asked for). */
+  const treeFolders = allFolders.filter((f) => f !== BOOKMARKS_FOLDER && !f.startsWith(`${BOOKMARKS_FOLDER}/`));
+
   const tree = () => (
     <div className="flex-1 overflow-auto px-2 pb-4">
+      <div className="flex items-center justify-between px-3 pb-1 pt-2">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">Notes</span>
+        <SortMenu mode={sortBy} onPick={(m) => { setSortBy(m); writeListSort(m); }} />
+      </div>
       {favouritesSection}
       {(() => {
-        const loose = live.filter((n) => !n.folder).sort((a, b) => a.title.localeCompare(b.title));
+        const loose = sortNotes(live.filter((n) => !n.folder && !isBookmark(n)), sortBy, (n) => noteTags(n));
         if (loose.length === 0) return null;
         return (
           <div>
@@ -1570,15 +1642,15 @@ export default function App() {
               </span>
               <span className="text-[10px] text-dim">{loose.length}</span>
             </div>
-            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })()}
-      {allFolders.map((f) => {
+      {treeFolders.map((f) => {
         const depth = f.split("/").length - 1;
         const hidden = [...collapsed].some((c) => f.startsWith(c + "/"));
         if (hidden) return null;
-        const items = live.filter((n) => n.folder === f).sort((a, b) => a.title.localeCompare(b.title));
+        const items = sortNotes(live.filter((n) => n.folder === f), sortBy, (n) => noteTags(n));
         const isC = collapsed.has(f);
         return (
           <div key={f} style={{ paddingInlineStart: depth * 12 }}>
@@ -1593,7 +1665,7 @@ export default function App() {
                 <span className="text-[10px] text-dim">{items.length}</span>
               </span>
             </div>
-            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })}
@@ -1619,7 +1691,7 @@ export default function App() {
   const filteredTree = tagFilter ? (
     <div className="flex-1 overflow-auto px-2 pb-4">
       <p className="px-3 py-2 text-xs text-dim">{tagged.length} note{tagged.length === 1 ? "" : "s"} tagged #{tagFilter}</p>
-      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
       {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
     </div>
   ) : null;
@@ -1644,8 +1716,13 @@ export default function App() {
   /** Bookmarks is a place, not a filter: the notes in the Bookmarks folder, each holding a link. Cheap on
    *  purpose - the folder convention and the row, not a fetch, a favicon or a tag. */
   const bookmarkNotes = live.filter(isBookmark);
+  // The tag filter belongs to the notebook, not to one list: a tag picked in Notes filters the bookmarks
+  // too, which is what "the filter applies to every list" means.
+  const shownBookmarks = tagFilter ? bookmarkNotes.filter((n) => hasTag(n, tagFilter)) : bookmarkNotes;
   const bookmarksPane = (
+    <div className="flex min-h-0 flex-1 flex-col">
     <div className="min-h-0 flex-1 overflow-auto px-2 pb-4">
+      {tagFilter && <p className="px-3 py-2 text-xs text-dim">{shownBookmarks.length} bookmark{shownBookmarks.length === 1 ? "" : "s"} tagged #{tagFilter}</p>}
       {bookmarkNotes.length === 0 ? (
         <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
           <BookmarksIcon size={22} className="text-line-strong" />
@@ -1653,9 +1730,13 @@ export default function App() {
           <p className="max-w-[13rem] text-xs text-dim">Paste a link into any note, or save one here to read later.</p>
           <button onClick={() => setBookmarkOpen(true)} className="mt-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[rgb(var(--on-accent))]">Save a link</button>
         </div>
+      ) : shownBookmarks.length === 0 ? (
+        <p className="p-4 text-sm text-dim">No bookmarks tagged #{tagFilter}.</p>
       ) : (
-        bookmarkNotes.map((n) => <BookmarkRow key={n.id} note={n} onOpen={openNote} />)
+        shownBookmarks.map((n) => <BookmarkRow key={n.id} note={n} onOpen={openNote} />)
       )}
+    </div>
+    {tagsPane}
     </div>
   );
 
@@ -1758,6 +1839,23 @@ export default function App() {
           action={storageProblem ? { label: "What now?", onClick: () => { setOpen(false); setTrashOpen(false); setTab("settings"); } } : undefined}
         />
       )}
+      {colourFor && (() => {
+        const n = live.find((x) => x.id === colourFor.id);
+        if (!n) return null;
+        return (
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setColourFor(null)} aria-hidden="true" />
+            <div role="dialog" aria-label={`Colour for ${n.title}`} className="fixed z-50 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]" style={{ left: colourFor.x, top: colourFor.y }}>
+              <ColourPalette
+                hue={chosenHue(n, prefs.folderHues)}
+                clearLabel={n.folder ? "Use the folder's colour" : "No colour"}
+                onPick={(hue) => { patch(n.id, { content: withNoteColour(n.content, hue) }); setColourFor(null); }}
+              />
+            </div>
+          </>
+        );
+      })()}
+
       {noteMenu && (() => {
         const n = notes.find((x) => x.id === noteMenu.id);
         if (!n) return null;
@@ -1896,14 +1994,17 @@ export default function App() {
       </aside>
 
       <main className={`${showMain ? "flex" : "hidden"} relative min-h-0 min-w-0 flex-1 flex-col md:mx-auto md:flex md:max-w-[calc(var(--measure)+7rem)] md:overflow-hidden md:rounded-[var(--radius-sheet)] md:bg-panel md:shadow-[var(--shadow-sheet)]`}>
-        {/* The folder's tab on the sheet's edge: the one colour on the note that is not the accent, and the
-            fastest way to see where a note lives without reading its meta line. An unfiled note gets the
-            accent's own hue, so the edge is never blank. */}
+        {/* The note's tab on the sheet's edge: the one colour on the note that is not the accent, and the
+            fastest way to see which note this is without reading its meta line. It asks the same reader the
+            row dot and the graph node ask, so a note with its own colour shows that colour and a note with
+            none shows the folder's. Only a note with neither falls back to the accent, so the edge is never
+            blank. */}
         {open && (
           <span
             aria-hidden="true"
+            data-edge-tab=""
             className="pointer-events-none absolute start-0 top-0 z-10 h-32 w-1 rounded-ee-full"
-            style={{ background: activeFolder ? folderColor(activeFolder, prefs.folderHues) : "rgb(var(--accent))" }}
+            style={{ background: (active ? noteColor(active, prefs.folderHues) : null) ?? "rgb(var(--accent))" }}
           />
         )}
         {tab === "ai" ? (
@@ -1911,10 +2012,14 @@ export default function App() {
         ) : tab === "graph" ? (
           <div className="flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
+              {/* The graph is a full screen like Settings and AI, so it leaves the way they do: the same Back
+                  control, in the same place, going back to the notes. Before this the only way out was Escape
+                  on a keyboard or the Graph button in the sidebar, and on a phone neither is on screen. */}
+              <BackButton onClick={() => setTab("notes")} />
               {/* The graph's filter row is on the same control scale as the sheets: one height for every
                   control in the row, one radius, one horizontal rhythm, so it reads as the same app as the
                   header above the list rather than as a toolbar that arrived from somewhere else. */}
-              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
+              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-[9rem] flex-1 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
               <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)]">
                 <option value="">All folders</option>
                 {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}

@@ -15,6 +15,12 @@ describe("the note's name follows its title heading", () => {
     expect(titleFromFirstHeading(true, "# خطة الإطلاق\n\n", "Untitled")).toBe("خطة الإطلاق");
   });
 
+  it("renames from a heading that ends the note, with no line ending after it", () => {
+    // A note that is only its heading: the first thing someone types after "Untitled".
+    expect(titleFromFirstHeading(true, "# Reading list 2027", "Reading list")).toBe("Reading list 2027");
+    expect(titleFromFirstHeading(true, "#   خطة الإطلاق  ", "Untitled")).toBe("خطة الإطلاق");
+  });
+
   it("follows a change to an existing note's heading", () => {
     expect(titleFromFirstHeading(true, "# Reading list 2027\n\n- one\n", "Reading list")).toBe("Reading list 2027");
   });

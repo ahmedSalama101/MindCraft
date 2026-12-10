@@ -11,6 +11,18 @@ export const providers = JSON.parse(readFileSync("lib/allowed-hosts.json", "utf8
  *  a model provider: a host added here is a host the app will talk to for something other than AI. */
 export const previewHosts = JSON.parse(readFileSync("lib/preview-hosts.json", "utf8"));
 
+/**
+ * The one stylesheet the note editor injects at runtime, allowed by hash.
+ *
+ * CodeMirror 6 builds its own stylesheet in JavaScript and appends it as a <style> element, so it can never
+ * be a file served from 'self'. The sheet is deterministic for a given extension set - the same modules
+ * always produce the same text - so its SHA-256 is stable and can be allowed here instead of opening
+ * style-src to 'unsafe-inline' or a nonce. `lib/editor/codemirror-styles.test.ts` mounts the editor's real
+ * extension set (lib/editor/codemirror-setup.ts) in jsdom and fails with the new hash whenever the sheet
+ * changes, so this constant cannot go stale without a red test.
+ */
+export const CODEMIRROR_STYLE_HASH = "'sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='";
+
 /** SHA-256 of every inline script in a page, which is how the policy allows Next.js's bootstrap
  *  without ever using 'unsafe-inline'. */
 export const inlineHashes = (html) =>
@@ -26,7 +38,7 @@ export function csp(hashes, { header = false } = {}) {
   const parts = [
     "default-src 'none'",
     `script-src 'self' ${list.join(" ")}`.trim(),
-    "style-src 'self'",
+    `style-src 'self' ${CODEMIRROR_STYLE_HASH}`,
     "style-src-attr 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",

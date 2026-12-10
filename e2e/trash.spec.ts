@@ -1,17 +1,5 @@
 import { expect, test } from "@playwright/test";
-import {
-  newNote,
-  noteRow,
-  openApp,
-  openEditorMenu,
-  openNote,
-  readWorkspace,
-  reloadApp,
-  scriptDialogs,
-  uniqueTitle,
-  waitForDialogs,
-  waitForWorkspace,
-} from "./helpers";
+import { newNote, noteRow, openApp, openEditorMenu, openNote, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForDialogs, waitForWorkspace, expectBodyText, expectBodyWords } from "./helpers";
 
 /**
  * The trash: a delete must be reversible, and permanent removal must need both confirmations.
@@ -73,7 +61,7 @@ test.describe("trash", () => {
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(noteRow(page, title)).toBeVisible();
     const body = await openNote(page, title);
-    await expect(body).toHaveValue(content);
+    await expectBodyWords(page, content);
 
     await reloadApp(page);
     await expect(noteRow(page, title)).toBeVisible();

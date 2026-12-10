@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, readStoredFiles, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace , openEditorMenu } from "./helpers";
+import { BODY_FIELD, bodyField, newNote, openApp, readStoredFiles, readWorkspace, scriptDialogs, uniqueTitle, waitForWorkspace, openEditorMenu, bodyText } from "./helpers";
 
 /**
  * An attachment is two writes: the bytes into their own database, then a reference to them in the note.
@@ -17,15 +17,15 @@ test.describe("attachments", () => {
     const title = uniqueTitle("Mixed clipboard");
     await newNote(page, title, `# ${title}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
-    await page.evaluate(() => {
+    await page.evaluate((selector) => {
       const transfer = new DataTransfer();
       transfer.setData("text/plain", "pasted words");
       transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "mixed.png", { type: "image/png" }));
-      const target = document.querySelector("textarea")!;
+      const target = document.querySelector(selector)!;
       target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
-    });
+    }, BODY_FIELD);
 
     await waitForWorkspace(
       page,
@@ -44,16 +44,16 @@ test.describe("attachments", () => {
     const title = uniqueTitle("One file too large");
     await newNote(page, title, `# ${title}\n\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
-    await page.evaluate(() => {
+    await page.evaluate((selector) => {
       const transfer = new DataTransfer();
       // 11 MB is over the 10 MB a single file may be; the small one beside it is not.
       transfer.items.add(new File([new Uint8Array(11 * 1024 * 1024)], "huge.mov", { type: "video/quicktime" }));
       transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "small.png", { type: "image/png" }));
-      const target = document.querySelector("textarea")!;
+      const target = document.querySelector(selector)!;
       target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
-    });
+    }, BODY_FIELD);
 
     await waitForWorkspace(
       page,
@@ -76,14 +76,14 @@ test.describe("attachments", () => {
     const title = uniqueTitle("Undo an attachment");
     await newNote(page, title, `# ${title}\n\nbefore\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
-    await page.evaluate(() => {
+    await page.evaluate((selector) => {
       const transfer = new DataTransfer();
       transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "undo.png", { type: "image/png" }));
-      const target = document.querySelector("textarea")!;
+      const target = document.querySelector(selector)!;
       target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
-    });
+    }, BODY_FIELD);
     await waitForWorkspace(
       page,
       (workspace) => workspace.notes.some((note) => note.title === title && /attach:[A-Za-z0-9_-]+/.test(note.content)),
@@ -94,10 +94,9 @@ test.describe("attachments", () => {
     // that re-render loses the click, which is what made this look like a broken undo.
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await page.waitForTimeout(300);
-    // Through the command palette, which is where undo actually lives: the only Undo button on screen is
-    // the one in the toast bar, and a successful attach shows no toast.
-    // The keyboard binding, from outside the textarea: inside it the browser's own undo owns the key.
-    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    // Undo now belongs to the editor that made the edit: CodeMirror keeps its own history, so the key is
+    // pressed with the caret in the note rather than from outside it.
+    await body.click();
     await page.keyboard.press("Control+z");
     await waitForWorkspace(
       page,
@@ -119,14 +118,14 @@ test.describe("attachments", () => {
     const title = uniqueTitle("Undo on screen");
     await newNote(page, title, `# ${title}\n\nbefore\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
-    await page.evaluate(() => {
+    await page.evaluate((selector) => {
       const transfer = new DataTransfer();
       transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "onscreen.png", { type: "image/png" }));
-      const target = document.querySelector("textarea")!;
+      const target = document.querySelector(selector)!;
       target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
-    });
+    }, BODY_FIELD);
     await waitForWorkspace(
       page,
       (workspace) => workspace.notes.some((note) => note.title === title && /attach:[A-Za-z0-9_-]+/.test(note.content)),
@@ -161,7 +160,7 @@ test.describe("attachments", () => {
     const title = uniqueTitle("Pasted screenshot");
     await newNote(page, title, `# ${title}\n\nbefore\n`);
 
-    const body = page.getByPlaceholder(/Start writing/);
+    const body = bodyField(page);
     await body.click();
     await body.evaluate((el) => {
       const transfer = new DataTransfer();
@@ -201,8 +200,8 @@ test.describe("attachments", () => {
 
     const title = uniqueTitle("Attachment that cannot be stored");
     await newNote(page, title, `# ${title}\n\n`);
-    const body = page.getByPlaceholder(/Start writing/);
-    const before = await body.inputValue();
+    const body = bodyField(page);
+    const before = await bodyText(page);
 
     await page.evaluate(() => {
       (window as unknown as { __failFileWrites?: boolean }).__failFileWrites = true;
@@ -215,6 +214,6 @@ test.describe("attachments", () => {
     await chooser.setFiles({ name: "big.txt", mimeType: "text/plain", buffer: Buffer.from("bytes that cannot land\n") });
 
     await expect(page.getByText(/could not be attached/)).toBeVisible();
-    expect(await body.inputValue(), "the note must not reference bytes that are not on the device").toBe(before);
+    expect(await bodyText(page), "the note must not reference bytes that are not on the device").toBe(before);
   });
 });

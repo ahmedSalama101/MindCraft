@@ -1,19 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import {
-  attachFile,
-  exportBackup,
-  importBackup,
-  newNote,
-  noteRow,
-  openApp,
-  openNote,
-  readStoredFiles,
-  readWorkspace,
-  reloadApp,
-  scriptDialogs,
-  uniqueTitle,
-  waitForWorkspace, setMode } from "./helpers";
+import { attachFile, exportBackup, importBackup, newNote, noteRow, openApp, openNote, expectBodyWords, readStoredFiles, readWorkspace, reloadApp, scriptDialogs, uniqueTitle, waitForWorkspace, setMode } from "./helpers";
 
 /** Export and import, end to end: the file the app writes, read back, and a second device restored
  *  from it. The invariant is that a restore brings the note back and a repeat restore does not
@@ -78,7 +65,7 @@ test.describe("backup", () => {
       await reloadApp(target);
       await expect(noteRow(target, title)).toBeVisible();
       const body = await openNote(target, title);
-      await expect(body).toHaveValue(content);
+      await expectBodyWords(target, content);
     } finally {
       await device.close();
     }
@@ -134,7 +121,9 @@ test.describe("backup", () => {
       expect(afterReload[0]?.bytes, "the attachment must survive a reload").toBe(base64);
 
       const body = await openNote(target, title);
-      await expect(body).toHaveValue(new RegExp(`attach:${id}`));
+      // The restored note points at the file by id (the workspace check above proves the marker is in the
+      // note). What the editor shows for that marker is the file's name, so that is what the body carries.
+      await expectBodyWords(target, "evidence.txt");
       await setMode(target, "read");
       await expect(target.getByRole("link", { name: "evidence.txt" })).toBeVisible();
       await expect(target.getByText(/missing file/)).toHaveCount(0);

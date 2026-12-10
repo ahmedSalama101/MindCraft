@@ -74,6 +74,48 @@ export function parseFrontmatter(content: string): Frontmatter | null {
   };
 }
 
+/** What the block holds that this panel cannot draw as a row.
+ *
+ *  Two different things get lost when the block is read as properties, and both used to happen in silence:
+ *  a line that is not a property at all (a nested map, a multi-line value, a JSON block) is kept in the note
+ *  and dropped from the panel, and a block that opens and never closes is not frontmatter, so the note is
+ *  read as text. A person who wrote a property and cannot see it needs to be told which of those it is,
+ *  in words, rather than being shown an empty panel.
+ */
+export type FrontmatterGaps = {
+  /** Lines inside the block that are neither a property, nor a list item of one, nor blank, nor a comment. */
+  unreadable: number;
+  /** The first such line, trimmed and short enough to quote back, so it can be recognised. */
+  sample: string;
+  /** The note opens with `---` and the block never closes inside the scan. */
+  unclosed: boolean;
+};
+
+const NO_GAPS: FrontmatterGaps = { unreadable: 0, sample: "", unclosed: false };
+
+export function frontmatterGaps(content: string): FrontmatterGaps {
+  if (!/^---[ \t]*\r?\n/.test(content)) return NO_GAPS;
+  const lines = content.split("\n");
+  let close = -1;
+  const limit = Math.min(lines.length, MAX_FRONTMATTER_LINES + 1);
+  for (let i = 1; i < limit; i++) {
+    if (DELIMITER.test(lines[i])) { close = i; break; }
+  }
+  if (close < 0) return { unreadable: 0, sample: "", unclosed: true };
+  let unreadable = 0;
+  let sample = "";
+  let open = false;
+  for (let i = 1; i < close; i++) {
+    const line = lines[i];
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (KEY.test(line)) { open = true; continue; }
+    if (open && LIST_ITEM.test(line)) continue;
+    unreadable++;
+    if (!sample) sample = line.trim().slice(0, 60);
+  }
+  return { unreadable, sample, unclosed: false };
+}
+
 /** The same note with the frontmatter replaced by spaces, one for one, so every offset in the result is
  *  the offset of the same character in the note. That is what lets search index the body while a snippet
  *  still points at the right place. */

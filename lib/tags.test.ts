@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tagCounts, hasTag, tagsIn } from "./tags";
+import { tagCounts, hasTag, tagsIn, frontmatterTags, noteTags } from "./tags";
 import type { Note } from "./notes";
 
 const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Ideas", folder: "", content: "", created: 1, updated: 1, ...over });
@@ -44,5 +44,23 @@ describe("hasTag", () => {
     expect(hasTag(n, "work")).toBe(true);
     expect(hasTag(n, "#work")).toBe(true);
     expect(hasTag(n, "home")).toBe(false);
+  });
+});
+
+describe("tags a note carries as data", () => {
+  it("counts a tags property written by the properties panel", () => {
+    const content = "---\ntags:\n  - work\n  - ideas\n---\n\nbody text\n";
+    expect(frontmatterTags(content)).toEqual(["work", "ideas"]);
+    expect(noteTags({ id: "a", title: "a", folder: "", content, created: 0, updated: 0 })).toEqual(["work", "ideas"]);
+  });
+
+  it("counts a tag property, and merges the text tags with it", () => {
+    const content = "---\ntag: work\n---\n\na line with #ideas in it\n";
+    expect(noteTags({ id: "a", title: "a", folder: "", content, created: 0, updated: 0 }).sort()).toEqual(["ideas", "work"]);
+  });
+
+  it("is not fooled by a property that only looks like one", () => {
+    const content = "---\ntitle: tags: work\n---\n\nbody\n";
+    expect(frontmatterTags(content)).toEqual([]);
   });
 });

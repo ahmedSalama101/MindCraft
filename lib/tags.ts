@@ -1,5 +1,6 @@
 import { Note } from "./notes";
 import { maskNonProse } from "./links";
+import { parseFrontmatter } from "./frontmatter";
 
 /** Tags are written inline in a note: #work, #ideas/read, #مشاريع. Code is ignored so a # in a code
  *  block, a code span or an HTML comment is never a tag.
@@ -29,14 +30,29 @@ export function tagsIn(content: string, explicit: readonly string[] = []): strin
   return [...out];
 }
 
+/** The tags a note carries as data rather than as text: its `tags` (or `tag`) property in its own
+ *  frontmatter. This is where the properties panel writes them and where Obsidian keeps them, so a note
+ *  tagged that way is tagged - before this, a note tagged through the panel counted as having no tags at
+ *  all, and neither the row nor the filter saw it. */
+export function frontmatterTags(content: string): string[] {
+  const front = parseFrontmatter(content);
+  if (!front) return [];
+  const out: string[] = [];
+  for (const p of front.properties) {
+    const key = p.key.trim().toLowerCase();
+    if (key === "tags" || key === "tag") out.push(...p.values);
+  }
+  return out;
+}
+
 export function noteTags(n: Note): string[] {
-  return tagsIn(n.content);
+  return tagsIn(n.content, frontmatterTags(n.content));
 }
 
 export function tagCounts(notes: Note[]): { tag: string; count: number }[] {
   const c = new Map<string, number>();
-  for (const n of notes) for (const t of tagsIn(n.content)) c.set(t, (c.get(t) ?? 0) + 1);
+  for (const n of notes) for (const t of noteTags(n)) c.set(t, (c.get(t) ?? 0) + 1);
   return [...c.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
-export const hasTag = (n: Note, tag: string) => tagsIn(n.content).includes(tag.trim().toLowerCase().replace(/^#/, ""));
+export const hasTag = (n: Note, tag: string) => noteTags(n).includes(tag.trim().toLowerCase().replace(/^#/, ""));

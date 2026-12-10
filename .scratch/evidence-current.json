@@ -1,0 +1,273 @@
+{
+  "label": "current-csp",
+  "base": "http://127.0.0.1:4321",
+  "roundtrip": {
+    "notes": 14,
+    "identical": 14,
+    "rows": [
+      {
+        "title": "Welcome to MindCraft",
+        "bytes": 589,
+        "identical": true
+      },
+      {
+        "title": "Ideas",
+        "bytes": 112,
+        "identical": true
+      },
+      {
+        "title": "Reading list",
+        "bytes": 53,
+        "identical": true
+      },
+      {
+        "title": "ملاحظة عربية",
+        "bytes": 87,
+        "identical": true
+      },
+      {
+        "title": "Mixing directions",
+        "bytes": 64,
+        "identical": true
+      },
+      {
+        "title": "Table",
+        "bytes": 30,
+        "identical": true
+      },
+      {
+        "title": "Fence",
+        "bytes": 27,
+        "identical": true
+      },
+      {
+        "title": "Wikilinks",
+        "bytes": 37,
+        "identical": true
+      },
+      {
+        "title": "No trailing newline",
+        "bytes": 35,
+        "identical": true
+      },
+      {
+        "title": "CRLF",
+        "bytes": 20,
+        "identical": true
+      },
+      {
+        "title": "Unicode",
+        "bytes": 25,
+        "identical": true
+      },
+      {
+        "title": "Long line",
+        "bytes": 1508,
+        "identical": true
+      },
+      {
+        "title": "Blank lines",
+        "bytes": 3,
+        "identical": true
+      },
+      {
+        "title": "Tasks and nesting",
+        "bytes": 33,
+        "identical": true
+      }
+    ]
+  },
+  "desktop": {
+    "lines": [
+      {
+        "i": 0,
+        "shown": "# Welcome to MindCraft",
+        "classes": "cm-line cm-activeLine cm-proto-heading cm-proto-h1"
+      },
+      {
+        "i": 1,
+        "shown": "",
+        "classes": "cm-line"
+      },
+      {
+        "i": 2,
+        "shown": "Your notes live on this device. They work offline and nothin",
+        "classes": "cm-line"
+      },
+      {
+        "i": 3,
+        "shown": "",
+        "classes": "cm-line"
+      },
+      {
+        "i": 4,
+        "shown": "Try it",
+        "classes": "cm-line cm-proto-heading cm-proto-h2"
+      },
+      {
+        "i": 5,
+        "shown": "- Tap Edit to write, Read to preview",
+        "classes": "cm-line"
+      },
+      {
+        "i": 6,
+        "shown": "- Link notes with double brackets: Ideas or an alias",
+        "classes": "cm-line"
+      },
+      {
+        "i": 7,
+        "shown": "- Open a note's Links panel to see backlinks",
+        "classes": "cm-line"
+      },
+      {
+        "i": 8,
+        "shown": "- Check the Graph tab to see how your notes connect",
+        "classes": "cm-line"
+      },
+      {
+        "i": 9,
+        "shown": "- Use the search field to find anything",
+        "classes": "cm-line"
+      },
+      {
+        "i": 10,
+        "shown": "",
+        "classes": "cm-line"
+      },
+      {
+        "i": 11,
+        "shown": "Markdown",
+        "classes": "cm-line cm-proto-heading cm-proto-h2"
+      }
+    ],
+    "caretAfterClick": {
+      "line": 6,
+      "offset": 1
+    },
+    "typing": {
+      "at": 203,
+      "removed": "",
+      "inserted": "Z",
+      "landedOnLine": 6,
+      "expectedLine": 6,
+      "caretLine": 6
+    },
+    "arrowKeys": {
+      "at": 102,
+      "removed": "",
+      "inserted": "Q",
+      "landedOnLine": 2
+    },
+    "heading": {
+      "line0": "# Welcome to MindCraft"
+    },
+    "headingWithCaret": "# Welcome to MindCraft",
+    "arabic": {
+      "dirs": [
+        {
+          "text": "# ملاحظة عربية",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        },
+        {
+          "text": "",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        },
+        {
+          "text": "ده نص عريض وده مائل، وفيه فكرة كمان.",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        },
+        {
+          "text": "",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        },
+        {
+          "text": "- عنصر أول",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        },
+        {
+          "text": "- عنصر تاني",
+          "direction": "rtl",
+          "unicodeBidi": "plaintext"
+        }
+      ],
+      "editorDir": "auto"
+    },
+    "arabicTyping": {
+      "before": " [[فكرة]] كمان.\n\n- عنصر أول\n- عنصر تاني\n",
+      "after": "، وفيه [[فكرة]] كمان.\n\n- عنصر أول\n- عنصر تاني\n جديد\nسطر تاني",
+      "grew": 14
+    },
+    "mixed": [
+      {
+        "text": "# Mixing",
+        "direction": "ltr"
+      },
+      {
+        "text": "",
+        "direction": "ltr"
+      },
+      {
+        "text": "Arabic في نص English في نفس السطر، وده bold كمان.",
+        "direction": "ltr"
+      },
+      {
+        "text": "",
+        "direction": "ltr"
+      }
+    ]
+  },
+  "mobile": {
+    "caretAfterTap": {
+      "line": 6,
+      "offset": 0
+    },
+    "typing": {
+      "at": 201,
+      "removed": "",
+      "inserted": "M",
+      "landedOnLine": 6,
+      "expectedLine": 6
+    },
+    "enterMid": {
+      "at": 293,
+      "removed": "",
+      "inserted": "\n- ",
+      "landedOnLine": 8
+    },
+    "enterAtEnd": {
+      "tail": "Add to Home screen**.\ntail\nnew last line"
+    },
+    "selectAndDelete": {
+      "removed": 0,
+      "tail": "Add to Home screen**.\ntail\nnew last line"
+    }
+  },
+  "textarea": "# a\nb\n",
+  "console": [
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "mobile: Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-3P3NKdruYv8j+QVHjJ26ImRTPpyvT5QZcnNvDXycfbQ='), o"
+  ]
+}

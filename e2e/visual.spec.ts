@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { goToSection, openApp, openEditorMenu, readWorkspace, waitForWorkspace, setMode } from "./helpers";
+import { goToSection, openApp, openEditorMenu, readWorkspace, waitForWorkspace, setMode, bodyField } from "./helpers";
 
 /**
  * The measuring stick for the Tailwind 4 migration (ADR-0020). Eight screens, two themes, two viewports,
@@ -145,7 +145,7 @@ const screens: Screen[] = [
     name: "editor-edit-menu",
     show: async (page) => {
       await page.getByRole("button", { name: /^Welcome to MindCraft/ }).first().click();
-      await expect(page.getByPlaceholder(/Start writing/)).toBeVisible();
+      await expect(bodyField(page)).toBeVisible();
       await openEditorMenu(page);
       await expect(page.getByRole("button", { name: "Move to Trash" })).toBeVisible();
     },

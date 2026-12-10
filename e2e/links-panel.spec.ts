@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openEditorMenu, openNote, scriptDialogs, uniqueTitle } from "./helpers";
+import { newNote, openApp, openEditorMenu, openNote, scriptDialogs, uniqueTitle, bodyField, expectBodyText } from "./helpers";
 
 /**
  * The links panel used to answer one question - who links here - and nothing else. A note's own links were
@@ -36,7 +36,7 @@ test("the links panel shows what this note links to, and who names it without li
 
   // And the row opens the note that names it.
   await targetPanel.getByRole("button", { name: mentioner, exact: true }).click();
-  await expect(page.getByPlaceholder(/Start writing/)).toHaveValue(new RegExp(`^# ${mentioner}`));
+  await expectBodyText(page, new RegExp(`^# ${mentioner}`));
 });
 
 test("a note that links here is a backlink, not a mention", async ({ page }) => {

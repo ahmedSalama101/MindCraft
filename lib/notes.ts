@@ -51,7 +51,10 @@ export function editableTitle(title: string, content: string): string {
  *  therefore drops that one heading - the one whose text is the note's own name - and nothing else: a `#
  *  Something` further down, or a first heading that names something else, is the user's text and stays. */
 export function stripTitleHeading(title: string, content: string): { body: string; removed: number } {
-  const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*\r?\n/.exec(content);
+  // The end of the document is a line ending too: a note that is nothing but its heading has no "\n" after
+  // the title line, and it is still the title line. Without this the header kept the name field for that
+  // shape while the body showed the heading, so two places claimed to own the note's name.
+  const m = /^\uFEFF?#[ \t]+(.+?)[ \t]*(?:\r?\n|$)/.exec(content);
   if (!m) return { body: content, removed: 0 };
   if (norm(m[1]) !== norm(title)) return { body: content, removed: 0 };
   const body = content.slice(m[0].length).replace(/^\s*\n/, "");

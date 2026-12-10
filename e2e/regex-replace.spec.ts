@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, setMode, waitForWorkspace, createNote } from "./helpers";
+import { goToSection, openApp, waitForWorkspace, bodyField, bodyText, expectBodyWords, openNote, seedNote } from "./helpers";
 
 /**
  * Regex mode in find and replace, end to end.
@@ -10,27 +10,20 @@ import { goToSection, openApp, setMode, waitForWorkspace, createNote } from "./h
  * entry, so a single undo puts the note back.
  */
 
-/** Writes a note with the given body and leaves the editor open on it. */
+/** Writes a note with the given body and leaves the editor open on it.
+ *
+ *  The body goes into the device the way the app loads a note, not through the editor: a body typed into the
+ *  surface is one insert in that surface's history, so a later undo in the spec would take the fixture's own
+ *  text away and the spec would be reading its own setup rather than the app. */
 async function writeNote(page: import("@playwright/test").Page, title: string, body: string) {
-  await createNote(page);
-  await page.getByPlaceholder(/Start writing/).fill("");
-  const titleField = page.getByRole("textbox", { name: "Note title" });
-  await titleField.fill(title);
-  await titleField.press("Enter");
-  // This spec is about find and replace over the whole body, and about a body that is still there when the
-  // focus has left it. Source mode is the one textarea that is the note and stays mounted when it is not
-  // focused; in Live an unfocused block is rendered HTML and has no value to read.
-  await setMode(page, "edit");
-  const editor = page.locator("textarea").first();
-  await editor.fill(body);
-  // The write goes through IndexedDB; the save indicator is the app's own word for "it landed".
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await seedNote(page, title, body);
+  await openNote(page, title);
 }
 
 const findBar = (page: import("@playwright/test").Page) => page.getByRole("search", { name: "Find and replace" });
 
 async function openFind(page: import("@playwright/test").Page) {
-  await page.locator("textarea").first().click();
+  await bodyField(page).click();
   await page.keyboard.press("Control+f");
   await expect(findBar(page)).toBeVisible();
 }
@@ -57,13 +50,13 @@ test("regex mode finds a pattern, expands $1, and one undo takes the replace bac
   await expect(findBar(page).getByText("1 of 2")).toBeVisible();
 
   await findBar(page).getByRole("button", { name: "Replace all" }).click();
-  await expect(page.locator("textarea").first()).toHaveValue("12/2026 01/2027");
+  await expectBodyWords(page, "12/2026 01/2027");
 
-  // One command, one history entry: one undo puts both matches back. Undo is bound to `notTextField`, so
-  // the focus has to leave the body first - inside a textarea Ctrl+Z is the browser's own text undo.
-  await page.locator("textarea").first().blur();
+  // One command, one history entry: one undo puts both matches back. Undo belongs to the editor that made
+  // the edit, so the caret goes back into the note before the key is pressed.
+  await bodyField(page).click();
   await page.keyboard.press("Control+z");
-  await expect(page.locator("textarea").first()).toHaveValue("2026-12 2027-01");
+  await expectBodyWords(page, "2026-12 2027-01");
 });
 
 test("an invalid pattern is an inline error, and the replace buttons are disabled", async ({ page }) => {
@@ -102,8 +95,8 @@ async function replaceAllInNote(page: import("@playwright/test").Page, title: st
   await page.getByRole("textbox", { name: "Find", exact: true }).fill("(\\d{4})-(\\d{2})");
   await page.getByRole("textbox", { name: "Replace with" }).fill("$2/$1");
   await findBar(page).getByRole("button", { name: "Replace all" }).click();
-  const editor = page.locator("textarea").first();
-  await expect(editor).toHaveValue("12/2026 01/2027");
+  const editor = bodyField(page);
+  await expectBodyWords(page, "12/2026 01/2027");
   return editor;
 }
 
@@ -116,7 +109,7 @@ test("with the caret still in the body, Ctrl+Z takes the replace back and it is 
   await expect(editor).toBeFocused();
   await page.keyboard.press("Control+z");
 
-  await expect(editor).toHaveValue("2026-12 2027-01");
+  await expectBodyWords(page, "2026-12 2027-01");
   // On screen is the app's claim; the device is the fact.
   await waitForWorkspace(
     page,
@@ -131,13 +124,13 @@ test("the first keystroke after a replace gives the field its own undo back", as
   await editor.click();
   await editor.press("End");
   await page.keyboard.type("!");
-  await expect(editor).toHaveValue("12/2026 01/2027!");
+  await expectBodyWords(page, "12/2026 01/2027!");
 
   // Typed text is the field's own: from here Ctrl+Z is the browser's, and it must not reach the app's
   // history and reverse the replace.
   await page.keyboard.press("Control+z");
-  await expect(editor).toHaveValue(/12\/2026/);
-  await expect(editor).not.toHaveValue("2026-12 2027-01");
+  await expectBodyWords(page, "12/2026");
+  await expect.poll(async () => (await bodyText(page)).replace(/\s+/g, " ")).not.toContain("2026-12 2027-01");
   await waitForWorkspace(
     page,
     (workspace) => workspace.notes.some((note) => note.title === "Typing again" && note.content.includes("12/2026")),
@@ -157,7 +150,7 @@ test("after a body replace, Ctrl+Z in the note title takes back the title, not t
   // this field's history to reverse.
   await page.keyboard.press("Control+z");
   await expect(titleField).toHaveValue("Title undo");
-  await expect(editor).toHaveValue("12/2026 01/2027");
+  await expectBodyWords(page, "12/2026 01/2027");
   await waitForWorkspace(
     page,
     (workspace) => workspace.notes.some((note) => note.title === "Title undo" && note.content === "12/2026 01/2027"),
@@ -193,19 +186,19 @@ test("after a body replace, Ctrl+Z in the find field takes back the field, not t
 
   await page.keyboard.press("Control+z");
   await expect(field).toHaveValue("(\\d{4})-(\\d{2})");
-  await expect(editor).toHaveValue("12/2026 01/2027");
+  await expectBodyWords(page, "12/2026 01/2027");
 });
 
 test("Ctrl+Shift+Z in the body brings the replace back after an in-body undo", async ({ page }) => {
   const editor = await replaceAllInNote(page, "Redo in field", "2026-12 2027-01");
   await editor.click();
   await page.keyboard.press("Control+z");
-  await expect(editor).toHaveValue("2026-12 2027-01");
+  await expectBodyWords(page, "2026-12 2027-01");
 
   // Undo left the body in the same state the replace did - written by a command, not typed - so redo has
   // to reach the app from inside the field too.
   await page.keyboard.press("Control+Shift+z");
-  await expect(editor).toHaveValue("12/2026 01/2027");
+  await expectBodyWords(page, "12/2026 01/2027");
   await waitForWorkspace(
     page,
     (workspace) => workspace.notes.some((note) => note.title === "Redo in field" && note.content === "12/2026 01/2027"),
