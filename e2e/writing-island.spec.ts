@@ -103,6 +103,13 @@ test.describe("writing island", () => {
     await expect(undo).toBeVisible();
     await undo.click();
     await expectBodyText(page, "plain text\n");
+    // Undoing a whole-body replace puts the text back with that range selected, and the Code block command
+    // wraps whatever is selected. Whether that selection survives the undo is a timing question, and it is what
+    // made this test intermittent: it passed alone and failed inside a full run. The caret is placed at the end
+    // of the note here, so the command inserts a block instead of wrapping a line that may or may not be
+    // selected.
+    await caretToEnd(page);
+    await expect(page.getByRole("button", { name: "More actions", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "More actions", exact: true }).click();
     await page.getByRole("button", { name: "Code block", exact: true }).click();
     // The fences are markdown: live preview draws the code block rather than the backticks, so the note is
