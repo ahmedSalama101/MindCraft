@@ -182,9 +182,15 @@ describe("the space bar and its menu", () => {
   it("deletes the open space softly: the list moves on, and the space is offered back under Deleted", async () => {
     await seedTwoSpaces();
     await mountApp();
-    window.confirm = () => true;
     await openMenu();
     await click(rowSaying("Delete this space…")!);
+    // The question is the app's own dialog, so the answer is a press on it rather than a window.confirm.
+    await waitFor(() => container.querySelector('[role="dialog"]') !== null, "the delete question to be asked");
+    const dialog = container.querySelector('[role="dialog"]')!;
+    expect(dialog.getAttribute("aria-label"), "the question names the space it deletes").toBe("Delete the space “Home”?");
+    const confirm = Array.from(dialog.querySelectorAll("button")).find((button) => (button.textContent ?? "").trim() === "Delete space");
+    expect(confirm, "the confirming button says what it does").toBeTruthy();
+    await click(confirm!);
     await waitFor(() => text().includes("Deleted “Home”"), "the delete to be reported");
 
     // The open space is gone from the live list and from the screen; the other one is open.
