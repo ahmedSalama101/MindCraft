@@ -14,6 +14,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { markdown } from "@codemirror/lang-markdown";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { livePreview } from "./live-preview";
+import { perLineDirection } from "./line-direction";
 import { wrapMark } from "./format";
 
 export type Setup = {
@@ -58,9 +59,12 @@ export function editorExtensions({ onChange, onSelection, readOnly = false, aria
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
     formatKeymap,
     keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-    // `dir="auto"` on the content, and `unicode-bidi: plaintext` per line in components/codemirror.css: an
-    // Arabic line and an English line in the same note each read the right way round.
+    // `dir="auto"` on the content is the base direction; the direction of each line is set on the line itself
+    // (lib/editor/line-direction.ts) and CodeMirror is told to read it per line, so the caret, the selection and
+    // Home/End follow the line as it is drawn rather than the content's single direction. `unicode-bidi:
+    // plaintext` per line in components/codemirror.css draws the same answer.
     EditorView.contentAttributes.of({ dir: "auto", spellcheck: "false", "aria-label": ariaLabel }),
+    perLineDirection,
     livePreview,
   ];
   // The old block editor told an empty note what to do with itself ("Start writing… link notes with
