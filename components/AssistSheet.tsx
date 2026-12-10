@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { AIConfig, AIError, complete, featureOn, hasKey } from "@/lib/ai";
+import { AIConfig, AIError, complete, featureOn, hasKey, type AIFeature } from "@/lib/ai";
 import { Note } from "@/lib/notes";
 import { related } from "@/lib/retrieval";
 import { renderMarkdown } from "@/lib/markdown";
@@ -15,7 +15,21 @@ const TranslateNote = dynamic(() => import("./NoteExtras").then((m) => m.Transla
 const SUM = "You summarize the user's note faithfully. Reply in the note's language. 3 to 6 short bullet points of Markdown, no preamble. Do not add facts that are not in the note.";
 const TASKS = "Extract concrete action items from the user's note. Reply only with a Markdown checklist, one '- [ ] ' line per task, in the note's language. If there are no tasks, reply exactly: NO_TASKS";
 
-export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInsert, onLink, createNote, onNotice, inline = false }: {
+/** A feature that is off, offered where it would be used. Shown rather than hidden: a person who opened this
+ *  sheet looking for translation should find the row that turns it on, not an empty space. */
+function FeatureOff({ label, hint, onEnable }: { label: string; hint: string; onEnable?: () => void }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <div className="text-xs uppercase tracking-wide text-dim">{label}</div>
+        <p className="mt-1 text-xs text-dim">{hint} Off until you turn it on.</p>
+      </div>
+      <button onClick={onEnable} disabled={!onEnable} className="shrink-0 rounded-lg bg-line px-3 py-2 text-sm text-accent disabled:opacity-40">Turn on</button>
+    </div>
+  );
+}
+
+export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInsert, onLink, createNote, onNotice, onEnable, inline = false }: {
   inline?: boolean;
   note: Note; notes: Note[]; cfg: AIConfig; onSetup: () => void; onClose: () => void;
   onInsert: (text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>; onLink: (title: string) => void;
@@ -23,6 +37,9 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
    *  sheet's: nothing here writes to a note on its own. */
   createNote: (title: string, content: string) => void;
   onNotice?: (text: string) => void;
+  /** Turns a feature on from the row that offers it. The row is shown whether the feature is on or off, so a
+   *  person looking for translation finds it instead of finding nothing; until it is on, nothing is sent. */
+  onEnable?: (id: AIFeature) => void;
 }) {
   const [out, setOut] = useState<{ kind: "sum" | "tasks"; text: string; seen: AssistSeen } | null>(null);
   const [applying, setApplying] = useState(false);
@@ -77,13 +94,17 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
           </div>
         )}
 
-        {tagsOn && <div className="mb-4 border-t border-line pt-3">
-          <TagSuggest note={note} notes={notes} cfg={cfg} onSetup={onSetup} onInsert={onInsert} createNote={createNote} onNotice={onNotice} />
-        </div>}
+        <div className="mb-4 border-t border-line pt-3">
+          {tagsOn
+            ? <TagSuggest note={note} notes={notes} cfg={cfg} onSetup={onSetup} onInsert={onInsert} createNote={createNote} onNotice={onNotice} />
+            : <FeatureOff label="Tags" hint="Suggest tags for this note from its own text." onEnable={onEnable && (() => onEnable("tags"))} />}
+        </div>
 
-        {translateOn && <div className="mb-4 border-t border-line pt-3">
-          <TranslateNote note={note} notes={notes} cfg={cfg} onSetup={onSetup} createNote={createNote} onNotice={onNotice} />
-        </div>}
+        <div className="mb-4 border-t border-line pt-3">
+          {translateOn
+            ? <TranslateNote note={note} notes={notes} cfg={cfg} onSetup={onSetup} createNote={createNote} onNotice={onNotice} />
+            : <FeatureOff label="Translation" hint="Translate this note into the other language." onEnable={onEnable && (() => onEnable("translate"))} />}
+        </div>
 
         {showRelated && <><div className="text-xs uppercase tracking-wide text-dim">Related notes you have not linked</div>
         {rel.length === 0 && <p className="py-2 text-sm text-dim">Nothing similar found yet. Write more notes and related ones show up here.</p>}

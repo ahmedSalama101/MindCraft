@@ -9,7 +9,7 @@ import SemanticSettings from "./SemanticSettings";
 import { useSemantic, broadcastSemanticErase } from "./useSemantic";
 import { clearSemantic, countSemanticRows } from "@/lib/semantic-store";
 import { cascade, type SemanticHit } from "@/lib/semantic";
-import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
+import { AI_FEATURES, AIConfig, emptyConfig, loadConfig, saveAIFeatures, type AIFeature } from "@/lib/ai";
 import { debugFlag } from "@/lib/tap-debug";
 import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, docKeys, putRecords, readDoc, readRecord, setPurgeInProgress, setStoreUnreadable, storeIsUnreadable, updateDoc } from "@/lib/store";
 import { createSerialQueue } from "@/lib/write-queue";
@@ -961,6 +961,20 @@ export default function App() {
   // Bypass 5 of 7, named at the top of this file: an assist-applied edit writes through the store's own
   // compare-and-set, so it never enters the session history. A later undo of an earlier step on this note
   // is therefore refused rather than silently reverting past it.
+  /** Turning one AI feature on where it is offered, instead of sending the person to the settings screen to
+   *  find a switch. It writes the same record the switch writes, so the two cannot disagree, and it says what
+   *  it did. Turning a feature on sends nothing: the first request is still the one they ask for. */
+  const enableFeature = useCallback(async (id: AIFeature) => {
+    const features = { ...cfg.features, [id]: true };
+    try {
+      await saveAIFeatures(features);
+      setCfg({ ...cfg, features });
+      setToast(`${AI_FEATURES[id]} is on. Nothing is sent until you use it.`);
+    } catch (err) {
+      setToast(describeStorageError(err));
+    }
+  }, [cfg, setCfg]);
+
   const applyEdit = useCallback(async (id: string, seen: AssistSeen, change: (n: Note) => Note) => {
     const refused = refuseWrite();
     if (refused) return { ok: false as const, reason: refused };
@@ -2193,6 +2207,7 @@ export default function App() {
             })} />
           } lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)}
           onTrashNote={remove}
+          onEnableAI={enableFeature}
           createNoteInPlace={(t, c) => create(t, "", c, { open: false })}
           confirm={(request) => ask(request)} />
         ) : tab === "graph" ? (
@@ -2245,7 +2260,7 @@ export default function App() {
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}
             onToggleFavourite={() => { const out = session.run(toggleFavourite({ noteId: active.id, at: Date.now() })); if (!out.ok) setToast(out.reason); }}
-            cfg={cfg} onSetup={() => { setAiSetup(true); setTab("ai"); }} onCreateNote={(t, c) => create(t, "", c)} onOpenTitle={openTitle} onOpen={openNote} onConfirm={ask} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
+            cfg={cfg} onSetup={() => { setAiSetup(true); setTab("ai"); }} onEnableAI={enableFeature} onCreateNote={(t, c) => create(t, "", c)} onOpenTitle={openTitle} onOpen={openNote} onConfirm={ask} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}
