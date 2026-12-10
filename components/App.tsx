@@ -1962,14 +1962,19 @@ export default function App() {
             
           </div>
           <div className="flex h-[var(--ctl-2)] w-full rounded-lg bg-[rgb(var(--sunken))] p-[var(--gap-1)] max-md:h-[var(--ctl-3)]">
-              {([["notes", "Notes"], ["bookmarks", "Bookmarks"], ["favourites", "Favourites"]] as const).map(([id, label]) => (
+              {([
+                ["notes", "Notes", <NoteIcon key="i" size={14} />],
+                ["bookmarks", "Bookmarks", <BookmarksIcon key="i" size={14} />],
+                ["favourites", "Favourites", <StarIcon key="i" size={14} filled />],
+              ] as const).map(([id, label, icon]) => (
                 <button
                   key={id}
                   onClick={() => { setTab(id); setOpen(false); }}
                   aria-current={tab === id ? "page" : undefined}
-                  className={`flex-1 rounded-md text-xs ${tab === id ? "bg-panel font-medium text-ink" : "text-dim"}`}
+                  className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1 text-xs ${tab === id ? "bg-panel font-medium text-ink" : "text-dim"}`}
                 >
-                  {label}
+                  <span className="shrink-0">{icon}</span>
+                  <span className="truncate">{label}</span>
                 </button>
               ))}
             </div>
