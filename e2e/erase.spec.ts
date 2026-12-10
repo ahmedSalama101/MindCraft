@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { attachFile, goToSection, newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForDialogs , waitForReady } from "./helpers";
+import { answerConfirm, attachFile, goToSection, newNote, openApp, readWorkspace, scriptDialogs, uniqueTitle, waitForDialogs, waitForReady } from "./helpers";
 
 /**
  * "Erase all data on this device" is the one action that has to work completely or say it did not, and
@@ -28,11 +28,12 @@ test.describe("erase all data", () => {
 
     await goToSection(page, "More");
     await page.getByRole("button", { name: "Erase all data on this device" }).click();
+    await answerConfirm(page, "Erase everything");
     await page.waitForTimeout(2000);
 
     const reloaded = await page.evaluate(() => (window as unknown as { __beforePurge?: boolean }).__beforePurge === undefined);
     expect(reloaded, "a clean purge reloads").toBe(true);
-    expect(dialogs.messages.length, "a clean purge says nothing after the confirmation").toBe(1);
+    expect(dialogs.messages.length, "a clean purge says nothing after the confirmation").toBe(0);
     const survivors = await page.evaluate(async () => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const open = indexedDB.open("mindcraft");
@@ -76,8 +77,9 @@ test.describe("erase all data", () => {
 
     await goToSection(page, "More");
     await page.getByRole("button", { name: "Erase all data on this device" }).click();
+    await answerConfirm(page, "Erase everything");
 
-    await waitForDialogs(dialogs, 2);
+    await waitForDialogs(dialogs, 1);
     const report = dialogs.messages[dialogs.messages.length - 1];
     expect(report, `the purge must say what it could not erase: ${report}`).toContain("could be erased");
     expect(report, `the report must name the files that are really still there: ${report}`).toContain("attached file");
@@ -117,7 +119,8 @@ test.describe("erase all data", () => {
 
     await goToSection(page, "More");
     await page.getByRole("button", { name: "Erase all data on this device" }).click();
-    await waitForDialogs(dialogs, 2);
+    await answerConfirm(page, "Erase everything");
+    await waitForDialogs(dialogs, 1);
     expect(dialogs.messages[dialogs.messages.length - 1]).toContain("could be erased");
 
     // The page is still the same page, and writing has to work again: this note is created after the purge
@@ -173,7 +176,8 @@ test.describe("erase all data", () => {
 
     await goToSection(page, "More");
     await page.getByRole("button", { name: "Erase all data on this device" }).click();
-    await waitForDialogs(dialogs, 2);
+    await answerConfirm(page, "Erase everything");
+    await waitForDialogs(dialogs, 1);
     const report = dialogs.messages[dialogs.messages.length - 1];
     expect(report, `the report must name the versions that are still there: ${report}`).toContain("saved version");
     const reloaded = await page.evaluate(() => (window as unknown as { __beforePurge?: boolean }).__beforePurge === undefined);
@@ -212,7 +216,8 @@ test.describe("erase all data", () => {
 
     await goToSection(page, "More");
     await page.getByRole("button", { name: "Erase all data on this device" }).click();
-    await waitForDialogs(dialogs, 2);
+    await answerConfirm(page, "Erase everything");
+    await waitForDialogs(dialogs, 1);
 
     const report = dialogs.messages[dialogs.messages.length - 1];
     const list = report.split("The step that failed")[0];

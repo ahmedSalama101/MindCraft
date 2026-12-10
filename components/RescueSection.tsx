@@ -10,6 +10,7 @@ import {
   type RescueCopy,
   type RescueSurvey,
 } from "@/lib/rescue";
+import type { Confirm } from "./ConfirmDialog";
 import { DAMAGED_LIST, rescueMode, rescueNeeded } from "@/lib/rescue-view";
 import { withRescueWrite } from "@/lib/rescue-writes";
 
@@ -149,7 +150,7 @@ function CopyCard({
  *  the damaged list before it writes a new one. The downloads come before the choice on screen, so a person
  *  can always take a file first.
  */
-export default function RescueSection({ failed }: { failed: boolean }): ReactNode {
+export default function RescueSection({ failed, onConfirm }: { failed: boolean; onConfirm: Confirm }): ReactNode {
   const [survey, setSurvey] = useState<RescueSurvey | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -195,7 +196,13 @@ export default function RescueSection({ failed }: { failed: boolean }): ReactNod
       if (!copy) return;
       const other = survey?.copies.filter((candidate) => candidate.id !== id) ?? [];
       const kept = other.length > 0 ? ` ${other.map((candidate) => `“${candidate.name}”`).join(" and ")} will stay on this device as a saved copy, not deleted.` : "";
-      if (!confirm(`Open “${copy.name}” from now on?${kept}`)) return;
+      const yes = await onConfirm({
+        title: `Open “${copy.name}” from now on?`,
+        message: kept.trim() || undefined,
+        confirmLabel: "Open this one",
+        destructive: true,
+      });
+      if (!yes) return;
       setBusy(`open:${id}`);
       setNotice(null);
       const result = await withRescueWrite(() => rescueChoose(id));
@@ -211,7 +218,13 @@ export default function RescueSection({ failed }: { failed: boolean }): ReactNod
 
   const rebuild = useCallback(async () => {
     const count = survey?.copies.length ?? 0;
-    if (!confirm(`Rebuild the list of notebooks from the ${plural(count, "notebook", "notebooks")} on this device? The damaged list is kept on this device as a copy, and nothing is merged.`)) return;
+    const yes = await onConfirm({
+      title: "Rebuild the list of notebooks?",
+      message: `Rebuild the list of notebooks from the ${plural(count, "notebook", "notebooks")} on this device? The damaged list is kept on this device as a copy, and nothing is merged.`,
+      confirmLabel: "Rebuild the list",
+      destructive: true,
+    });
+    if (!yes) return;
     setBusy("rebuild");
     setNotice(null);
     const result = await withRescueWrite(() => rescueRebuildIndex());

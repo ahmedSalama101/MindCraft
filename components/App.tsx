@@ -672,8 +672,13 @@ export default function App() {
     if (!id) return;
     const name = spaceList.live.find((space) => space.id === id)?.name ?? spaceName;
     const openPart = activeId ? " The note you have open will close, and keystrokes not yet saved in it are lost." : "";
-    const question = `Delete the space “${name}” with its ${notes.length} ${notes.length === 1 ? "note" : "notes"}? The notes stay on this device, and you can restore them from this menu.${openPart}`;
-    if (!confirm(question)) return;
+    const yes = await ask({
+      title: `Delete the space “${name}”?`,
+      message: `Its ${notes.length} ${notes.length === 1 ? "note stays" : "notes stay"} on this device, and you can restore ${notes.length === 1 ? "it" : "them"} from this menu.${openPart}`,
+      confirmLabel: "Delete space",
+      destructive: true,
+    });
+    if (!yes) return;
     const result = await deleteSpace(id);
     if (result.status === "refused") { setToast(result.reason); return; }
     if (result.status === "failed") { setStorageProblem(result.error); return; }
@@ -1143,7 +1148,13 @@ export default function App() {
   }, []);
 
   const resetPreferences = async () => {
-    if (!confirm("Reset every preference on this device back to the defaults? Your notes are not touched.")) return;
+    const yes = await ask({
+      title: "Reset preferences?",
+      message: "Every preference on this device goes back to its defaults. Your notes are not touched.",
+      confirmLabel: "Reset preferences",
+      destructive: true,
+    });
+    if (!yes) return;
     try {
       await resetSettings();
       await clearLegacyPreferences();
@@ -1325,7 +1336,14 @@ export default function App() {
       const stored = await allFiles();
       const total = stored.reduce((n, f) => n + f.size, 0);
       const approx = Math.round((total * 1.34) / 1_048_576);
-      if (total > 50 * 1_048_576 && !confirm(`Your attachments add up to ${(total / 1_048_576).toFixed(1)} MB, so the backup will be about ${approx} MB and may take a while to write on a phone. Include the attachments anyway?`)) return;
+      if (total > 50 * 1_048_576) {
+        const yes = await ask({
+          title: "Include the attachments?",
+          message: `Your attachments add up to ${(total / 1_048_576).toFixed(1)} MB, so the backup will be about ${approx} MB and may take a while to write on a phone.`,
+          confirmLabel: "Include them",
+        });
+        if (!yes) return;
+      }
       const { blob, fileCount, bytes } = await buildBackup(notes, folders, await allRevisions(notes.map((n) => n.id)), prefs);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -1503,7 +1521,13 @@ export default function App() {
   };
 
   const eraseAll = async () => {
-    if (!confirm("Erase ALL notes, folders and the saved AI key from this device? This cannot be undone.")) return;
+    const yes = await ask({
+      title: "Erase everything?",
+      message: "Every note, every folder and the saved AI key go from this device. This cannot be undone.",
+      confirmLabel: "Erase everything",
+      destructive: true,
+    });
+    if (!yes) return;
     // A purge has to be the last word. Cancel the autosave waiting on its debounce, stop any new write from
     // landing, and let the writes already asked for finish: otherwise a timer armed a moment before this
     // purge fires afterwards and writes the notes straight back. The store refuses writes while it lasts,
@@ -1801,7 +1825,7 @@ export default function App() {
         <p className="text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders, attached files and your preferences, so restoring it on a new phone brings everything back.</p>
       </div>
 
-      <RescueSection failed={loadFailed} />
+      <RescueSection failed={loadFailed} onConfirm={ask} />
 
       <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-dim">This device</h3>
       <div className="mb-3 space-y-3">

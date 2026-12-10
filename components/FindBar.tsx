@@ -9,6 +9,7 @@ import { describePlan, planAcrossNotes, replaceAll } from "@/lib/editor/replace"
 import { regexMatches, replaceWithRegex } from "@/lib/editor/regex";
 import { replaceAllInNote, replaceInNote } from "@/lib/commands/note-commands";
 import type { CommandCall } from "@/lib/commands/types";
+import type { Confirm } from "./ConfirmDialog";
 
 type Props = {
   /** The note the bar is open over. Its body is what is searched and what the replace buttons change. */
@@ -25,6 +26,9 @@ type Props = {
    *  be invisible the day a command history exists, and a replace that skips the history is a replace that
    *  cannot be undone. Absent means this bar finds and does not replace. */
   onRun?: (call: CommandCall) => void;
+  /** The app's own confirmation. Absent means the cross-note replace is not offered, never offered-and-
+   *  silently-refused: a native window.confirm is answered "no" by any client that suppresses dialogs. */
+  onConfirm?: Confirm;
   onClose: () => void;
 };
 
@@ -35,7 +39,7 @@ type Props = {
  *  `replace.ts` owns the splice, so the only things here are the fields and the buttons. Everything it
  *  writes goes out through `onApply`, which means a replace is undoable exactly like a keystroke.
  */
-export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, onRun, onClose }: Props) {
+export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, onRun, onConfirm, onClose }: Props) {
   const [find, setFind] = useState(() => openFind(initialFind));
 
   const current = currentOf(find, note.content);
@@ -85,9 +89,14 @@ export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, o
     }));
   };
 
-  const doReplaceAcross = () => {
-    if (!onReplaceAcross || !plan.total) return;
-    if (!confirm(describePlan(plan))) return;
+  const doReplaceAcross = async () => {
+    if (!onReplaceAcross || !onConfirm || !plan.total) return;
+    const yes = await onConfirm({
+      title: "Replace in other notes?",
+      message: describePlan(plan),
+      confirmLabel: "Replace",
+    });
+    if (!yes) return;
     const changes: { noteId: string; content: string }[] = [];
     for (const change of plan.notes) {
       const source = notes.find((n) => n.id === change.id);

@@ -134,6 +134,10 @@ test("create, rename, delete and restore, each leaving the record it says it lea
   // Deleting the open space moves the person to the other one, and the notes stay on the device.
   await openMenu(page);
   await page.getByRole("menuitem", { name: "Delete this space…" }).click();
+  const deleteQuestion = page.getByRole("dialog", { name: "Delete the space “Ideas 2”?" });
+  await expect(deleteQuestion, "the delete is confirmed by name, in the app's own dialog").toBeVisible();
+  await expect(deleteQuestion).toContainText("notes stay on this device");
+  await deleteQuestion.getByRole("button", { name: "Delete space" }).click();
   await expect(page.getByText(/Deleted “Ideas 2”\. Its notes are still on this device\./)).toBeVisible();
   await expect(bar(page)).toContainText("Ideas");
   expect(await indexOf(page)).toEqual([{ name: "Ideas 2", deleted: true }, { name: "Ideas", deleted: false }]);
@@ -145,7 +149,8 @@ test("create, rename, delete and restore, each leaving the record it says it lea
   await page.getByRole("menuitem", { name: "Restore “Ideas 2”" }).click();
   await expect(page.getByText(/Restored “Ideas 2”\./)).toBeVisible();
   expect(await indexOf(page)).toEqual([{ name: "Ideas 2", deleted: false }, { name: "Ideas", deleted: false }]);
-  expect(asked.some((message) => message.includes("Delete the space “Ideas 2”")), "the delete is confirmed by name").toBe(true);
+  // The delete question is drawn in the app now, asserted above; no native dialog asks for it.
+  expect(asked.some((message) => message.includes("Delete the space")), "no native dialog asks for the delete").toBe(false);
 });
 
 test("the space survives a reload: the app opens the one that was open", async ({ page }) => {

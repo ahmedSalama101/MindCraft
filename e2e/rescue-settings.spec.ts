@@ -160,8 +160,10 @@ test("two copies that disagree: both are described, a file can be taken, and the
   await page.getByLabel("Open this one").first().check();
   await expect(page.getByRole("button", { name: "Open “Home”" })).toBeEnabled();
   await page.getByRole("button", { name: "Open “Home”" }).click();
-  await waitForDialogs(dialogs, 1);
-  expect(dialogs.messages[0]).toContain("“The notebook from before spaces” will stay on this device as a saved copy, not deleted");
+  const openQuestion = page.getByRole("dialog", { name: "Open “Home” from now on?" });
+  await expect(openQuestion).toBeVisible();
+  expect(await openQuestion.textContent()).toContain("“The notebook from before spaces” will stay on this device as a saved copy, not deleted");
+  await openQuestion.getByRole("button", { name: "Open this one" }).click();
   // The app reloads on a choice, so this waits across the navigation: the chosen notebook is the one open.
   await expect(page.getByText("Project plan", { exact: true }).first()).toBeVisible({ timeout: 15_000 });
   const mirror = (await readDocs(page, ["workspace"])).workspace as { notes: Note[]; mirror?: true };
@@ -210,8 +212,10 @@ test("a damaged list: the notebooks can be downloaded, and the list rebuilt with
   await expect(page.getByText("spaces is not a list")).toBeVisible();
 
   await page.getByRole("button", { name: "Rebuild the list" }).click();
-  await waitForDialogs(dialogs, 1);
-  expect(dialogs.messages[0]).toContain("Rebuild the list of notebooks from the 2 notebooks on this device");
+  const rebuildQuestion = page.getByRole("dialog", { name: "Rebuild the list of notebooks?" });
+  await expect(rebuildQuestion).toBeVisible();
+  expect(await rebuildQuestion.textContent()).toContain("Rebuild the list of notebooks from the 2 notebooks on this device");
+  await rebuildQuestion.getByRole("button", { name: "Rebuild the list" }).click();
   // The rebuilt list holds every notebook on the device, and the damaged one is archived, not deleted.
   await expect.poll(async () => (await readDocs(page, ["spaces"])).spaces, { message: "the list is rebuilt", timeout: 10_000 }).toMatchObject({
     schemaVersion: 1,

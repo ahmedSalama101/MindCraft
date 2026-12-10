@@ -1407,6 +1407,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
 
       {find && (
         <FindBar
+          onConfirm={onConfirm}
           note={note} notes={notes}
           onSelect={(range) => reveal(range.start, range.end)}
           onReplaceAcross={onReplaceAcross}

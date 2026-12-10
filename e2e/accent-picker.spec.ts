@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { exportBackup, goToSection, importBackup, openApp, reloadApp, scriptDialogs } from "./helpers";
+import { answerConfirm, exportBackup, goToSection, importBackup, openApp, reloadApp, scriptDialogs } from "./helpers";
 import { SETTINGS_SCHEMA_VERSION } from "../lib/settings";
 
 /**
@@ -115,6 +115,7 @@ test.describe("accent picker", () => {
     await expect.poll(() => storedHue(page)).toMatchObject({ hue: 200 });
     expect(await token(page, "--accent")).not.toBe(initial);
     await page.getByRole("button", { name: "Reset preferences" }).click();
+    await answerConfirm(page, "Reset preferences");
     await expect.poll(() => token(page, "--accent")).toBe(initial);
   });
 

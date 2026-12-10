@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { exportBackup, goToSection, importBackup, openApp, reloadApp, scriptDialogs, waitForWorkspace , waitForReady } from "./helpers";
+import { answerConfirm, exportBackup, goToSection, importBackup, openApp, reloadApp, scriptDialogs, waitForReady, waitForWorkspace } from "./helpers";
 
 /**
  * The preferences, end to end: they survive a reload, they are painted before the app is, a record the app
@@ -150,8 +150,8 @@ test.describe("preferences", () => {
     await expect(page.getByText(/theme:/)).toBeVisible();
 
     // Reset preferences takes it back to a record the app wrote itself.
-    page.on("dialog", (d) => void d.accept());
     await page.getByRole("button", { name: "Reset preferences" }).click();
+    await answerConfirm(page, "Reset preferences");
     await expect(page.getByText(/Some saved preferences could not be read/)).toHaveCount(0);
     await reloadApp(page);
     await goToSection(page, "More");
