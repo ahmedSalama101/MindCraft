@@ -1,9 +1,9 @@
 import { type Note, activeNotes } from "./notes";
 
 /** The folder a bookmark lives in. A bookmark is a note, not a second kind of record: the Bookmarks pane
- *  is a filter over the notes in this folder, with the URL as the note's own content. Keeping the name in
- *  one place is what stops the pane, the favourites list and anything added later from disagreeing about
- *  what a bookmark is. */
+ *  is a filter over the notes in this folder, with the URL as the first line of the note's body and the
+ *  page's text after it (lib/bookmark-note.ts). Keeping the name in one place is what stops the pane, the
+ *  favourites list and anything added later from disagreeing about what a bookmark is. */
 export const BOOKMARKS_FOLDER = "Bookmarks";
 
 export const isBookmark = (note: Note) => note.folder === BOOKMARKS_FOLDER;

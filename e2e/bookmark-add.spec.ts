@@ -34,7 +34,7 @@ async function shot(page: Page, name: string): Promise<void> {
 async function stubReader(
   page: Page,
   title: string | null,
-  options: { delayMs?: number; status?: number } = {},
+  options: { content?: string; delayMs?: number; status?: number } = {},
 ): Promise<{ url: string; accept?: string; timeout?: string }[]> {
   const asked: { url: string; accept?: string; timeout?: string }[] = [];
   // The service's own CORS answer, so the browser accepts what the stub returns: a fulfilled response
@@ -62,7 +62,11 @@ async function stubReader(
       status: 200,
       headers: cors,
       contentType: "application/json",
-      body: JSON.stringify({ code: 200, status: 20000, data: title === null ? null : { title } }),
+      body: JSON.stringify({
+        code: 200,
+        status: 20000,
+        data: title === null && !options.content ? null : { title, ...(options.content ? { content: options.content } : {}) },
+      }),
     });
   });
   return asked;
@@ -94,13 +98,13 @@ async function withANoteOpen(page: Page): Promise<string> {
 test("the + menu's New bookmark… saves the link under the page's own title, and the note stays closed", async ({ page }) => {
   await steady(page);
   const noteTitle = await withANoteOpen(page);
-  const asked = await stubReader(page, "How to brew coffee");
+  const asked = await stubReader(page, "How to brew coffee", { content: "Grind the beans.\n\nPour the water." });
 
   await openFromPlus(page);
   await linkField(page).fill("https://example.com/brew");
   await expect(nameField(page)).toHaveValue("How to brew coffee");
-  await expect(page.getByText("The name came from the page. Change it if you like.")).toBeVisible();
-  await expect(page.getByText("The link is sent to r.jina.ai to read the page's title. Nothing else is sent.")).toBeVisible();
+  await expect(page.getByText("The page came back. Its name and its text go into the bookmark.")).toBeVisible();
+  await expect(page.getByText("The link is sent to r.jina.ai to read the page. Nothing else is sent.")).toBeVisible();
   await shot(page, "01-dialog");
 
   await page.getByRole("button", { name: "Add bookmark", exact: true }).click();
@@ -115,14 +119,14 @@ test("the + menu's New bookmark… saves the link under the page's own title, an
 
   await waitForWorkspace(
     page,
-    (w) => w.notes.some((n) => n.folder === "Bookmarks" && n.content === "https://example.com/brew" && n.title === "How to brew coffee"),
-    "the bookmark note, holding the link, named after the page",
+    (w) => w.notes.some((n) => n.folder === "Bookmarks" && n.content === "https://example.com/brew\n\nGrind the beans.\n\nPour the water." && n.title === "How to brew coffee"),
+    "the bookmark note, holding the link and the page, named after the page",
   );
-  // The request the page actually made: the link in the path, JSON asked for, four seconds of budget.
+  // The request the page actually made: the link in the path, JSON asked for, ten seconds of budget.
   expect(asked).toHaveLength(1);
   expect(asked[0].url).toBe("https://r.jina.ai/https://example.com/brew");
   expect(asked[0].accept).toBe("application/json");
-  expect(asked[0].timeout).toBe("4");
+  expect(asked[0].timeout).toBe("10");
   // The note that was open before is untouched.
   expect((await readWorkspace(page)).notes.some((n) => n.title === noteTitle)).toBe(true);
 });
@@ -184,13 +188,13 @@ test("a link that is not a link says so, and the dialog stays open", async ({ pa
 test("a name typed before the title arrives is not replaced by it", async ({ page }) => {
   await steady(page);
   await openApp(page);
-  await stubReader(page, "How to brew coffee", { delayMs: 1500 });
+  await stubReader(page, "How to brew coffee", { delayMs: 1500, content: "Grind the beans." });
 
   await openFromPlus(page);
   await linkField(page).fill("https://example.com/brew");
   await nameField(page).fill("My own name");
-  // The title does arrive; the field keeps what the person typed.
-  await expect(page.getByText("The name came from the page. Change it if you like.")).toBeVisible({ timeout: 15_000 });
+  // The page does arrive; the field keeps what the person typed.
+  await expect(page.getByText("The page came back. Its name and its text go into the bookmark.")).toBeVisible({ timeout: 15_000 });
   await expect(nameField(page)).toHaveValue("My own name");
   await shot(page, "06-typed-name");
 
@@ -202,22 +206,28 @@ test("a name typed before the title arrives is not replaced by it", async ({ pag
   );
 });
 
-test("when no title comes back the bookmark is named after the address", async ({ page }) => {
+test("a page that cannot be read is still a bookmark, and says so", async ({ page }) => {
   await steady(page);
   await openApp(page);
-  await stubReader(page, null, { status: 500 });
+  await stubReader(page, null, { status: 422 });
 
   await openFromPlus(page);
   await linkField(page).fill("https://example.com/brew");
-  await expect(page.getByText("No title came back, so the name is yours to type.")).toBeVisible();
+  await expect(page.getByText("The page could not be read, so the bookmark keeps the link alone.")).toBeVisible();
   await page.getByRole("button", { name: "Add bookmark", exact: true }).click();
+  // The link, and a line saying the page could not be read: never an empty note, never a failed add.
   await waitForWorkspace(
     page,
-    (w) => w.notes.some((n) => n.folder === "Bookmarks" && n.title === "example.com · brew" && n.content === "https://example.com/brew"),
-    "the bookmark named from its address",
+    (w) => w.notes.some((n) => n.folder === "Bookmarks" && n.title === "example.com · brew"
+      && n.content === "https://example.com/brew\n\n> This page could not be read. Open the link to read it."),
+    "the link-only bookmark that says the page could not be read",
   );
-  await expect(aside(page).getByText("example.com · brew", { exact: true })).toBeVisible();
-  await shot(page, "07-no-title");
+  // The row is a bookmark's own row, whose name is the second thing in its button, so it is reached by the
+  // text rather than by `noteRow`, which looks for an ordinary note row.
+  await aside(page).getByText("example.com · brew", { exact: true }).click();
+  await page.getByRole("button", { name: "Read", exact: true }).first().click();
+  await expect(page.getByText("This page could not be read. Open the link to read it.")).toBeVisible();
+  await shot(page, "07-unreadable");
 });
 
 test("the empty Bookmarks pane's Save a link opens the dialog", async ({ page }) => {
@@ -228,4 +238,64 @@ test("the empty Bookmarks pane's Save a link opens the dialog", async ({ page })
   await page.getByRole("button", { name: "Save a link", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
   await shot(page, "08-save-a-link");
+});
+
+test("the page's text arrives after the note exists, and the bookmark is a bookmark before it does", async ({ page }) => {
+  await steady(page);
+  await openApp(page);
+  await stubReader(page, "How to brew coffee", { delayMs: 3000, content: "Grind the beans.\n\nPour the water." });
+
+  await openFromPlus(page);
+  await linkField(page).fill("https://example.com/brew");
+  await page.getByRole("button", { name: "Add bookmark", exact: true }).click();
+  // Nothing waited for the page: the row is in the list, under the name the address gave it, while the read
+  // is still running.
+  await expect(aside(page).getByText("example.com · brew", { exact: true })).toBeVisible();
+  await shot(page, "09-before-the-page");
+
+  // Then the page is written into the note it was already in, and the name with it.
+  await waitForWorkspace(
+    page,
+    (w) => w.notes.some((n) => n.folder === "Bookmarks" && n.title === "How to brew coffee"
+      && n.content === "https://example.com/brew\n\nGrind the beans.\n\nPour the water."),
+    "the page written into the bookmark that already existed",
+  );
+});
+
+test("an Arabic page is stored as it was written and reads from the right", async ({ page }) => {
+  const arabic = "**ٱلْخَطُّ ٱلْعَرَبِيّ** هو فنُّ الكتابة.\n\n> «العلمُ نورٌ»\n\nالكلمات ١٢٣٤٥.";
+  await steady(page);
+  await openApp(page);
+  await stubReader(page, "خط عربي", { content: arabic });
+
+  await openFromPlus(page);
+  await linkField(page).fill("https://example.com/arabic");
+  await page.getByRole("button", { name: "Add bookmark", exact: true }).click();
+  // Stored exactly as it came: no re-encoding, no stripped marks, no direction marks added.
+  await waitForWorkspace(
+    page,
+    (w) => w.notes.some((n) => n.folder === "Bookmarks" && n.content === `https://example.com/arabic\n\n${arabic}`),
+    "the Arabic page stored as it came",
+  );
+
+  await aside(page).getByText("خط عربي", { exact: true }).click();
+  await page.getByRole("button", { name: "Read", exact: true }).first().click();
+  const paragraph = page.locator(".prose-md p").filter({ hasText: "هو فنُّ الكتابة" }).first();
+  await expect(paragraph).toBeVisible();
+  // The line reads from the right, not the left: the reader decides each block's direction from its own
+  // first strong character, so an Arabic paragraph in an English note is not laid out as an English one.
+  const side = await paragraph.evaluate((el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const node = walker.nextNode();
+    if (!node || !node.textContent) return null;
+    const range = document.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, Math.min(4, node.textContent.length));
+    const start = range.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    return { fromRight: Math.round(box.right - start.right), fromLeft: Math.round(start.left - box.left) };
+  });
+  expect(side).not.toBeNull();
+  expect(side!.fromRight).toBeLessThan(side!.fromLeft);
+  await shot(page, "10-arabic");
 });

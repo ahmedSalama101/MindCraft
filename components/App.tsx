@@ -50,6 +50,7 @@ import { LIST_SORTS, readListSort, readListSortOnServer, sortNotes, subscribeLis
 import ColourPalette from "./ColourPalette";
 import { chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
+import { bookmarkBody } from "@/lib/bookmark-note";
 import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
 import { reconcile } from "@/lib/merge-notes";
 import { toggleFavourite } from "@/lib/commands/note-commands";
@@ -786,10 +787,12 @@ export default function App() {
     return id;
   };
 
-  /** A bookmark is a note in the Bookmarks folder whose body is the link (lib/favourites.ts), so adding one is
-   *  the ordinary create with two fields filled in. The page's title, if it arrives, renames the note only
-   *  while the note still carries the name this function gave it - a rename the person made is never
-   *  overwritten. */
+  /** A bookmark is a note in the Bookmarks folder whose first line is the link and whose body carries the
+   *  page (lib/bookmark-note.ts), so adding one is the ordinary create with the link in it. Nothing waits on
+   *  the network: the note exists at once as the link, and the page is written into it when the read that
+   *  the dialog started answers. The page's title renames the note only while the note still carries the
+   *  name this function gave it - a rename the person made is never overwritten - and its text is written
+   *  only into a body still holding the link alone, which is what this function left. */
   const addBookmark = (draft: BookmarkDraft) => {
     const title = draft.name || bookmarkNameFrom(draft.url);
     const id = create(title, BOOKMARKS_FOLDER, draft.url, { open: false });
@@ -798,14 +801,21 @@ export default function App() {
     setTab("bookmarks");
     setOpen(false);
     setToast(`Added “${title}”.`);
-    if (draft.name) return;
     // The command makes a title unique, so the baseline is what the note is actually called now.
     const baseline = workspace.current.notes.find((note) => note.id === id)?.title ?? title;
-    void draft.title.then((pageTitle) => {
-      if (!pageTitle) return;
+    void draft.page.then((page) => {
+      // Gone, or in the Trash: a write into it would put a note the person threw away back in front of them.
+      const arrived = workspace.current.notes.find((note) => note.id === id);
+      if (!arrived || arrived.deletedAt !== undefined) return;
+      if (!draft.name && page?.title && arrived.title === baseline) {
+        session.run(renameNote({ noteId: id, title: page.title }));
+      }
       const current = workspace.current.notes.find((note) => note.id === id);
-      if (!current || current.title !== baseline) return;
-      session.run(renameNote({ noteId: id, title: pageTitle }));
+      // The body is the link alone only until something writes in it, and that something is the person: a
+      // body that has moved on is theirs, and the page does not overwrite it.
+      if (!current || current.content !== draft.url) return;
+      const body = bookmarkBody(draft.url, page);
+      if (body !== current.content) session.run(textEdit({ noteId: id, content: body }));
     });
   };
   const patch = (id: string, p: Partial<Note>) => {
