@@ -1,5 +1,5 @@
-:HL["/MindCraft/_next/static/chunks/001f900l9d0_2.css","style"]
+:HL["/MindCraft/_next/static/chunks/1perbqc9fx65k.css","style"]
 :HC["/",""]
 :HL["/MindCraft/_next/static/chunks/2offgl1y5m42y.css","style"]
 1:[["children",{"s":"__PAGE__","h":160}]]
-0:{"b":"ubB4GOeIf4SGQpPW2Obdd","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"u40d1G64fVC_rYgJLI1Bh","t":{"t":{"s":"","h":80,"c":"$Q1"}}}

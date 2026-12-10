@@ -1,4 +1,4 @@
-:HL["/MindCraft/_next/static/chunks/001f900l9d0_2.css","style"]
+:HL["/MindCraft/_next/static/chunks/1perbqc9fx65k.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"/_not-found","h":96,"c":"$Q2"}]]
-0:{"b":"ubB4GOeIf4SGQpPW2Obdd","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"u40d1G64fVC_rYgJLI1Bh","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
