@@ -44,7 +44,7 @@ import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, load
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon, StarIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
-import { BOOKMARKS_FOLDER, favouriteCount, favouriteGroups, isBookmark } from "@/lib/favourites";
+import { BOOKMARKS_FOLDER, favouritedNotes, isBookmark } from "@/lib/favourites";
 import { LIST_SORTS, readListSort, sortNotes, writeListSort, type ListSort } from "@/lib/list-sort";
 import ColourPalette from "./ColourPalette";
 import { chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
@@ -120,7 +120,7 @@ import { IS_PREVIEW, keepPreviewFresh } from "@/lib/preview-freshness";
  *  Fixing 2-7 is the wiring work, not this file's business yet; what this comment guarantees is that the
  *  list is in one place and every item is a known gap rather than a surprise.
  */
-type Tab = "notes" | "bookmarks" | "graph" | "ai" | "settings";
+type Tab = "notes" | "bookmarks" | "favourites" | "graph" | "ai" | "settings";
 
 /** The folder's colour picker. It lives on the folder's own row rather than in Settings: the dot it
  *  changes is a few pixels away, and a second list of folders in Settings would be a second truth about
@@ -248,8 +248,8 @@ function SortMenu({ mode, onPick }: { mode: ListSort; onPick: (mode: ListSort) =
   );
 }
 
-/** One bookmark: the link it holds and the site it points at. Both the Bookmarks pane and the favourites
- *  list draw this row, so a bookmark looks the same wherever it is listed. Opening it opens the note; the
+/** One bookmark: the link it holds and the site it points at. Both the Bookmarks pane and the Favourites
+ *  pane draw this row, so a bookmark looks the same wherever it is listed. Opening it opens the note; the
  *  arrow opens the link in a new tab. */
 function BookmarkRow({ note, onOpen }: { note: Note; onOpen: (id: string) => void }) {
   const url = firstLink(note.content);
@@ -289,8 +289,6 @@ export default function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  /** The favourites section folds like a folder header does, and starts open. */
-  const [favCollapsed, setFavCollapsed] = useState(false);
   const [installEvt, setInstallEvt] = useState<any>(null);
   const [cfg, setCfg] = useState<AIConfig>(emptyConfig());
   const [tagFilter, setTagFilter] = useState<string | null>(null);
@@ -1583,42 +1581,6 @@ export default function App() {
   /** The tree is built only when it is on screen. It used to be built on every render, including the
    *  renders a keystroke in the search field causes, and the results pane is what shows while there is a
    *  query - so every letter typed paid for a list nobody was looking at. */
-  /** The favourites list: one section above the tree, two subsections inside it, notes first and then
-   *  bookmarks. It is a shortcut, not a move - a favourited note stays in its folder as well - and it is
-   *  drawn only when there is something in it, so a person who never stars a note sees the tree they had. */
-  const favourites = favouriteGroups(live);
-  const favouritesSection = (() => {
-    const total = favouriteCount(live);
-    if (total === 0) return null;
-    return (
-      <div>
-        <div className="flex items-center justify-between gap-[var(--gap-2)] px-[var(--gap-3)] pb-[var(--gap-1)] pt-[var(--gap-4)]">
-          <button onClick={() => setFavCollapsed((c) => !c)} aria-expanded={!favCollapsed} className="flex min-w-0 items-center gap-2 text-start text-[10px] font-semibold uppercase tracking-[0.09em] text-dim active:bg-line">
-            <StarIcon size={12} filled className="shrink-0 text-accent" />
-            <span className="truncate">Favourites</span>
-          </button>
-          <span className="text-[10px] text-dim">{total}</span>
-        </div>
-        {!favCollapsed && (
-          <>
-            {favourites.notes.length > 0 && (
-              <div>
-                <p className="px-[var(--gap-3)] pb-0.5 pt-1 text-[10px] uppercase tracking-[0.09em] text-dim">Notes</p>
-                {favourites.notes.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
-              </div>
-            )}
-            {favourites.bookmarks.length > 0 && (
-              <div>
-                <p className="px-[var(--gap-3)] pb-0.5 pt-1 text-[10px] uppercase tracking-[0.09em] text-dim">Bookmarks</p>
-                {favourites.bookmarks.map((n) => <BookmarkRow key={n.id} note={n} onOpen={openNote} />)}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    );
-  })();
-
   /** The folders the notes tree draws. Bookmarks is a place of its own with its own list, so its folder is
    *  not repeated here: one item kind, one list (the split Ahmed asked for). */
   const treeFolders = allFolders.filter((f) => f !== BOOKMARKS_FOLDER && !f.startsWith(`${BOOKMARKS_FOLDER}/`));
@@ -1629,7 +1591,6 @@ export default function App() {
         <span className="text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">Notes</span>
         <SortMenu mode={sortBy} onPick={(m) => { setSortBy(m); writeListSort(m); }} />
       </div>
-      {favouritesSection}
       {(() => {
         const loose = sortNotes(live.filter((n) => !n.folder && !isBookmark(n)), sortBy, (n) => noteTags(n));
         if (loose.length === 0) return null;
@@ -1740,6 +1701,33 @@ export default function App() {
     </div>
   );
 
+  /** Favourites is a place of its own, beside Notes and Bookmarks: one list of everything starred, newest
+   *  mark first, each row drawn as what it is - a bookmark shows its link, a note shows its preview. A
+   *  favourite is a shortcut, not a move: the note stays in its folder, and the tree still lists it. */
+  const favouriteNotes = favouritedNotes(live);
+  const shownFavourites = tagFilter ? favouriteNotes.filter((n) => hasTag(n, tagFilter)) : favouriteNotes;
+  const favouritesPane = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-auto px-2 pb-4">
+        {tagFilter && <p className="px-3 py-2 text-xs text-dim">{shownFavourites.length} favourite{shownFavourites.length === 1 ? "" : "s"} tagged #{tagFilter}</p>}
+        {favouriteNotes.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
+            <StarIcon size={22} className="text-line-strong" />
+            <p className="text-sm font-medium">No favourites yet</p>
+            <p className="max-w-[13rem] text-xs text-dim">Open a note and tap the star on its reading bar to keep it here, whichever folder it lives in.</p>
+          </div>
+        ) : shownFavourites.length === 0 ? (
+          <p className="p-4 text-sm text-dim">No favourites tagged #{tagFilter}.</p>
+        ) : (
+          shownFavourites.map((n) => isBookmark(n)
+            ? <BookmarkRow key={n.id} note={n} onOpen={openNote} />
+            : <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)
+        )}
+      </div>
+      {tagsPane}
+    </div>
+  );
+
   /** Version and build, for the question "which build is this". The commit is only there when the build
    *  knew it: a local build has none, and inventing one would be worse than saying nothing. */
   const version = process.env.NEXT_PUBLIC_APP_VERSION ?? "";
@@ -1818,7 +1806,7 @@ export default function App() {
 
   if (!ready) return <div className="h-dvh bg-bg" />;
 
-  const showSidebar = (tab === "notes" || tab === "bookmarks") && !open && !trashOpen;
+  const showSidebar = (tab === "notes" || tab === "bookmarks" || tab === "favourites") && !open && !trashOpen;
   const showMain = open || trashOpen || tab === "graph" || tab === "settings" || tab === "ai";
   const tabs: [Tab, string, React.ReactNode][] = [
     ["notes", "Notes", <NoteIcon key="i" size={18} />],
@@ -1974,7 +1962,7 @@ export default function App() {
             
           </div>
           <div className="flex h-[var(--ctl-2)] w-full rounded-lg bg-[rgb(var(--sunken))] p-[var(--gap-1)] max-md:h-[var(--ctl-3)]">
-              {([["notes", "Notes"], ["bookmarks", "Bookmarks"]] as const).map(([id, label]) => (
+              {([["notes", "Notes"], ["bookmarks", "Bookmarks"], ["favourites", "Favourites"]] as const).map(([id, label]) => (
                 <button
                   key={id}
                   onClick={() => { setTab(id); setOpen(false); }}
@@ -1986,7 +1974,7 @@ export default function App() {
               ))}
             </div>
         </div>
-        {tab === "bookmarks" ? bookmarksPane : <div className="flex min-h-0 flex-1 flex-col">{q ? resultsPane : <>{tagFilter ? filteredTree : tree()}{tagsPane}</>}</div>}
+        {tab === "bookmarks" ? bookmarksPane : tab === "favourites" ? favouritesPane : <div className="flex min-h-0 flex-1 flex-col">{q ? resultsPane : <>{tagFilter ? filteredTree : tree()}{tagsPane}</>}</div>}
         <div className="mt-auto flex items-center justify-between border-t border-line px-[var(--gap-4)] py-[var(--gap-1)] text-xs text-dim">
           <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Trash ({trashed.length})</button>
           <button onClick={() => setTab("settings")} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Settings</button>

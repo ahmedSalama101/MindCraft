@@ -383,6 +383,9 @@ export async function goToSection(page: Page, label: string): Promise<void> {
     case "bookmarks":
       await list.getByRole("button", { name: "Bookmarks", exact: true }).click();
       return;
+    case "favourites":
+      await list.getByRole("button", { name: "Favourites", exact: true }).click();
+      return;
     case "graph":
       await list.getByRole("button", { name: "Graph", exact: true }).click();
       return;
