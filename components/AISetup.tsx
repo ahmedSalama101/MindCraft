@@ -1,6 +1,6 @@
 "use client";
 import { useState, type ReactNode } from "react";
-import { AI_PROVIDERS, AI_FEATURES, AIError, aiProvider, chooseAIProvider, complete, emptyConfig, featureOn, hasKey, saveAIFeatures, saveConfig, type AIConfig, type AIFeature, type AIProvider } from "@/lib/ai";
+import { AI_PROVIDERS, AI_FEATURES, AIError, OFF_BY_DEFAULT, aiProvider, chooseAIProvider, complete, emptyConfig, featureOn, hasKey, saveAIFeatures, saveConfig, type AIConfig, type AIFeature, type AIProvider } from "@/lib/ai";
 import { EMBEDDING_PROVIDERS, embeddingProvider } from "@/lib/embedding-providers";
 import { describeStorageError } from "@/lib/store";
 
@@ -91,7 +91,10 @@ export default function AISetup({ cfg, onChange, semantic, indexing }: { cfg: AI
         <h3 className="text-sm font-semibold">AI features</h3>
         {(Object.entries(AI_FEATURES) as [AIFeature, string][]).map(([id, label]) => (
           <div key={id} className="flex items-center justify-between gap-3 rounded-lg bg-panel px-3 py-2 text-sm">
-            <span>{label}{id === "related" && <span className="ms-2 text-xs text-dim">On-device only</span>}</span>
+            <span>{label}
+              {id === "related" && <span className="ms-2 text-xs text-dim">On-device only</span>}
+              {OFF_BY_DEFAULT.has(id) && <span className="ms-2 text-xs text-dim">{featureOn(cfg, id) ? "Sends note text when used" : "Off until you turn it on"}</span>}
+            </span>
             <button type="button" role="switch" aria-label={label} aria-checked={featureOn(cfg, id)} disabled={busy || indexing} onClick={() => void toggle(id)} className={button}>{featureOn(cfg, id) ? "On" : "Off"}</button>
           </div>
         ))}

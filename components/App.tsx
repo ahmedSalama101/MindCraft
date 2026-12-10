@@ -2191,7 +2191,10 @@ export default function App() {
             <SemanticSettings semantic={semantic} cfg={cfg} spaceName={spaceName} confirm={(message) => ask({
               title: "Build the semantic index?", message, confirmLabel: "Send and build", focusCancel: true,
             })} />
-          } lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)} />
+          } lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)}
+          onTrashNote={remove}
+          createNoteInPlace={(t, c) => create(t, "", c, { open: false })}
+          confirm={(request) => ask(request)} />
         ) : tab === "graph" ? (
           <div className="motion-in flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
@@ -2242,7 +2245,7 @@ export default function App() {
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}
             onToggleFavourite={() => { const out = session.run(toggleFavourite({ noteId: active.id, at: Date.now() })); if (!out.ok) setToast(out.reason); }}
-            cfg={cfg} onSetup={() => { setAiSetup(true); setTab("ai"); }} onOpenTitle={openTitle} onOpen={openNote} onConfirm={ask} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
+            cfg={cfg} onSetup={() => { setAiSetup(true); setTab("ai"); }} onCreateNote={(t, c) => create(t, "", c)} onOpenTitle={openTitle} onOpen={openNote} onConfirm={ask} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
           <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
         )}

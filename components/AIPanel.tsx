@@ -18,8 +18,17 @@ import {
 } from "@/lib/answer";
 import { cascade, lexicalAnswerStrong, type LookupSemantic } from "@/lib/semantic";
 import { renderMarkdown } from "@/lib/markdown";
+import dynamic from "next/dynamic";
 import AISetup from "./AISetup";
 import AssistSheet from "./AssistSheet";
+
+/** The two notebook-wide screens are loaded when they are opened, and never before: both features are off
+ *  until the person turns them on, so their code has no business in the bundle that draws the first note.
+ *  `ssr: false` because neither renders on the server (this is a static export) and neither has anything to
+ *  say until it is on screen. */
+const WeeklyReview = dynamic(() => import("./WeeklyReview"), { ssr: false });
+const DuplicatesPanel = dynamic(() => import("./DuplicatesPanel"), { ssr: false });
+import type { MergeConfirm } from "./DuplicatesPanel";
 import type { AssistSeen } from "@/lib/assist";
 import type { ReactNode } from "react";
 import BackButton from "./BackButton";
@@ -45,7 +54,7 @@ type Turn =
       error?: boolean;
     };
 
-type Sub = "ask" | "draft" | "tools" | "setup";
+type Sub = "ask" | "draft" | "tools" | "review" | "dupes" | "setup";
 
 /** The conversation outlives the panel.
  *
@@ -61,9 +70,14 @@ const DRAFT_SYSTEM = `You write a new Markdown note for the user. Use the provid
 - Link related source notes with [[Exact Note Title]] where natural.
 - Reply with the note only, no preamble, no code fences.`;
 
-export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNote, createNote, onBack, onNotice, lookupSemantic, semanticSettings, indexing, openSetup, space, onInsert, onLink }: {
+export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNote, createNote, onBack, onNotice, lookupSemantic, semanticSettings, indexing, openSetup, space, onInsert, onLink, onTrashNote, confirm, createNoteInPlace }: {
   onInsert: (note: Note, text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
   onLink: (note: Note, title: string) => void;
+  /** Moving a note to the Trash, and the app's own confirmation, for the one merge flow that offers it. */
+  onTrashNote: (id: string) => void;
+  confirm: (request: MergeConfirm) => Promise<boolean>;
+  /** Creates a note without opening it, so the merge screen can stay on screen after the save. */
+  createNoteInPlace: (title: string, content: string) => void;
   space: string;
   semanticSettings: ReactNode; indexing: boolean; openSetup: boolean;
   lookupSemantic?: LookupSemantic;
@@ -107,7 +121,9 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
   useEffect(() => () => { ctl.current?.abort(); }, [conversation]);
   const keyed = hasKey(cfg);
   const askOn = featureOn(cfg, "ask"), draftOn = featureOn(cfg, "draft");
-  const toolsOn = featureOn(cfg, "summarize") || featureOn(cfg, "tasks") || featureOn(cfg, "related");
+  const toolsOn = featureOn(cfg, "summarize") || featureOn(cfg, "tasks") || featureOn(cfg, "related")
+    || featureOn(cfg, "tags") || featureOn(cfg, "translate");
+  const reviewOn = featureOn(cfg, "weekly"), dupesOn = featureOn(cfg, "duplicates");
   const everyNote = allNotes ?? notes;
 
   // The index follows the notebook, one note at a time. A note that was saved is re-indexed; a note that was
@@ -266,8 +282,8 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
       <div className="safe-t flex flex-wrap items-center gap-1 px-3 pb-2 pt-[max(1rem,var(--safe-top))]">
         <BackButton onClick={onBack} />
         <h2 className="mr-2 text-lg font-bold">MindCraft AI</h2>
-        {(["ask", "draft", "tools", "setup"] as Sub[]).filter((s) => s === "setup" || (s === "ask" ? askOn : s === "draft" ? draftOn : toolsOn)).map((s) => (
-          <button key={s} onClick={() => setSub(s)} className={`rounded-md px-3 py-2 text-sm ${sub === s ? "bg-line text-accent" : "text-dim active:bg-line"}`}>{s === "ask" ? "Ask" : s === "draft" ? "Draft" : s === "tools" ? "Note tools" : "Setup"}</button>
+        {(["ask", "draft", "tools", "review", "dupes", "setup"] as Sub[]).filter((s) => s === "setup" || (s === "ask" ? askOn : s === "draft" ? draftOn : s === "review" ? reviewOn : s === "dupes" ? dupesOn : toolsOn)).map((s) => (
+          <button key={s} onClick={() => setSub(s)} className={`rounded-md px-3 py-2 text-sm ${sub === s ? "bg-line text-accent" : "text-dim active:bg-line"}`}>{s === "ask" ? "Ask" : s === "draft" ? "Draft" : s === "tools" ? "Note tools" : s === "review" ? "Review" : s === "dupes" ? "Duplicates" : "Setup"}</button>
         ))}
       </div>
 
@@ -281,8 +297,14 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
           </select>
         </label>
         {toolNote && <AssistSheet key={toolNote.id} inline note={toolNote} notes={notes} cfg={cfg} onSetup={() => setSub("setup")} onClose={() => setToolId("")}
-          onInsert={(text, where, seen) => onInsert(toolNote, text, where, seen)} onLink={(title) => onLink(toolNote, title)} />}
+          onInsert={(text, where, seen) => onInsert(toolNote, text, where, seen)} onLink={(title) => onLink(toolNote, title)}
+          createNote={createNote} onNotice={onNotice} />}
       </div>}
+
+      {sub === "review" && reviewOn && <WeeklyReview notes={notes} cfg={cfg} onSetup={() => setSub("setup")} createNote={createNote} onNotice={onNotice} />}
+
+      {sub === "dupes" && dupesOn && <DuplicatesPanel notes={notes} cfg={cfg} onSetup={() => setSub("setup")}
+        createNote={createNoteInPlace} onTrashNote={onTrashNote} confirm={confirm} onNotice={onNotice} />}
 
       {sub === "ask" && askOn && (!keyed ? needKey : (
         <>

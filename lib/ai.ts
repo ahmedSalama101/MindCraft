@@ -4,17 +4,19 @@ import { AI_KEY as AI_DOC_KEY, deleteDoc, readDoc, writeDoc } from "./store";
 export const ALLOWED_HOSTS: string[] = hosts;
 export const AI_FEATURES = {
   ask: "Ask your notes", draft: "Draft a note", summarize: "Summarize a note", tasks: "Make tasks", related: "Related notes",
+  weekly: "Weekly review", tags: "Suggest tags", duplicates: "Find duplicates", translate: "Translate a note",
   selection: "Act on a selection",
 } as const;
 export type AIFeature = keyof typeof AI_FEATURES;
-/** The features that arrive switched off. Everything else is on unless the person turned it off; these are
- *  the surfaces that act on text that is already written, and the rule for them is that nothing happens until
- *  he asks for it. Adding a key here is what keeps a new one from switching itself on. */
-export const AI_OFF_BY_DEFAULT: AIFeature[] = ["selection"];
 export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; model: string; remember: boolean;
   features?: Partial<Record<AIFeature, boolean>>; togetherEndpoint?: string };
+/** The features that send note text for a purpose the person has not asked for before: a review of the week,
+ *  tags, a merge of two notes, a translation. They are off until the switch in AI settings says otherwise,
+ *  in this device's own record. The older features keep their old reading - on unless turned off - because
+ *  changing that would silently switch off an install that already relies on them. */
+export const OFF_BY_DEFAULT: ReadonlySet<AIFeature> = new Set<AIFeature>(["weekly", "tags", "duplicates", "translate", "selection"]);
 export const featureOn = (cfg: AIConfig, key: AIFeature) =>
-  AI_OFF_BY_DEFAULT.includes(key) ? cfg.features?.[key] === true : cfg.features?.[key] !== false;
+  OFF_BY_DEFAULT.has(key) ? cfg.features?.[key] === true : cfg.features?.[key] !== false;
 export type Msg = { role: "user" | "assistant"; content: string };
 
 export const AI_KEY = "mindcraft:ai:v1";

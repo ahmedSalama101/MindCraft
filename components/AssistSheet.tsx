@@ -5,14 +5,24 @@ import { Note } from "@/lib/notes";
 import { related } from "@/lib/retrieval";
 import { renderMarkdown } from "@/lib/markdown";
 import { seenOf, type AssistSeen } from "@/lib/assist";
+import dynamic from "next/dynamic";
+
+/** Loaded when a note's tools are opened: tags and translation are off until turned on, and their code is
+ *  not part of the bundle that draws the note list. */
+const TagSuggest = dynamic(() => import("./NoteExtras").then((m) => m.TagSuggest), { ssr: false });
+const TranslateNote = dynamic(() => import("./NoteExtras").then((m) => m.TranslateNote), { ssr: false });
 
 const SUM = "You summarize the user's note faithfully. Reply in the note's language. 3 to 6 short bullet points of Markdown, no preamble. Do not add facts that are not in the note.";
 const TASKS = "Extract concrete action items from the user's note. Reply only with a Markdown checklist, one '- [ ] ' line per task, in the note's language. If there are no tasks, reply exactly: NO_TASKS";
 
-export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInsert, onLink, inline = false }: {
+export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInsert, onLink, createNote, onNotice, inline = false }: {
   inline?: boolean;
   note: Note; notes: Note[]; cfg: AIConfig; onSetup: () => void; onClose: () => void;
   onInsert: (text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>; onLink: (title: string) => void;
+  /** Saving a proposal as a new note, and saying that it happened. Both are the person's action, not the
+   *  sheet's: nothing here writes to a note on its own. */
+  createNote: (title: string, content: string) => void;
+  onNotice?: (text: string) => void;
 }) {
   const [out, setOut] = useState<{ kind: "sum" | "tasks"; text: string; seen: AssistSeen } | null>(null);
   const [applying, setApplying] = useState(false);
@@ -20,6 +30,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
   const [busy, setBusy] = useState<"" | "sum" | "tasks">("");
   const [added, setAdded] = useState<Set<string>>(new Set());
   const summaries = featureOn(cfg, "summarize"), tasks = featureOn(cfg, "tasks"), showRelated = featureOn(cfg, "related");
+  const tagsOn = featureOn(cfg, "tags"), translateOn = featureOn(cfg, "translate");
   const rel = useMemo(() => showRelated ? related(notes, note) : [], [notes, note, showRelated]);
   const keyed = hasKey(cfg);
 
@@ -38,7 +49,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
   const tools = <div className={inline ? "rounded-xl bg-panel p-3" : "motion-rise safe-b max-h-[85dvh] w-full overflow-auto rounded-t-2xl bg-panel p-4 pb-[max(1rem,var(--safe-bottom))] md:max-w-lg md:rounded-2xl"} onClick={(e) => e.stopPropagation()}>
         {!inline && <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">AI for “{note.title}”</h3><button onClick={onClose} className="rounded-md px-3 py-1 text-xl text-dim">×</button></div>}
 
-        {!summaries && !tasks && !showRelated && <p className="text-sm text-dim">Note actions are off. <button className="text-accent" onClick={onSetup}>Open AI settings</button></p>}
+        {!summaries && !tasks && !showRelated && !tagsOn && !translateOn && <p className="text-sm text-dim">Note actions are off. <button className="text-accent" onClick={onSetup}>Open AI settings</button></p>}
         {(summaries || tasks) && (!keyed ? (
           <div className="mb-4 rounded-xl bg-bg p-3 text-sm"><p className="mb-2 text-dim">{showRelated ? "Summaries and tasks need an API key. Related notes below work without one." : "Summaries and tasks need an API key."}</p><button onClick={onSetup} className="rounded-lg bg-accent px-4 py-2 font-medium text-black">Set up AI</button></div>
         ) : (
@@ -65,6 +76,14 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
             </div>
           </div>
         )}
+
+        {tagsOn && <div className="mb-4 border-t border-line pt-3">
+          <TagSuggest note={note} notes={notes} cfg={cfg} onSetup={onSetup} onInsert={onInsert} createNote={createNote} onNotice={onNotice} />
+        </div>}
+
+        {translateOn && <div className="mb-4 border-t border-line pt-3">
+          <TranslateNote note={note} notes={notes} cfg={cfg} onSetup={onSetup} createNote={createNote} onNotice={onNotice} />
+        </div>}
 
         {showRelated && <><div className="text-xs uppercase tracking-wide text-dim">Related notes you have not linked</div>
         {rel.length === 0 && <p className="py-2 text-sm text-dim">Nothing similar found yet. Write more notes and related ones show up here.</p>}

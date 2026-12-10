@@ -50,6 +50,9 @@ type Props = {
   onApplyEdit: (id: string, seen: AssistSeen, change: (note: Note) => Note) => Promise<{ ok: boolean; reason?: string }>;
   onRename: (title: string) => void;
   onOpenTitle: (title: string) => void;
+  /** Saves an AI proposal as a new note. The editor's own sheet uses it for a translation or a merged note;
+   *  it creates, it never rewrites the note on screen. */
+  onCreateNote?: (title: string, content: string) => void;
   /** A link that names a section of another note: that note opens for reading, because landing on a
    *  section is a reading destination. A plain link opens a note the way opening one always does. */
   onOpenHeadingTitle?: (title: string, heading: string) => void;
@@ -288,7 +291,7 @@ const ONSTATE = "bg-[rgb(var(--sunken))] text-ink";
 const MENUITEM = "block w-full rounded px-2 py-2 text-start text-sm active:bg-line";
 const MENUDIV = "my-1 h-px bg-line";
 
-export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onToggleFavourite, onConfirm, onReplaceAcross, onRun, onUndo, openHistory, bodyRef, mode: modeProp, onMode }: Props) {
+export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onCreateNote, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onToggleFavourite, onConfirm, onReplaceAcross, onRun, onUndo, openHistory, bodyRef, mode: modeProp, onMode }: Props) {
   /** Which surface this editor starts on. `initialMode` says one thing: a heading link asked for this note to
    *  be read, so it opens for reading. Everything else is the stored mode, and live when nothing is stored -
    *  the "edit" App passes for a new note is not a mode choice and does not decide the surface. */
@@ -1364,6 +1367,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       {ai && (
         <AssistSheet note={note} notes={notes} cfg={cfg} onClose={() => setAi(false)} onSetup={() => { setAi(false); onSetup(); }}
           onInsert={applyAssist}
+          createNote={(title, content) => onCreateNote?.(title, content)}
           onLink={(t) => onChange({ content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${t}]]\n` })} />
       )}
       {links && (
