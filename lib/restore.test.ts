@@ -231,7 +231,9 @@ describe("attachment bytes in a restore", () => {
     expect((await listFiles()).map((file) => file.name).sort()).toEqual(["incoming.png", "local.png"]);
   });
 
-  it("writes no note at all when a file the notes need could not be read", async () => {
+  it("refuses a file whose bytes cannot be read, before anything is written", async () => {
+    // "!!!!" is not base64: the bytes cannot be rebuilt, so the file cannot be restored. The refusal now
+    // happens at the reader, which is before a single byte or note reaches the device.
     const device = await started();
     const space: BackupSpace = {
       id: "space-one",
@@ -242,36 +244,61 @@ describe("attachment bytes in a restore", () => {
     };
     const { blob } = await buildSpacesBackup([space]);
     const raw = JSON.parse(await blob.text());
-    // "!!!!" is not base64: the bytes cannot be rebuilt, so the file cannot be restored.
     raw.files = [{ id: "file0002", name: "broken.png", type: "image/png", size: 3, data: "!!!!" }];
-    const parsed = parseSpacesBackup(JSON.stringify(raw));
+    expect(() => parseSpacesBackup(JSON.stringify(raw))).toThrow(/not readable/);
 
-    const outcome = await restoreSpacesBackup(parsed, { now: 1000 });
-    expect(outcome.status).toBe("refused");
-    if (outcome.status === "refused") expect(outcome.reason).toMatch(/Nothing was imported/);
     expect(await readDoc(workspaceKey(device)), "the open space was not written").toBeNull();
+    expect(await readDoc(workspaceKey(space.id))).toBeNull();
+    expect(await listFiles(), "no bytes were written either").toEqual([]);
+  });
+
+  it("refuses a file whose bytes were cut short, even when no note needs them", async () => {
+    // It used to restore the notes and report the one bad file. A restore is now all or nothing: the file
+    // was cut in the middle somewhere, and what else was cut cannot be known from what is left.
+    await started();
+    const space: BackupSpace = { id: "space-one", name: "Home", created: 10, notes: [noteIn("home0001", "No files")], folders: [] };
+    const { blob } = await buildSpacesBackup([space]);
+    const raw = JSON.parse(await blob.text());
+    raw.files = [{ id: "file0003", name: "broken.png", type: "image/png", size: 99, data: "AQID" }];
+    expect(() => parseSpacesBackup(JSON.stringify(raw))).toThrow(/cut short/);
     expect(await readDoc(workspaceKey(space.id))).toBeNull();
   });
 
-  it("restores the notes when the file that could not be read is one no note needs", async () => {
-    await started();
+  it("leaves no attachment bytes and no space entry behind when the write itself fails", async () => {
+    // The bytes are written first, so a write that fails after them has to take them out again: a refusal
+    // that leaves the device changed is not a refusal.
+    const device = await started();
     const space: BackupSpace = {
-      id: "space-one",
-      name: "Home",
+      id: "space-new",
+      name: "From a file",
       created: 10,
-      notes: [noteIn("home0001", "No files")],
+      notes: [noteIn("home0001", "With a file", "![](attach:file0009)")],
       folders: [],
     };
     const { blob } = await buildSpacesBackup([space]);
     const raw = JSON.parse(await blob.text());
-    raw.files = [{ id: "file0003", name: "broken.png", type: "image/png", size: 3, data: "!!!!" }];
+    raw.files = [{ id: "file0009", name: "photo.png", type: "image/png", size: 3, data: "AQID" }];
     const parsed = parseSpacesBackup(JSON.stringify(raw));
 
-    const outcome = await restoreSpacesBackup(parsed, { now: 1000 });
-    expect(outcome.status).toBe("restored");
-    if (outcome.status !== "restored") return;
-    expect(outcome.report.files.failed).toEqual([{ id: "file0003", name: "broken.png" }]);
-    expect(outcome.report.spaces[0].added).toBe(1);
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function failingPut() {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    } as typeof original;
+    let outcome;
+    try {
+      outcome = await restoreSpacesBackup(parsed, { now: 1000 });
+    } finally {
+      IDBObjectStore.prototype.put = original;
+    }
+
+    expect(outcome.status).toBe("failed");
+    expect(await listFiles(), "the bytes this restore wrote went back").toEqual([]);
+    expect(await readDoc(workspaceKey(space.id)), "no note was written").toBeNull();
+    const index = await readSpaces();
+    expect(index.status).toBe("ok");
+    if (index.status === "ok") {
+      expect(index.index.spaces.map((s) => s.id), "the space it listed went back too").toEqual([device]);
+    }
   });
 });
 
@@ -315,17 +342,18 @@ describe("the report a restore gives", () => {
     };
     const { blob } = await buildSpacesBackup([space]);
     const raw = JSON.parse(await blob.text());
-    // A third note with no title: it cannot be created, and the restore has to say so rather than count it.
+    // A third note with no title: the title is rebuilt from its own first line, so the note comes in and the
+    // file is not refused over a name. The count is still what committed, not what the file listed.
     raw.spaces[0].notes.push({ id: "home0003", title: "", content: "no title" });
     const parsed = parseSpacesBackup(JSON.stringify(raw));
 
     const outcome = await restoreSpacesBackup(parsed, { now: 1000 });
     expect(outcome.status).toBe("restored");
     if (outcome.status !== "restored") return;
-    expect(outcome.report.spaces[0].added).toBe(2);
-    expect(outcome.report.spaces[0].skipped).toBe(1);
+    expect(outcome.report.spaces[0].added).toBe(3);
     const record = await readDoc<{ notes: Note[] }>(workspaceKey(space.id));
-    expect(record?.notes).toHaveLength(2);
+    expect(record?.notes).toHaveLength(3);
+    expect(record?.notes.find((n) => n.id === "home0003")?.title).toBe("no title");
   });
 
   it("names the space it wrote into and whether it had to make it", async () => {

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryStorage } from "./test-setup";
 import { AI_KEY, DOCS, WORKSPACE_KEY, clearDocs, readDoc, readRecord, writeDoc } from "./store";
 import type { Workspace } from "./store";
-import { LEGACY_SETTINGS_KEY, NOTES_KEYS, migrateLegacyPreferences, migrateLocalStorage, parseLegacyWorkspace, sameWorkspace } from "./migrate";
+import { LEGACY_SETTINGS_KEY, NOTES_KEYS, migrateLegacyPreferences, migrateLocalStorage, parseLegacyWorkspace, readLegacyWorkspace, sameWorkspace } from "./migrate";
 import { DEFAULT_SETTINGS, readSettings, resetSettings } from "./settings";
 
 const legacyBlob = JSON.stringify({
@@ -55,6 +55,17 @@ describe("reading the old localStorage copy", () => {
     expect(parseLegacyWorkspace(null)).toBeNull();
   });
 
+  it("says how much of the blob it could not read", () => {
+    const read = readLegacyWorkspace(JSON.stringify({ notes: [{ id: "keep0001", title: "Fine", folder: "", content: "x", created: 1, updated: 1 }, "junk"], folders: [] }));
+    expect(read.status).toBe("read");
+    if (read.status !== "read") return;
+    expect(read.total).toBe(2);
+    expect(read.notes).toHaveLength(1);
+    expect(read.skipped.map((skip) => skip.reason)).toEqual(["not an object"]);
+    expect(readLegacyWorkspace(null).status).toBe("absent");
+    expect(readLegacyWorkspace("{not json").status).toBe("unreadable");
+  });
+
   it("accepts a notebook whose notes were all deleted", () => {
     expect(parseLegacyWorkspace(JSON.stringify({ notes: [], folders: [] }))).toEqual({ notes: [], folders: [] });
   });
@@ -103,6 +114,55 @@ describe("the one-time migration", () => {
     expect(outcome.status).toBe("failed");
     expect(storage.getItem("mindcraft:v1")).toBe(legacyBlob);
     expect(await readDoc(WORKSPACE_KEY)).toBeNull();
+  });
+
+  it("keeps the old copy when a record in it cannot be read, and says how many", async () => {
+    // This is the one path that deletes its own source. A record it cannot take is a note that would
+    // otherwise be gone for good, so the source stays and the person is told.
+    const partly = JSON.stringify({
+      notes: [
+        { id: "note0001", title: "Readable", folder: "", content: "here", created: 1, updated: 1 },
+        "not a note at all",
+      ],
+      folders: [],
+    });
+    storage.setItem("mindcraft:v1", partly);
+    const outcome = await migrateLocalStorage(storage);
+    expect(outcome.status).toBe("migrated");
+    if (outcome.status !== "migrated") return;
+    expect(outcome.notes.map((n) => n.title)).toEqual(["Readable"]);
+    expect(outcome.keptSource).toMatch(/1 of the 2 records/);
+    expect(storage.getItem("mindcraft:v1"), "the old copy is still there").toBe(partly);
+    expect((await readDoc<Workspace>(WORKSPACE_KEY))?.notes.map((n) => n.title)).toEqual(["Readable"]);
+  });
+
+  it("refuses rather than writing an empty notebook over notes it cannot read", async () => {
+    // Every record unreadable used to read as an empty notebook: the migration wrote it and deleted the
+    // only copy of the notes.
+    const nothing = JSON.stringify({ notes: ["junk", 42], folders: [] });
+    storage.setItem("mindcraft:v1", nothing);
+    const outcome = await migrateLocalStorage(storage);
+    expect(outcome.status).toBe("failed");
+    if (outcome.status === "failed") expect(outcome.error).toMatch(/left exactly as they are/);
+    expect(storage.getItem("mindcraft:v1")).toBe(nothing);
+    expect(await readDoc(WORKSPACE_KEY), "nothing was written").toBeNull();
+  });
+
+  it("says which records it had to repair, so a repaired note is not a silent change", async () => {
+    const blob = JSON.stringify({
+      notes: [
+        { id: "note0001", title: "Fine", folder: "", content: "one", created: 1, updated: 1 },
+        { id: "not an id!", title: "", folder: "", content: "two", created: 2, updated: 2 },
+      ],
+      folders: [],
+    });
+    storage.setItem("mindcraft:v1", blob);
+    const outcome = await migrateLocalStorage(storage);
+    expect(outcome.status).toBe("migrated");
+    if (outcome.status !== "migrated") return;
+    expect(outcome.keptSource).toMatch(/repaired/);
+    expect(outcome.notes).toHaveLength(2);
+    expect(storage.getItem("mindcraft:v1"), "every record was taken, so the source can go").toBeNull();
   });
 
   it("keeps the old copy when the data cannot be read", async () => {

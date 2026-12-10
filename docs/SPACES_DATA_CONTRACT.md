@@ -260,13 +260,40 @@ type Backup = { app: "mindcraft"; version: 5; exported: string; spaces: BackupSp
   that is open (or `targetSpaceId`).
 - A version 6 file is refused whole, with a sentence.
 
+Before either reader touches anything, the whole file passes `checkBackupFile` in `lib/import-check.ts`
+(2026-12-10). It refuses, with one sentence naming the record and the field, and writes nothing:
+
+- a format number that is not a whole number this build writes (`"4"` used to read as version 1, which
+  imported the notes and dropped every attached file and all the version history without a word);
+- a note, space, file record or saved version whose fields are the wrong type (a note whose `content`
+  was a number used to come in as an empty note);
+- a record where a note should be, or a space with no list of notes, or a file list that is not a list;
+- attachment bytes that are not base64, are shorter than the size the record gives, or exceed
+  `MAX_ATTACHMENT_BYTES` (a file cut short mid-copy is the commonest damaged backup there is);
+- a file that carries more than `MAX_BACKUP_FILES` attachments or `MAX_BACKUP_SPACES` spaces, or lists
+  the same attachment id or the same space id twice;
+- contents that contradict the declared format: spaces in a file that says version 4, attached files in
+  one that says version 1, history in one that predates it;
+- a note larger than `NOTE_CONTENT_LIMIT`, which used to be skipped and reported while the rest of the
+  file imported.
+
+A file with **no** format number is read by shape instead (spaces → 5, settings → 4, history → 3,
+attachments → 2), so a file that lost only that field keeps its attachments rather than being read as
+the oldest format. Two things are still repaired rather than refused, because neither loses a word: a
+note with no usable id or no title (both rebuilt, and counted in `repairs`), and the same note id listed
+twice (kept as a copy). Preferences that cannot be read never refuse a notebook (ADR-0012 amendment 1).
+A note pointing at an attachment the file does not carry still imports, and `missingRefs` counts it:
+the device that wrote the file already had that reference dangling.
+
 Restore rules (`restoreSpacesBackup(parsed, { now, targetSpaceId })` in `lib/restore.ts`):
 
 1. **Attachment bytes first.** A file id that is already taken keeps both copies; the notes that came
    with the file are pointed at the copy that arrived with them.
 2. **A note that needs a file which could not be read is not written.** If any file referenced by any
-   note in the file failed, the whole restore is refused and nothing is written. Files already written
-   stay; they are unreferenced and harmless.
+   note in the file failed, the whole restore is refused and nothing is written. The bytes this restore
+   had already written are taken out again (`removeFile`), so a refusal leaves the device exactly as it
+   found it; only ids this restore created are ever removed, never a file that was already there.
+   A write that fails at the transaction takes its bytes and its new space entries back the same way.
 3. **Then every space record and the preferences in one transaction.** A restore cannot land half of
    itself.
 4. **Then the version logs, per note.** One damaged log costs one log, not the restore. A file can only

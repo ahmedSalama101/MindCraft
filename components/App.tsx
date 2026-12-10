@@ -40,7 +40,7 @@ import { type Theme, applyAccent, applyTheme, legacyTheme } from "@/lib/theme";
 import { accentTokens } from "@/lib/accent";
 import AccentPicker from "./AccentPicker";
 import Palette, { PaletteAction } from "./Palette";
-import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
+import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, removeFile, restoreFile } from "@/lib/attachments";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon, StarIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
@@ -388,8 +388,14 @@ export default function App() {
       // legacy key, and the spaces migration copies that key. A failure here is remembered, not acted on
       // yet: a device whose old notebook could not be moved must not be seeded with starter notes.
       let migrationFailed: string | null = null;
+      // What the move could not take out of the old copy, said once the notebook is on screen: the records
+      // it left behind are still in the browser's saved notes, and that is worth knowing before anything
+      // writes over them.
+      let migrationNote: string | null = null;
       try {
-        await migrateLocalStorage();
+        const moved = await migrateLocalStorage();
+        if (moved.status === "failed") migrationFailed = moved.error;
+        else if (moved.status === "migrated" && moved.keptSource) migrationNote = moved.keptSource;
       } catch (err) {
         migrationFailed = err instanceof Error ? err.message : String(err);
       }
@@ -450,6 +456,7 @@ export default function App() {
             r.duplicates ? `${r.duplicates} sharing an id with another note` : "",
           ].filter(Boolean);
           if (fixed.length) setToast(`Kept every stored note, and repaired ${fixed.join(", ")}`);
+          else if (migrationNote) setToast(migrationNote);
           if (spaces.status === "ready" && spaces.recovered.length > 0) {
             setToast(`Found ${spaces.recovered.length} notebook${spaces.recovered.length === 1 ? "" : "s"} this build did not know about, and kept ${spaces.recovered.length === 1 ? "it" : "them"} as ${spaces.recovered.join(", ")}.`);
           }
@@ -1423,9 +1430,13 @@ export default function App() {
       // came with that file have to point at the copy that came in with them, not at the file already here.
       const renames = new Map<string, string>();
       const failedFiles: { id: string; name: string }[] = [];
+      // Every byte this import writes is remembered: an import that stops must leave the device as it found
+      // it, and the bytes are written before the notes so a note never points at a file that is not here yet.
+      const createdFiles: string[] = [];
       for (const rec of parsed.files) {
         try {
           const done = await restoreFile({ id: rec.id, name: rec.name, type: rec.type, blob: base64ToBlob(rec.data, rec.type) });
+          createdFiles.push(done.id);
           if (done.keptSeparately) { keptSeparately++; renames.set(rec.id, done.id); }
           else restored++;
         } catch {
@@ -1434,12 +1445,18 @@ export default function App() {
           failedFiles.push({ id: rec.id, name: rec.name });
         }
       }
+      /** Takes back the bytes this import wrote, for a refusal or a failed write. Best effort: bytes nothing
+       *  points at are harmless, and the promise that matters is that no note was touched. */
+      const discardFiles = async () => {
+        for (const id of createdFiles) await removeFile(id).catch(() => undefined);
+      };
       // A note may only be written if every file it references made it. Anything else writes notes whose
       // attachments are missing, which is the one thing an import must never do quietly.
       const referenced = new Set<string>();
       for (const n of parsed.notes) for (const m of n.content.matchAll(/attach:([A-Za-z0-9_-]+)/g)) referenced.add(m[1]);
       const blocking = failedFiles.filter((x) => referenced.has(x.id));
       if (blocking.length) {
+        await discardFiles();
         const named = blocking.slice(0, 3).map((x) => `"${x.name}"`).join(", ");
         alert(
           `Nothing was imported: ${blocking.length === 1 ? "a file this backup needs could not be read" : `${blocking.length} files this backup needs could not be read`} (${named}${blocking.length > 3 ? " and more" : ""}). The notes that use ${blocking.length === 1 ? "it" : "them"} were not written either, so this backup brought in no note that points at a file which could not be read.`,
@@ -1480,6 +1497,7 @@ export default function App() {
           return revs[workspaceKey(spaceId.current)];
         });
       } catch (err) {
+        await discardFiles();
         alert(`The notes could not be saved on this device, so nothing was imported. ${describeStorageError(err)}`);
         return;
       }
@@ -1494,7 +1512,7 @@ export default function App() {
       applyTheme(resolveTheme(importedPrefs.theme, devicePrefersDark()));
       applyAccent(accentTokens(importedPrefs.accentHue, resolveTheme(importedPrefs.theme, devicePrefersDark())));
       writeMirror(toMirror(importedPrefs, devicePrefersDark()));
-      const skipped = parsed.skippedFiles + (parsed.files.length - restored - keptSeparately);
+      const skipped = parsed.files.length - restored - keptSeparately;
       const kept = keptSeparately
         ? ` (${keptSeparately} ${keptSeparately === 1 ? "file was" : "files were"} already here, so the incoming copy was kept under a new id)`
         : "";
@@ -1540,7 +1558,22 @@ export default function App() {
         : parsed.settingsProblems.length
           ? ` ${parsed.settingsProblems.length} preference${parsed.settingsProblems.length === 1 ? "" : "s"} in this backup could not be read, so ${parsed.settingsProblems.length === 1 ? "it was" : "they were"} adjusted or reset.`
           : "";
-      alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}${prefsText}`);
+      // A note can come in pointing at a file the backup did not carry: the device it came from already had
+      // that reference dangling. Saying how many is the difference between a missing picture found later and
+      // one accounted for now.
+      const missingText = parsed.missingRefs.length
+        ? ` ${parsed.missingRefs.length} ${parsed.missingRefs.length === 1 ? "note points" : "notes point"} at an attached file this backup does not carry, so ${parsed.missingRefs.length === 1 ? "it is" : "they are"} still missing.`
+        : "";
+      // A record with no id or no title is kept, not dropped: the id or the title is rebuilt and the note's
+      // text is untouched. That is still a change to what the file said, so it is said out loud.
+      const repaired = parsed.repairs;
+      const repairedText = [
+        repaired.beyondLimit ? `${repaired.beyondLimit} past the ${NOTE_LIMIT}-note limit` : "",
+        repaired.ids ? `${repaired.ids} with no usable id` : "",
+        repaired.titles ? `${repaired.titles} with no title` : "",
+      ].filter(Boolean);
+      const repairedNote = repairedText.length ? ` ${repairedText.join(", ")} ${repairedText.length === 1 ? "was" : "were"} repaired so the ${repairedText.length === 1 ? "note" : "notes"} could come in.` : "";
+      alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}${prefsText}${repairedNote}${missingText}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
 

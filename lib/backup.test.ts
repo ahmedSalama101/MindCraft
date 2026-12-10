@@ -79,7 +79,6 @@ describe("parseBackup", () => {
     expect(parsed.version).toBe(2);
     expect(parsed.notes.map((n) => n.title)).toEqual(["Ideas", "ملاحظة بالعربي"]);
     expect(parsed.folders).toEqual(["عمل"]);
-    expect(parsed.skippedFiles).toBe(0);
     expect(parsed.files).toHaveLength(1);
     expect(base64ToBlob(parsed.files[0].data, parsed.files[0].type).size).toBe(3);
   });
@@ -107,9 +106,11 @@ describe("parseBackup", () => {
     expect(() => parseBackup("null")).toThrow(BackupError);
   });
 
-  it("drops notes it cannot trust and keeps a repeated id as a named copy", () => {
-    // the contract changed on 2026-12-05: an import no longer drops a note because the file lists its id
-    // twice, since that loses a note without saying which. It keeps the second one as a marked copy.
+  it("keeps every note, repairing an id or a title the file cannot use", () => {
+    // The contract changed on 2026-12-10. An import used to drop a note whose id was unusable or whose title
+    // was empty, and report a count: the note's text was lost and the person had to work out which one it
+    // was. An id and a title are the two things that can be rebuilt without touching a word of the note, so
+    // they are rebuilt and reported, and a repeated id is still kept as a marked copy.
     const parsed = parseBackup(JSON.stringify({
       app: "mindcraft",
       notes: [
@@ -119,14 +120,18 @@ describe("parseBackup", () => {
         { title: "no id" },
       ],
     }));
-    expect(parsed.notes.map((n) => n.title)).toEqual(["keep", "duplicate"]);
-    expect(parsed.notes.map((n) => n.id)).toEqual(["abcd1234", "abcd1234"]);
+    expect(parsed.notes.map((n) => n.title)).toEqual(["keep", "duplicate", "bad id", "no id"]);
+    expect(parsed.notes.map((n) => n.id).slice(0, 2), "a repeated id stays as the file wrote it, for the import to copy").toEqual(["abcd1234", "abcd1234"]);
+    expect(new Set(parsed.notes.map((n) => n.id)).size, "the other two got ids of their own").toBe(3);
     expect(parsed.keptDuplicates).toEqual([{ title: "duplicate" }]);
-    expect(parsed.noteSkips.map((x) => x.reason)).toEqual(["bad id", "bad id"]);
+    expect(parsed.noteSkips, "nothing was dropped").toEqual([]);
+    expect(parsed.repairs.ids).toBe(2);
   });
 
-  it("counts a broken file and keeps the good ones", () => {
-    const parsed = parseBackup(JSON.stringify({
+  it("refuses the whole file when one of its attachments cannot be read", () => {
+    // It used to count the bad ones and import the rest, so a note using one came in pointing at bytes that
+    // were never written. The file is now refused whole, and the device is not touched.
+    const text = JSON.stringify({
       app: "mindcraft",
       version: 2,
       notes: [{ id: "abcd1234", title: "keep" }],
@@ -136,20 +141,21 @@ describe("parseBackup", () => {
         { id: "nodatafile", name: "c.txt", type: "text/plain" },
         null,
       ],
-    }));
-    expect(parsed.files).toHaveLength(1);
-    expect(parsed.files[0].name).toBe("a.txt");
-    expect(parsed.skippedFiles).toBe(3);
+    });
+    expect(() => parseBackup(text)).toThrow(BackupError);
+    expect(() => parseBackup(text)).toThrow(/the attached file at position 2 has no usable id/);
   });
 
-  it("ignores files in a version 1 backup", () => {
-    const parsed = parseBackup(JSON.stringify({
+  it("refuses a version 1 file that carries attachments, rather than reading it as the oldest format", () => {
+    // Version 1 never carried files. A file that says it is version 1 and carries them has lost its format
+    // number or been edited, and reading it as version 1 is how its attachments used to disappear.
+    const text = JSON.stringify({
       app: "mindcraft",
+      version: 1,
       notes: [{ id: "abcd1234", title: "keep" }],
       files: [{ id: "goodfile1", data: "AAAA" }],
-    }));
-    expect(parsed.version).toBe(1);
-    expect(parsed.files).toEqual([]);
+    });
+    expect(() => parseBackup(text)).toThrow(/never carried attached files/);
   });
 });
 
@@ -207,7 +213,7 @@ describe("whose history an import may bring in", () => {
 });
 
 describe("what an import reads", () => {
-  for (const version of [1, 2, 3] as const) {
+  for (const version of [2, 3, 4] as const) {
     it(`keeps the files of a version ${version} backup`, () => {
       const text = JSON.stringify({
         app: "mindcraft",
@@ -216,12 +222,12 @@ describe("what an import reads", () => {
         notes: NOTES,
         folders: [],
         files: [{ id: "file0001", name: "notes.txt", type: "text/plain", data: "AQID" }],
-        ...(version === 3 ? { revisions: {} } : {}),
+        ...(version >= 3 ? { revisions: {} } : {}),
+        ...(version >= 4 ? { settings: DEFAULT_SETTINGS } : {}),
       });
       const parsed = parseBackup(text);
-      // version 1 never carried files, so a file listed there is not read: that is the documented shape
-      expect(parsed.files).toHaveLength(version === 1 ? 0 : 1);
-      if (version > 1) expect(parsed.files[0].id).toBe("file0001");
+      expect(parsed.files).toHaveLength(1);
+      expect(parsed.files[0].id).toBe("file0001");
     });
   }
 
@@ -242,25 +248,23 @@ describe("what an import reads", () => {
 });
 
 describe("what an import counts", () => {
-  it("counts the attachments a backup carries past the per-import limit", () => {
-    const files = Array.from({ length: 2001 }, (_, i) => ({ id: `file${String(i).padStart(4, "0")}`, name: "a.txt", type: "text/plain", data: "AQID" }));
+  it("refuses a backup carrying more attachments than one import takes, instead of taking some", () => {
+    const files = Array.from({ length: 2001 }, (_, i) => ({ id: `file${String(i).padStart(4, "0")}`, name: "a.txt", type: "text/plain", size: 3, data: "AQID" }));
     const text = JSON.stringify({ app: "mindcraft", version: 3, exported: "2026-12-05T00:00:00.000Z", notes: NOTES, folders: [], files, revisions: {} });
-    const parsed = parseBackup(text);
-    expect(parsed.files).toHaveLength(2000);
-    expect(parsed.skippedFiles).toBe(1);
+    expect(() => parseBackup(text)).toThrow(/one import takes at most 2,000/);
   });
 });
 
 describe("what an import reports about notes", () => {
-  it("says how many notes the file listed and why the rest were not taken", () => {
+  it("keeps every note the file lists and says which of them it had to repair", () => {
     const text = JSON.stringify({
       app: "mindcraft",
       version: 3,
       exported: "2026-12-05T00:00:00.000Z",
       notes: [
         { id: "aaaa1111", title: "kept", content: "" },
-        { id: "bad id!", title: "x" },
-        { id: "bbbb2222", title: "" },
+        { id: "bad id!", title: "x", content: "still here" },
+        { id: "bbbb2222", title: "", content: "titled from this line" },
       ],
       folders: [],
       files: [],
@@ -268,8 +272,11 @@ describe("what an import reports about notes", () => {
     });
     const parsed = parseBackup(text);
     expect(parsed.noteCount).toBe(3);
-    expect(parsed.notes).toHaveLength(1);
-    expect(parsed.noteSkips.map((s) => s.reason)).toEqual(["bad id", "empty title"]);
+    expect(parsed.notes).toHaveLength(3);
+    expect(parsed.notes.map((n) => n.content)).toEqual(["", "still here", "titled from this line"]);
+    expect(parsed.notes[2].title).toBe("titled from this line");
+    expect(parsed.noteSkips).toEqual([]);
+    expect(parsed.repairs).toMatchObject({ ids: 1, titles: 1 });
   });
 });
 
@@ -537,10 +544,10 @@ describe("a spaces file that is damaged", () => {
   const file = (spaces: unknown[], extra: Record<string, unknown> = {}) =>
     JSON.stringify({ app: "mindcraft", version: 5, exported: "2026-12-06", spaces, files: [], revisions: {}, ...extra });
 
-  it("reads a space once when the file lists its id twice, and says so", () => {
-    const parsed = parseSpacesBackup(file([spaceA, { ...spaceB, id: spaceA.id }]));
-    expect(parsed.spaces.map((space) => space.id)).toEqual([spaceA.id]);
-    expect(parsed.spaceProblems.join(" ")).toMatch(/repeats the id/);
+  it("refuses the file when it lists the same space twice, instead of reading one and dropping the other", () => {
+    // Reading one of the two left the other copy's notes out of the restore, which is a partial restore
+    // reported as a whole one.
+    expect(() => parseSpacesBackup(file([spaceA, { ...spaceB, id: spaceA.id }]))).toThrow(/lists the space .* twice/);
   });
 
   it("names a space the file left unnamed, and reports the repair", () => {
@@ -549,24 +556,17 @@ describe("a spaces file that is damaged", () => {
     expect(parsed.spaceProblems.join(" ")).toMatch(/no name/);
   });
 
-  it("skips a space with no list of notes, and reads the others", () => {
-    const parsed = parseSpacesBackup(file([{ ...spaceA, notes: "not a list" }, spaceB]));
-    expect(parsed.spaces.map((space) => space.id)).toEqual([spaceB.id]);
-    expect(parsed.spaceProblems.join(" ")).toMatch(/no list of notes/);
+  it("refuses a space with no list of notes, rather than reading the others and calling it a restore", () => {
+    expect(() => parseSpacesBackup(file([{ ...spaceA, notes: "not a list" }, spaceB]))).toThrow(/where its notes should be/);
   });
 
-  it("reads at most the cap, and counts the rest instead of dropping them silently", () => {
+  it("refuses a file with more spaces than one import takes, instead of taking some of them", () => {
     const many = Array.from({ length: MAX_BACKUP_SPACES + 3 }, (_, i) => ({ id: `space-${i}`, name: `Space ${i}`, created: i, notes: [], folders: [] }));
-    const parsed = parseSpacesBackup(file(many));
-    expect(parsed.spaces).toHaveLength(MAX_BACKUP_SPACES);
-    expect(parsed.spaceProblems.join(" ")).toMatch(/3 more spaces were in the file and not read/);
+    expect(() => parseSpacesBackup(file(many))).toThrow(/one import takes at most 200/);
   });
 
-  it("refuses a note it cannot hold, and keeps the rest of its space", () => {
+  it("refuses the whole file when it holds a note too large to keep", () => {
     const huge = mk({ id: "huge0001", title: "Huge", content: "x".repeat(NOTE_CONTENT_LIMIT + 1) });
-    const parsed = parseSpacesBackup(file([{ ...spaceA, notes: [spaceA.notes[0], huge] }]));
-    expect(parsed.spaces[0].notes.map((note) => note.id)).toEqual([spaceA.notes[0].id]);
-    expect(parsed.spaces[0].noteSkips.map((skip) => skip.reason)).toEqual(["content too large"]);
-    expect(parsed.spaces[0].noteCount).toBe(2);
+    expect(() => parseSpacesBackup(file([{ ...spaceA, notes: [spaceA.notes[0], huge] }]))).toThrow(/too large to keep/);
   });
 });

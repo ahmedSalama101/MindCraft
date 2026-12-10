@@ -4,7 +4,7 @@
  * the old copy. If any step fails the old keys stay where they are, so the next load can try again
  * and nothing is lost in between. A migration that cannot be verified is reported, never assumed.
  */
-import { Note, sanitizeFolders, sanitizeNotesWithReport } from "./notes";
+import { NOTE_LIMIT, type Note, type NoteRepairs, type NoteSkip, sanitizeFolders, sanitizeNotesWithReport } from "./notes";
 import { AI_KEY, DOCS, Workspace, WORKSPACE_KEY, deleteDoc, describeStorageError, readDoc, readRecord, deleteRecord, writeDoc } from "./store";
 import { type Settings, type SettingsProblem, SETTINGS_KEY, readSettings, validateSettings, writeSettings } from "./settings";
 
@@ -16,7 +16,14 @@ export type StorageLike = { getItem(key: string): string | null; removeItem(key:
 
 export type MigrationOutcome =
   | { status: "nothing-to-migrate" }
-  | { status: "migrated"; notes: Note[]; folders: string[] }
+  | {
+      status: "migrated";
+      notes: Note[];
+      folders: string[];
+      /** What the move could not take out of the old copy, in words the app can show. Present only when
+       *  something was left behind, which also means the old copy is still there. */
+      keptSource?: string;
+    }
   | { status: "already-migrated"; notes: Note[] | null; folders: string[] }
   | { status: "failed"; error: string; notes: Note[] | null; folders: string[] };
 
@@ -40,24 +47,59 @@ export function firstPresent(keys: string[], storage: StorageLike): { key: strin
   return { key: null, raw: null };
 }
 
-/** Turns the old JSON blob into notes and folders, or null when it is not readable. */
-export function parseLegacyWorkspace(raw: string | null): { notes: Note[]; folders: string[] } | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return null;
-    const data = parsed as { notes?: unknown; folders?: unknown };
-    if (!Array.isArray(data.notes)) return null;
-    // The legacy blob goes through the same repairing parse the load uses. It used to call the dropping
-    // parser, so a blank title, an unusable id or a repeated id was thrown away before the repairing load
-    // could ever see it, and this is the one-time upgrade of every existing install.
-    return {
-      notes: sanitizeNotesWithReport(data.notes, { repairBrokenRecords: true }).notes,
-      folders: sanitizeFolders(data.folders),
+/** What the old localStorage copy holds, and what could not be read out of it.
+ *
+ *  The records that could not be read matter as much as the ones that could: the migration is the one path
+ *  that deletes its own source, so a record it cannot read is a note nobody will see again unless the source
+ *  is kept. `parseLegacyWorkspace` is this, for a caller that only wants the notes. */
+export type LegacyWorkspace =
+  | { status: "absent" }
+  | { status: "unreadable"; error: string }
+  | {
+      status: "read";
+      notes: Note[];
+      folders: string[];
+      /** How many records the blob listed, and how many of them could not be read. */
+      total: number;
+      skipped: NoteSkip[];
+      repairs: NoteRepairs;
     };
+
+export function readLegacyWorkspace(raw: string | null): LegacyWorkspace {
+  if (!raw) return { status: "absent" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
   } catch {
-    return null;
+    return { status: "unreadable", error: "The notes saved in this browser are not readable, so they were left exactly as they are." };
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { status: "unreadable", error: "The notes saved in this browser are not readable, so they were left exactly as they are." };
+  }
+  const data = parsed as { notes?: unknown; folders?: unknown };
+  if (!Array.isArray(data.notes)) {
+    return { status: "unreadable", error: "The notes saved in this browser have no list of notes in them, so they were left exactly as they are." };
+  }
+  // The legacy blob goes through the same repairing parse the load uses. It used to call the dropping
+  // parser, so a blank title, an unusable id or a repeated id was thrown away before the repairing load
+  // could ever see it, and this is the one-time upgrade of every existing install.
+  const report = sanitizeNotesWithReport(data.notes, { repairBrokenRecords: true });
+  return {
+    status: "read",
+    notes: report.notes,
+    folders: sanitizeFolders(data.folders),
+    total: report.total,
+    skipped: report.skips,
+    repairs: report.repairs,
+  };
+}
+
+/** Turns the old JSON blob into notes and folders, or null when it is not readable. A blob that is only
+ *  partly readable still comes back with the notes that read: the caller decides what to do about the rest,
+ *  and `readLegacyWorkspace` is what tells it there is a rest. */
+export function parseLegacyWorkspace(raw: string | null): { notes: Note[]; folders: string[] } | null {
+  const read = readLegacyWorkspace(raw);
+  return read.status === "read" ? { notes: read.notes, folders: read.folders } : null;
 }
 
 /** Deep equality on the fields the app stores, used to prove the write landed. */
@@ -101,10 +143,25 @@ export async function migrateLocalStorage(storage: StorageLike = browserStorage(
 
   if (!legacy.raw && !legacyAi.raw) return { status: "nothing-to-migrate" };
 
-  const parsed = parseLegacyWorkspace(legacy.raw);
-  if (legacy.raw && !parsed) {
-    return { status: "failed", error: "The notes saved in this browser could not be read, so they were left untouched.", notes: null, folders: [] };
+  const read = readLegacyWorkspace(legacy.raw);
+  if (read.status === "unreadable") {
+    return { status: "failed", error: read.error, notes: null, folders: [] };
   }
+  // A blob whose records are all unreadable is not an empty notebook. Writing the empty one and deleting
+  // the source is how the only copy of a notebook goes, so this refuses and leaves the old copy alone.
+  if (read.status === "read" && read.total > 0 && read.notes.length === 0) {
+    return {
+      status: "failed",
+      error: "The notes saved in this browser could not be read, so they were left exactly as they are and nothing was written over them.",
+      notes: null,
+      folders: [],
+    };
+  }
+  const parsed = read.status === "read" ? { notes: read.notes, folders: read.folders } : null;
+  // Records that could not be read keep the old copy where it is: this is the one path that deletes its own
+  // source, and a record it could not take is a note that would otherwise be gone for good.
+  const leftBehind = read.status === "read" ? read.skipped : [];
+  const repairs = read.status === "read" ? read.repairs : { beyondLimit: 0, ids: 0, titles: 0, duplicates: 0 };
 
   if (parsed) {
     const workspace: Workspace = { notes: parsed.notes, folders: parsed.folders };
@@ -140,13 +197,29 @@ export async function migrateLocalStorage(storage: StorageLike = browserStorage(
     }
   }
 
-  // Everything is verified in IndexedDB now, so the old copies can go.
-  if (parsed) remove(NOTES_KEYS, storage);
+  // Everything is verified in IndexedDB now, so the old copies can go - every record of them. A blob with a
+  // record that could not be read keeps its old copy: the note is not in the notebook that was written, and
+  // deleting the only other copy would make that permanent.
+  if (parsed && leftBehind.length === 0) remove(NOTES_KEYS, storage);
   if (aiMoved) remove(AI_LOCAL_KEYS, storage);
 
-  return parsed
-    ? { status: "migrated", notes: parsed.notes, folders: parsed.folders }
-    : { status: "nothing-to-migrate" };
+  if (!parsed) return { status: "nothing-to-migrate" };
+  const kept = leftBehind.length
+    ? `${leftBehind.length} of the ${read.status === "read" ? read.total : leftBehind.length} records in this browser's saved notes could not be read, so the old copy has been left where it is instead of being deleted.`
+    : repairs.ids || repairs.titles || repairs.duplicates || repairs.beyondLimit
+      ? `Kept every saved note, and repaired ${[
+          repairs.beyondLimit ? `${repairs.beyondLimit} past the ${NOTE_LIMIT}-note limit` : "",
+          repairs.ids ? `${repairs.ids} with an unusable id` : "",
+          repairs.titles ? `${repairs.titles} with no title` : "",
+          repairs.duplicates ? `${repairs.duplicates} sharing an id with another note` : "",
+        ].filter(Boolean).join(", ")}.`
+      : undefined;
+  return {
+    status: "migrated",
+    notes: parsed.notes,
+    folders: parsed.folders,
+    ...(kept ? { keptSource: kept } : {}),
+  };
 }
 
 /** Used by "Erase all data": clears the migrated documents and any old keys still lying around. */
