@@ -17,6 +17,7 @@ import type { Heading } from "@/lib/headings";
 import { PROPERTY_TYPES, fieldsOf, type Field, type PropertyType } from "@/lib/properties";
 import { frontmatterGaps } from "@/lib/frontmatter";
 import { isColourKey } from "@/lib/note-colour";
+import { basicProperties } from "@/lib/property-basics";
 
 export type PanelTab = "properties" | "outline";
 
@@ -31,6 +32,8 @@ export type Props = {
   onRemoveField: (key: string) => void;
   /** A type the person picked for this name, remembered by the app rather than written into the note. */
   types: Readonly<Record<string, PropertyType>>;
+  /** The stamps the app keeps for this note, shown above his own properties and edited like them. */
+  basics?: { created: number; updated: number };
   onType: (key: string, type: PropertyType) => void;
   /** Jump to a heading. `occurrence` says which of the headings that read alike this row is, so two sections
    *  with the same name are two places rather than one. */
@@ -143,10 +146,17 @@ function TypeMenu({ field, onType }: { field: Field; onType: (type: PropertyType
   );
 }
 
-export default function PropertiesPanel({ content, headings, tab, onTab, onClose, onSetField, onRemoveField, types, onType, onJump, currentOffset }: Props) {
+export default function PropertiesPanel({ content, headings, tab, onTab, onClose, onSetField, onRemoveField, types, onType, onJump, currentOffset, basics }: Props) {
   // The colour is a palette on the row and on the note's tab, not a value to type here, so it is left out of
   // the panel even though it lives in the same block.
-  const fields = fieldsOf(content, types).filter((f) => !isColourKey(f.key));
+  const own = fieldsOf(content, types).filter((f) => !isColourKey(f.key));
+  // The stamps the app keeps itself, first and filled in from the note record rather than from its text. They
+  // are rows like any other and he can edit them; the moment he does, the value is written into the note's
+  // frontmatter and from then on the note's own value is the one shown (see lib/property-basics.ts).
+  const app: Field[] = basics
+    ? basicProperties(basics, own.map((f) => f.key)).map((p) => ({ key: p.key, type: "text" as PropertyType, values: p.values, origin: "app" as const }))
+    : [];
+  const fields: Field[] = [...app, ...own];
   // What the block holds that no row here can show. A person who wrote a property and cannot see it is told
   // which of the two things happened - a line this panel does not model, or a block that never closes - in
   // words, because an empty panel next to a note that visibly starts with `---` reads as the app losing data.
@@ -205,8 +215,18 @@ export default function PropertiesPanel({ content, headings, tab, onTab, onClose
             <div key={`${field.key} ${i}`} role="listitem" className={ROW}>
               <span className={NAME} title={field.key} dir="auto">{field.key}</span>
               <ValueEditor key={`${field.key} ${field.values.join("\u0000")}`} field={field} onCommit={(values) => onSetField({ ...field, values })} />
-              <TypeMenu field={field} onType={(type) => onType(field.key, type)} />
-              <button onClick={() => onRemoveField(field.key)} aria-label={`Remove ${field.key}`} className={ICONBTN}>✕</button>
+              {field.origin === "app" ? (
+                // A stamp the app keeps has no type to pick yet: it is not in the note. Editing it writes it
+                // there, and from then on it is an ordinary row with a type and a remove button.
+                <span className={`${ICONBTN} invisible`} aria-hidden>✕</span>
+              ) : (
+                <TypeMenu field={field} onType={(type) => onType(field.key, type)} />
+              )}
+              {field.origin === "app" ? (
+                <span className={`${ICONBTN} invisible`} aria-hidden>✕</span>
+              ) : (
+                <button onClick={() => onRemoveField(field.key)} aria-label={`Remove ${field.key}`} className={ICONBTN}>✕</button>
+              )}
             </div>
           ))}
           <div className={`${ROW} pt-2`}>

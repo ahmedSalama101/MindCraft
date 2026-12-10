@@ -391,3 +391,25 @@ describe("a note's properties block", () => {
     expect(renderMarkdown("---\ncolor: 68\n---\n\nbody", [])).not.toContain("property");
   });
 });
+
+describe("the properties bar shows the basics and what he wrote", () => {
+  const basics = { created: new Date(2026, 11, 11, 0, 9).getTime(), updated: new Date(2026, 11, 12, 18, 30).getTime() };
+  const keysOf = (html: string) => [...html.matchAll(/class="property-key">([^<]+)</g)].map((m) => m[1]);
+
+  it("draws when it was created and last edited above his own properties", () => {
+    const html = renderMarkdown("---\ntags: [work]\n---\nBody text", [], { basics });
+    expect(keysOf(html)).toEqual(["created", "updated", "tags"]);
+    expect(html).toContain("11 Dec 2026 00:09");
+  });
+
+  it("still draws no row for the colour, and shows his value where he wrote one", () => {
+    const html = renderMarkdown("---\ncolor: 68\ncreated: the day I started\n---\nBody", [], { basics });
+    expect(keysOf(html)).toEqual(["updated", "created"]);
+    expect(html).toContain("the day I started");
+  });
+
+  it("draws no stamp rows where there is no note behind the text", () => {
+    const html = renderMarkdown("---\ntags: [work]\n---\nBody", []);
+    expect(keysOf(html)).toEqual(["tags"]);
+  });
+});

@@ -34,6 +34,9 @@ export type Field = {
   type: PropertyType;
   /** What the value is made of. One entry for a scalar, many for a list, none for an empty value. */
   values: string[];
+  /** Set only on a row the app fills in itself (created, last edited, creator): the value is not in the note
+   *  yet, so there is nothing to remove and no type to pick until he edits one and it becomes a real row. */
+  origin?: "app";
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

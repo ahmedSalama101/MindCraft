@@ -411,10 +411,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       mode === "read"
         ? chunks
             .slice(0, shownCount)
-            .map((c, i) => renderMarkdown(c, notes, { charOffset: removed + chunkStarts[i], tasks: "live" }))
+            // The first chunk is the one that holds the note's frontmatter, so it is the only one that can
+            // carry the stamps the app fills in; the rest are body text and get none.
+            .map((c, i) => renderMarkdown(c, notes, { charOffset: removed + chunkStarts[i], tasks: "live", basics: i === 0 ? { created: note.created, updated: note.updated } : undefined }))
             .join("")
         : "",
-    [mode, chunks, chunkStarts, removed, shownCount, notes],
+    [mode, chunks, chunkStarts, removed, shownCount, notes, note.created, note.updated],
   );
 
   // The split, kept across keystrokes rather than recomputed: `restep` re-lexes only when a boundary can
@@ -1411,6 +1413,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           <div className="motion-pop absolute inset-x-0 top-0 shadow-[var(--shadow-island)]">
             <PropertiesPanel
               content={note.content}
+              basics={{ created: note.created, updated: note.updated }}
               headings={headings.from === note.content ? headings.rows : NO_HEADINGS}
               tab={panel}
               onTab={setPanel}
