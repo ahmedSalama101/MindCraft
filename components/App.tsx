@@ -1803,6 +1803,17 @@ export default function App() {
       {displayResults.length === 0 && (
         <div className="p-4">
           <p className="text-sm text-dim">Nothing matches &ldquo;{q}&rdquo;.</p>
+          {/* When search by meaning is off or has no index, a word search is the only thing that ran, and the
+              honest thing to say is that a note saying this in other words would not be found. The offer is
+              the way there, not a promise that it will find something. */}
+          {!semantic.lookup && (
+            <>
+              <p className="mt-2 text-xs text-dim">Word search only. A note that says the same thing in other words would not be found.</p>
+              <button onClick={() => { setAiSetup(true); setTab("ai"); }} className="mt-2 rounded-lg border border-line px-2.5 py-1.5 text-xs text-dim active:bg-line">
+                Search by meaning
+              </button>
+            </>
+          )}
           <button onClick={() => setPalette(true)} className="mt-2 rounded-lg border border-line px-2.5 py-1.5 text-xs text-dim active:bg-line">
             Search everything, or run a command
           </button>
