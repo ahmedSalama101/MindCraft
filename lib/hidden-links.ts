@@ -9,7 +9,9 @@
  *  score. A link is a suggestion, so the modal that opens on one can show the evidence rather than a story
  *  about the evidence.
  */
+import { indexableText } from "./index-text";
 import { isDeleted, type Note } from "./notes";
+import { related } from "./retrieval";
 import { isCurrent, vectorNorm } from "./semantic";
 import type { SemanticSnapshot } from "./semantic-store";
 
@@ -138,6 +140,32 @@ export function hiddenPairs(snapshot: SemanticSnapshot, notes: Note[], options: 
     pairs.push({ a, b, score, aPassage, bPassage });
   }
   return pairs;
+}
+
+/** The passage a link pointed at, as the modal shows it: the note's own words, with the runs of whitespace
+ *  the mask leaves behind collapsed, and the note's title when the passage is the whole note. */
+function passageText(note: Note, passage: LinkPassage): string {
+  const text = indexableText(note.content);
+  const body = passage.end > passage.start ? text.slice(passage.start, passage.end) : note.title;
+  return body.replace(/\s+/g, " ").trim();
+}
+
+export type LinkEvidence = {
+  /** The words the two texts share, strongest first, from the lexical pass this app already has. Empty
+   *  when the connection is one only the vectors can see - which is the case the feature exists for. */
+  shared: string[];
+  aText: string;
+  bText: string;
+};
+
+/** What the modal shows for one pair. The shared words come from lib/retrieval.ts rather than from a second
+ *  implementation, so the modal can never claim a sameness the text does not support. */
+export function evidenceFor(pair: HiddenPair, notes: Note[]): LinkEvidence {
+  const a = notes.find((note) => note.id === pair.a);
+  const b = notes.find((note) => note.id === pair.b);
+  if (!a || !b) return { shared: [], aText: "", bText: "" };
+  const lexical = related(notes, a, notes.length).find((row) => row.note.id === b.id);
+  return { shared: lexical?.shared ?? [], aText: passageText(a, pair.aPassage), bText: passageText(b, pair.bPassage) };
 }
 
 /** The pair's key, for the graph to match a click back to the link it drew. */

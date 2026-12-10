@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hiddenPairs, pairKey, poolNoteVectors, readyNotes } from "./hidden-links";
+import { evidenceFor, hiddenPairs, pairKey, poolNoteVectors, readyNotes } from "./hidden-links";
 import { signatureOf } from "./semantic";
 import type { Note } from "./notes";
 import type { SemanticSnapshot } from "./semantic-store";
@@ -99,5 +99,30 @@ describe("hidden links", () => {
     const a = note("a", "x");
     const b = note("b", "y");
     expect(hiddenPairs({ meta: null, notes: new Map() }, [a, b])).toEqual([]);
+  });
+});
+
+describe("what the modal shows", () => {
+  it("names the words two texts share, and shows the passages the link pointed at", () => {
+    const a = note("a", "sourdough starter feeding schedule for the week");
+    const b = note("b", "sourdough starter feeding schedule notes");
+    const rows = [row(a, [EAST], [["Starter"]]), row(b, [EAST], [["Starter"]])];
+    const [pair] = hiddenPairs(snapshot(rows), [a, b], { min: 0.7 });
+    const evidence = evidenceFor(pair, [a, b]);
+    expect(evidence.shared.length).toBeGreaterThan(0);
+    expect(evidence.shared).toContain("sourdough");
+    expect(evidence.aText).toBe("sourdough starter feeding schedule for the week");
+    expect(evidence.bText).toBe("sourdough starter feeding schedule notes");
+  });
+
+  it("says nothing it cannot show when the two texts share no words at all", () => {
+    const a = note("a", "flour water salt");
+    const b = note("b", "registers and opcodes");
+    const rows = [row(a, [EAST]), row(b, [EAST])];
+    const [pair] = hiddenPairs(snapshot(rows), [a, b], { min: 0.7 });
+    const evidence = evidenceFor(pair, [a, b]);
+    expect(evidence.shared).toEqual([]);
+    expect(evidence.aText).toBe("flour water salt");
+    expect(evidence.bText).toBe("registers and opcodes");
   });
 });
