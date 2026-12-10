@@ -70,7 +70,9 @@ export type ReviewPlan = {
   to: number;
   /** The notes that were sent, in the order they were sent. */
   sources: ReviewSource[];
-  /** The tasks read out of the week's notes, open ones only, deduplicated by their words. */
+  /** The tasks read out of the week's notes, open ones only, deduplicated within a note so the same box
+   *  listed twice in one note appears once. The same words in two different notes stay two tasks: they came
+   *  from two places, and the review says which note each one came from. */
   tasks: ReviewTask[];
   /** Notes touched this week that were not sent, because the caps above were reached. */
   skipped: number;

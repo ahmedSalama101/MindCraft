@@ -113,3 +113,29 @@ test("a merge is proposed, and nothing is created until that pair is approved", 
   await answerConfirm(page, "Cancel");
   expect(await storedNote(page, "Launch plan one")()).toBe(true);
 });
+
+test("a translation is offered as a second text, and the note it came from keeps its own words", async ({ page }) => {
+  const ARABIC = "# ملاحظات المشروع\n\nالاجتماع يوم الأحد في الساعة العاشرة، وسنراجع الميزانية.";
+  const ENGLISH = "# Project notes\n\nThe meeting is on Sunday at ten, and we will review the budget.";
+  await withAI(page);
+  await replyWith(page, ENGLISH);
+  await seedNote(page, "ملاحظات المشروع", ARABIC);
+
+  await noteRow(page, "ملاحظات المشروع").click();
+  await goToSection(page, "ai");
+  await page.getByRole("button", { name: "Setup", exact: true }).click();
+  await switchFor(page, "Translate a note").click();
+  await page.getByRole("button", { name: "Note tools", exact: true }).click();
+
+  // The direction is read from the note, so the one button says which way it goes.
+  await page.getByRole("button", { name: "Translate to English" }).click();
+  await expect(page.getByText("The meeting is on Sunday at ten")).toBeVisible();
+
+  await page.getByRole("button", { name: "Save as new note" }).click();
+  await expect(noteRow(page, "Project notes")).toBeVisible();
+  await expect.poll(storedNote(page, "Project notes")).toBe(true);
+
+  // The original is not rewritten: a translation is a second text, not a correction of the first.
+  const original = (await readWorkspace(page)).notes.find((note) => note.title === "ملاحظات المشروع");
+  expect(original?.content).toContain("الاجتماع يوم الأحد في الساعة العاشرة");
+});

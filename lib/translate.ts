@@ -65,6 +65,17 @@ export function targetFor(note: Note): Lang | null {
   return dominant ? (dominant === "ar" ? "en" : "ar") : null;
 }
 
+/** Why this note cannot be translated in one request, or null when it can.
+ *
+ *  A note past the cap is refused rather than translated in part: half a translation reads like a whole one,
+ *  and the person would have no way to see which half they got. The request itself still slices as a last
+ *  resort, because a caller that skipped this check must not be able to upload a whole notebook. */
+export function translationRefusal(note: Note): string | null {
+  const chars = indexableText(note.content).trim().length;
+  if (chars <= TRANSLATE_LIMITS.maxChars) return null;
+  return `This note is ${chars.toLocaleString()} characters. A translation carries at most ${TRANSLATE_LIMITS.maxChars.toLocaleString()}, so it is not translated in part. Split it and translate the pieces.`;
+}
+
 /** The one message a translation request carries. */
 export function translationRequest(note: Note, target: Lang): string {
   const title = note.title.replace(/\s+/g, " ").trim().slice(0, TRANSLATE_LIMITS.maxTitleChars);

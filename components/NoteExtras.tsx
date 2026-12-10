@@ -7,7 +7,7 @@ import { seenOf, type AssistSeen } from "@/lib/assist";
 import { renderMarkdown } from "@/lib/markdown";
 import type { Note } from "@/lib/notes";
 import { noteTags, tagsIn } from "@/lib/tags";
-import { LANGUAGE_LABEL, targetFor, translationRequest, translationSystem } from "@/lib/translate";
+import { LANGUAGE_LABEL, targetFor, translationRefusal, translationRequest, translationSystem } from "@/lib/translate";
 import { titleOf } from "@/lib/duplicates";
 
 type Base = {
@@ -128,6 +128,8 @@ export function TranslateNote({ note, notes, cfg, onSetup, createNote, onNotice 
   };
 
   if (!target) return <p className="text-xs text-dim">This note has no text to translate.</p>;
+  const refusal = translationRefusal(note);
+  if (refusal) return <p className="text-xs text-dim">{refusal}</p>;
   if (!keyed) return <p className="text-xs text-dim">Translation needs an API key. <button className="text-accent" onClick={onSetup}>Open AI settings</button></p>;
 
   return (

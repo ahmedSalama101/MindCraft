@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Note } from "./notes";
-import { TRANSLATE_LIMITS, scriptOf, targetFor, translationRequest, translationSystem } from "./translate";
+import { TRANSLATE_LIMITS, scriptOf, targetFor, translationRefusal, translationRequest, translationSystem } from "./translate";
 
 const mk = (over: Partial<Note>): Note => ({ id: "a1", title: "A note", folder: "", content: "", created: 0, updated: 0, ...over });
 
@@ -50,5 +50,19 @@ describe("the request a translation carries", () => {
     const system = translationSystem("ar");
     for (const keep of ["code blocks", "[[wiki links]]", "#tags", "URLs"]) expect(system).toContain(keep);
     expect(system).toContain("Arabic");
+  });
+});
+
+describe("a note too long to translate", () => {
+  it("is refused with a number rather than translated in part", () => {
+    const long = mk({ content: "x".repeat(14000) });
+    const refusal = translationRefusal(long);
+    expect(refusal).toContain("14,000");
+    expect(refusal).toContain("12,000");
+    expect(refusal).toContain("not translated in part");
+  });
+
+  it("says nothing about a note that fits", () => {
+    expect(translationRefusal(mk({ content: "الاجتماع يوم الأحد في الساعة العاشرة." }))).toBeNull();
   });
 });
