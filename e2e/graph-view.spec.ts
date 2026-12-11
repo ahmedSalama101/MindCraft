@@ -57,6 +57,9 @@ test("a zoom on an empty corner keeps the notes on the canvas", async ({ page })
   await openApp(page);
   await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the first-run notes");
   await goToSection(page, "Graph");
+  // The graph tab answers at once and the canvas arrives a frame later (GraphWhenReady), so wait for the
+  // canvas itself rather than for a number of milliseconds.
+  await page.waitForSelector("canvas", { timeout: 20_000 });
   await page.waitForTimeout(3500);
 
   const before = await measure(page);
