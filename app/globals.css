@@ -658,3 +658,11 @@ html[data-motion="on"] .motion-menu[data-state="open"] { opacity: 1; transform: 
 @media (min-width: 768px) {
   :root { --island-clearance: calc(var(--ctl-2) * 2 + var(--island-h)); }
 }
+
+/* The chip cloud: a capped, scrollable area whose bottom edge fades, so "there is more below" is visible
+   on a phone without a scrollbar nobody can see. The mask sits on the scroller, so it does not scroll away
+   with the chips, and overscroll-contain (on the element) keeps a swipe here from dragging the tree. */
+.tag-cloud {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
+}
