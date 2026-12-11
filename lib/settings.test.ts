@@ -321,3 +321,37 @@ describe("stored shortcuts that parse but are not allowed", () => {
     expect(problemFields(problems)).toEqual(["hotkeys.panel.close"]);
   });
 });
+
+describe("the graph's own numbers", () => {
+  it("gives a record written before they existed the defaults, and says nothing about it", () => {
+    // Version 5 is a record from before this section existed. It is not a fault: the graph it had is the
+    // graph these defaults describe.
+    const { settings, problems } = validateSettings({ schemaVersion: 5, theme: "dark", accentHue: 227.3 });
+    expect(settings.graph).toEqual(DEFAULT_SETTINGS.graph);
+    expect(problems).toEqual([]);
+  });
+
+  it("keeps a set of forces and two drawing choices through a round trip", () => {
+    const { settings, problems } = validateSettings({ graph: { forces: { repel: 2600, link: 120, centre: 0.011 }, arrows: true, labelZoom: 60 } });
+    expect(settings.graph.forces).toEqual({ repel: 2600, link: 120, centre: 0.011 });
+    expect(settings.graph.arrows).toBe(true);
+    expect(settings.graph.labelZoom).toBe(60);
+    expect(problems).toEqual([]);
+  });
+
+  it("pulls a force back to the nearest number the layout is usable at, and says which one", () => {
+    // A repel of zero is every node on top of every other, so it becomes the softest repulsion the graph
+    // will draw; a link of 900 is a picture that never closes, so it becomes the longest link allowed. The
+    // number he typed is not obeyed and it is not silently thrown away either: the record says what it did.
+    const { settings, problems } = validateSettings({ graph: { forces: { repel: 0, link: 900, centre: 0.5 } } });
+    expect(settings.graph.forces).toEqual({ repel: 400, link: 200, centre: 0.02 });
+    expect(problemFields(problems).sort()).toEqual(["graph.forces.centre", "graph.forces.link", "graph.forces.repel"]);
+  });
+
+  it("treats a graph section that is not an object as absent, and keeps the rest of the record", () => {
+    const { settings, problems } = validateSettings({ theme: "light", graph: "amber" });
+    expect(settings.graph).toEqual(DEFAULT_SETTINGS.graph);
+    expect(settings.theme).toBe("light");
+    expect(problemFields(problems)).toEqual(["graph"]);
+  });
+});

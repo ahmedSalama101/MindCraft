@@ -21,8 +21,10 @@ export const SETTINGS_KEY = "prefs";
  *  the backup. Version 5 adds `currentSpaceId` (ADR-0024): the space the device had open. It is a
  *  preference about this device's use, not about a notebook, so it lives here with the theme rather than in
  *  a space. A version 4 record reads as one with no space chosen, which resolves to the first live space.
+ *  Version 6 adds `graph`: the three layout numbers worth tuning by hand and two drawing choices. A version
+ *  5 record reads as one that never changed them, which is exactly the graph it had.
  */
-export const SETTINGS_SCHEMA_VERSION = 5;
+export const SETTINGS_SCHEMA_VERSION = 6;
 /** The synchronous mirror the boot script reads. Only the paint-critical values go in it. */
 export const MIRROR_KEY = "mindcraft:prefs";
 
@@ -69,6 +71,19 @@ export type Settings = {
     graphLabels: boolean;
     suggestions: boolean;
   };
+  /** The graph's own numbers. They live here for the same reason the folder colours do: settings travel in
+   *  the backup, so the picture he tuned is the picture he gets back after an import. */
+  graph: {
+    /** How hard nodes push each other apart, how far a link holds them, and how hard the whole picture pulls
+     *  toward the middle. Three sliders, because those are the three that change what the picture is; the
+     *  rest stay constants rather than a settings screen nobody reads. */
+    forces: { repel: number; link: number; centre: number };
+    /** An arrowhead on each link, for reading direction where a note links to another. */
+    arrows: boolean;
+    /** The zoom percentage below which labels stop being drawn: at 45 a small graph labels everything and a
+     *  large one only its hubs. */
+    labelZoom: number;
+  };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -95,6 +110,11 @@ export const DEFAULT_SETTINGS: Settings = {
   features: {
     graphLabels: true,
     suggestions: true,
+  },
+  graph: {
+    forces: { repel: 1800, link: 90, centre: 0.004 },
+    arrows: false,
+    labelZoom: 45,
   },
 };
 
@@ -210,10 +230,10 @@ export function validateSettings(raw: unknown): ValidatedSettings {
   const defaults = DEFAULT_SETTINGS;
   if (!isObject(raw)) {
     if (raw !== undefined && raw !== null) problems.push({ field: "settings", message: "was not a settings record, so the defaults are being used" });
-    return { settings: { ...defaults, hotkeys: {}, folderHues: {}, editor: { ...defaults.editor }, features: { ...defaults.features } }, problems };
+    return { settings: { ...defaults, hotkeys: {}, folderHues: {}, editor: { ...defaults.editor }, features: { ...defaults.features }, graph: { ...defaults.graph, forces: { ...defaults.graph.forces } } }, problems };
   }
 
-  const known = new Set(["schemaVersion", "rev", "currentSpaceId", "theme", "accentHue", "uiFontSize", "editorFontSize", "lineWidth", "mono", "hotkeys", "folderHues", "editor", "features"]);
+  const known = new Set(["schemaVersion", "rev", "currentSpaceId", "theme", "accentHue", "uiFontSize", "editorFontSize", "lineWidth", "mono", "hotkeys", "folderHues", "editor", "features", "graph"]);
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) problems.push({ field: key, message: "is not a preference this version knows, so it was dropped" });
   }
@@ -234,6 +254,13 @@ export function validateSettings(raw: unknown): ValidatedSettings {
       }
     }
   }
+
+  // The graph's numbers. Each one is clamped to a range the layout stays usable inside, and a number outside
+  // it is repaired rather than obeyed: a repel of zero is a picture with every node on top of every other.
+  const graphRaw = isObject(raw.graph) ? raw.graph : {};
+  if (raw.graph !== undefined && !isObject(raw.graph)) problems.push({ field: "graph", message: "was not a set of graph settings, so the defaults are being used" });
+  const forcesRaw = isObject(graphRaw.forces) ? graphRaw.forces : {};
+  if (graphRaw.forces !== undefined && !isObject(graphRaw.forces)) problems.push({ field: "graph.forces", message: "was not a set of forces, so the defaults are being used" });
 
   const editorRaw = isObject(raw.editor) ? raw.editor : {};
   if (raw.editor !== undefined && !isObject(raw.editor)) problems.push({ field: "editor", message: "was not a set of editor defaults, so the defaults are being used" });
@@ -314,6 +341,15 @@ export function validateSettings(raw: unknown): ValidatedSettings {
       features: {
         graphLabels: boolean(featuresRaw.graphLabels, "features.graphLabels", defaults.features.graphLabels, problems),
         suggestions: boolean(featuresRaw.suggestions, "features.suggestions", defaults.features.suggestions, problems),
+      },
+      graph: {
+        forces: {
+          repel: number(forcesRaw.repel, "graph.forces.repel", defaults.graph.forces.repel, 400, 6000, problems),
+          link: number(forcesRaw.link, "graph.forces.link", defaults.graph.forces.link, 40, 200, problems),
+          centre: number(forcesRaw.centre, "graph.forces.centre", defaults.graph.forces.centre, 0, 0.02, problems, (v) => Math.round(v * 10000) / 10000),
+        },
+        arrows: boolean(graphRaw.arrows, "graph.arrows", defaults.graph.arrows, problems),
+        labelZoom: number(graphRaw.labelZoom, "graph.labelZoom", defaults.graph.labelZoom, 20, 100, problems),
       },
     },
     problems,

@@ -1085,12 +1085,21 @@ export default function App() {
   const [orphans, setOrphans] = useState(false);
   /** How many links out from the open note the graph shows. 0 is the whole notebook. */
   const [gDepth, setGDepth] = useState(0);
+  /** Whether the graph's own settings are showing. Closed by default: the picture is the screen. */
+  const [gSettings, setGSettings] = useState(false);
 
   /** Only the graph tab draws this, and building it scans every note's content, so it is computed only
    *  while the graph is on screen: typing happens on the notes tab, where this now costs nothing. It
    *  still recomputes on every input that can change the graph, because `tab` is a dependency: leaving
    *  the tab and coming back is a recompute, never a stale list. The empty value is a module constant
    *  so the gated result has a stable identity. */
+  /** The layout numbers the graph sliders set. Memoised on the three values, not on the whole record: a
+   *  change to any other preference must not rebuild the graph. */
+  const graphOptions = useMemo(
+    () => ({ repulsion: prefs.graph.forces.repel, springLength: prefs.graph.forces.link, centrePull: prefs.graph.forces.centre }),
+    [prefs.graph.forces.repel, prefs.graph.forces.link, prefs.graph.forces.centre],
+  );
+
   const graphNotes = useMemo(() => {
     if (tab !== "graph") return NO_NOTES;
     const linked = new Set<string>();
@@ -1125,6 +1134,20 @@ export default function App() {
       setPrefs(written);
     } catch (err) {
       setToast(err instanceof SettingsConflict ? err.message : `That colour could not be saved. ${describeStorageError(err)}`);
+    }
+  };
+
+  /** The graph's numbers, from its settings panel. The slider paints immediately and the record is written
+   *  when the finger comes up: a slider that waits for a transaction stutters, and a slider that never
+   *  writes forgets. */
+  const setGraph = (next: Settings["graph"]) => setPrefs({ ...prefs, graph: next });
+  const commitGraph = async () => {
+    const graph = prefs.graph;
+    try {
+      const written = await patchSettings(() => ({ graph }));
+      setPrefs(written);
+    } catch (err) {
+      setToast(err instanceof SettingsConflict ? err.message : `Those graph settings could not be saved. ${describeStorageError(err)}`);
     }
   };
 
@@ -2268,7 +2291,55 @@ export default function App() {
                 />
                 <span className="w-7 text-center tabular-nums text-ink">{gDepth === 0 ? "All" : gDepth}</span>
               </label>
+              <button onClick={() => setGSettings((v) => !v)} aria-expanded={gSettings} className={`h-[var(--ctl-2)] rounded-lg border border-line px-[var(--gap-3)] ${gSettings ? "bg-line text-accent" : "bg-panel text-dim"}`}>Display</button>
             </div>
+            {gSettings && (
+              <div dir="auto" className="mx-[var(--gap-4)] mb-[var(--gap-2)] grid gap-[var(--gap-2)] rounded-xl border border-line bg-panel p-[var(--gap-3)] text-sm">
+                {([
+                  ["Repel", "repel", 400, 6000, 100],
+                  ["Link distance", "link", 40, 200, 5],
+                  ["Centre pull", "centre", 0, 0.02, 0.001],
+                ] as const).map(([label, key, min, max, step]) => (
+                  <label key={key} className="flex items-center gap-[var(--gap-2)]">
+                    <span className="w-24 shrink-0 text-dim">{label}</span>
+                    <input
+                      type="range"
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={prefs.graph.forces[key]}
+                      onChange={(e) => setGraph({ ...prefs.graph, forces: { ...prefs.graph.forces, [key]: Number(e.target.value) } })}
+                      onPointerUp={() => void commitGraph()}
+                      onKeyUp={() => void commitGraph()}
+                      aria-label={label}
+                      className="min-w-0 flex-1"
+                    />
+                    <span className="w-12 shrink-0 text-end tabular-nums text-ink">{prefs.graph.forces[key]}</span>
+                  </label>
+                ))}
+                <label className="flex items-center gap-[var(--gap-2)]">
+                  <input type="checkbox" checked={prefs.graph.arrows} onChange={(e) => { setGraph({ ...prefs.graph, arrows: e.target.checked }); void commitGraph(); }} />
+                  <span>Arrows on links</span>
+                </label>
+                <label className="flex items-center gap-[var(--gap-2)]">
+                  <span className="w-24 shrink-0 text-dim">Labels below</span>
+                  <input
+                    type="range"
+                    min={20}
+                    max={100}
+                    step={5}
+                    value={prefs.graph.labelZoom}
+                    onChange={(e) => setGraph({ ...prefs.graph, labelZoom: Number(e.target.value) })}
+                    onPointerUp={() => void commitGraph()}
+                    onKeyUp={() => void commitGraph()}
+                    aria-label="Labels below zoom"
+                    className="min-w-0 flex-1"
+                  />
+                  <span className="w-12 shrink-0 text-end tabular-nums text-ink">{prefs.graph.labelZoom}%</span>
+                </label>
+                <p className="text-xs text-dim">Labels stop being drawn when the picture is zoomed out past that percentage, once the graph is large enough to be a hairball. The forces take effect the next time the layout moves: tap Fit or drag a note.</p>
+              </div>
+            )}
             {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
             <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
             {hiddenOn && hidden.reason && (
@@ -2283,6 +2354,9 @@ export default function App() {
                 folderHues={prefs.folderHues}
                 hiddenEdges={hidden.pairs}
                 onHiddenEdge={(a, b) => setHiddenOpen(hidden.pairs.find((p) => pairKey(p.a, p.b) === pairKey(a, b)) ?? null)}
+                options={graphOptions}
+                arrows={prefs.graph.arrows}
+                labelZoom={prefs.graph.labelZoom}
               />
             </div>
             {hiddenOpen && (

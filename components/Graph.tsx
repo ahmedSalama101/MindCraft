@@ -6,6 +6,7 @@ import { noteColor } from "@/lib/note-colour";
 import {
   GRAPH_DEFAULTS,
   type GraphNode,
+  type GraphOptions,
   type GraphView,
   VIEW_DEFAULTS,
   buildGraph,
@@ -58,6 +59,9 @@ export default function Graph({
   folderHues,
   hiddenEdges,
   onHiddenEdge,
+  options,
+  arrows,
+  labelZoom,
 }: {
   notes: Note[];
   activeId: string | null;
@@ -72,6 +76,14 @@ export default function Graph({
    *  which is how the graph he uses stays the graph it was until he turns it on. */
   hiddenEdges?: readonly { a: string; b: string }[];
   onHiddenEdge?: (a: string, b: string) => void;
+  /** The layout's numbers, from the graph settings. Anything left out keeps the value the layout was tuned
+   *  with, so a caller that passes nothing gets exactly the picture it got before there were settings. */
+  options?: Partial<GraphOptions>;
+  /** An arrowhead on each link, pointing from the note to what it links to. Off by default: a hairball of
+   *  arrows is worse than a hairball. */
+  arrows?: boolean;
+  /** The zoom percentage below which labels stop being drawn. */
+  labelZoom?: number;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   /** Read inside the draw and pointer handlers, so a change of active note is a repaint and not a rebuild. */
@@ -122,6 +134,11 @@ export default function Graph({
   }, [onOpen, onHiddenEdge]);
 
   useEffect(() => {
+    // One object for the whole effect: the sliders are numbers on a settings record, and the loop reads the
+    // same values the drawing does.
+    const o: GraphOptions = { ...GRAPH_DEFAULTS, ...options };
+    const showArrows = arrows ?? false;
+    const labelBelow = (labelZoom ?? 45) / 100;
     const canvas = ref.current!;
     const ctx = canvas.getContext("2d")!;
     const dpr = window.devicePixelRatio || 1;
@@ -251,6 +268,28 @@ export default function Graph({
       ctx.beginPath();
       for (const [a, b] of edges) { ctx.moveTo(px(a), py(a)); ctx.lineTo(px(b), py(b)); }
       ctx.stroke();
+      if (showArrows) {
+        // One path for every arrowhead: a graph with a thousand links costs one fill, not a thousand.
+        ctx.fillStyle = c.edge;
+        ctx.beginPath();
+        for (const [a, b] of edges) {
+          const ax = px(a), ay = py(a), bx = px(b), by = py(b);
+          const dx = bx - ax, dy = by - ay;
+          const len = Math.hypot(dx, dy);
+          if (len < 1) continue;
+          const ux = dx / len, uy = dy / len;
+          // The tip sits just outside the target's dot, so the arrow reads as pointing at it rather than
+          // being swallowed by it.
+          const tipX = bx - ux * (nodeRadius(b.deg) + 2 / v.zoom);
+          const tipY = by - uy * (nodeRadius(b.deg) + 2 / v.zoom);
+          const size = 5 / v.zoom;
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(tipX - ux * size - uy * size * 0.5, tipY - uy * size + ux * size * 0.5);
+          ctx.lineTo(tipX - ux * size + uy * size * 0.5, tipY - uy * size - ux * size * 0.5);
+          ctx.closePath();
+        }
+        ctx.fill();
+      }
       if (hidden.length) {
         ctx.strokeStyle = c.sky;
         ctx.lineWidth = 1.4 / v.zoom;
@@ -330,7 +369,7 @@ export default function Graph({
       ctx.lineJoin = "round";
       ctx.miterLimit = 2;
       for (const n of nodes) {
-        if (v.zoom < 0.45 && nodes.length > 150 && n.id !== active) continue;
+        if (v.zoom < labelBelow && nodes.length > 150 && n.id !== active) continue;
         if (!labelled.has(n.id) && n.id !== active) continue;
         const r = nodeRadius(n.deg);
         const text = n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title;
@@ -343,13 +382,13 @@ export default function Graph({
 
     const frame = () => {
       if (!alive) return;
-      const { meanSpeed } = stepSimulation(model, GRAPH_DEFAULTS, drag);
+      const { meanSpeed } = stepSimulation(model, o, drag);
       draw();
       drawn++;
       // The average node's speed, not the fastest one: one hot node in a corner is not a picture that is
       // still travelling, and waiting for the fastest one meant the frame cap did all the stopping.
-      still = meanSpeed <= GRAPH_DEFAULTS.settleSpeed ? still + 1 : 0;
-      if (still >= GRAPH_DEFAULTS.settleFrames || drawn >= GRAPH_DEFAULTS.maxFrames) {
+      still = meanSpeed <= o.settleSpeed ? still + 1 : 0;
+      if (still >= o.settleFrames || drawn >= o.maxFrames) {
         // The layout has stopped moving: the last frame is drawn, so nothing more is asked for until
         // something that can move it happens. Heat goes to zero, not to its floor: a settled layout that
         // kept `alphaMin` looked unsettled to the next mount, and every depth change restarted the loop
@@ -543,7 +582,7 @@ export default function Graph({
       canvas.removeEventListener("pointercancel", onUp);
       canvas.removeEventListener("wheel", onWheel);
     };
-  }, [model, labelled, full, applyView, notes, folderHues, hiddenEdges]);
+  }, [model, labelled, full, applyView, notes, folderHues, hiddenEdges, options, arrows, labelZoom]);
 
   const zoomBy = (factor: number) => applyView(zoomAt(viewRef.current, factor, { x: 0, y: 0 }));
 
