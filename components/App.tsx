@@ -109,6 +109,7 @@ import VaultImport from "./VaultImport";
 import { folderReader, importVault, zipReader, type ImportProgress, type VaultReader, type VaultResult } from "@/lib/vault-import";
 import { stageVault } from "@/lib/vault-stage";
 import { testCopyNotice } from "@/lib/build-info";
+import { exportZip } from "@/lib/vault-export";
 import RescueSection from "./RescueSection";
 import SpaceMenu from "./SpaceMenu";
 import BookmarkDialog, { type BookmarkDraft } from "./BookmarkDialog";
@@ -1464,6 +1465,7 @@ export default function App() {
     { id: "ai", label: "Open AI", run: () => { setAiSetup(false); setTab("ai"); setOpen(false); } },
     { id: "more", label: "Settings, backup and import", run: () => { setTab("settings"); setOpen(false); } },
     { id: "export", label: "Export backup (.json)", run: exportAll },
+    { id: "exportmd", label: "Export as Markdown files (.zip)", hint: "vault", run: exportVault },
     { id: "import", label: "Import backup or .md file", run: () => fileRef.current?.click() },
     { id: "trash", label: `Trash (${trashed.length})`, hint: "deleted notes", run: () => { setTrashOpen(true); setOpen(false); setTab("notes"); } },
     ...spaceList.live.map((space) => ({ id: "space:" + space.id, label: `Open space: ${space.name}`, hint: "space", run: () => { void switchToSpace(space.id); } })),
@@ -1523,6 +1525,17 @@ export default function App() {
     if (!said.length) setToast(parts.length === 1 ? "Attachment added" : `${parts.length} attachments added`);
     return index === undefined ? null : text.length;
   };
+
+  /** Every note as a .md file in its folder, in one zip: the way back out that mirrors the vault import. */
+  function exportVault() {
+    const blob = exportZip(live);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `MindCraft vault ${new Date().toISOString().slice(0, 10)}.zip`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    setToast(`${live.filter((n) => n.deletedAt === undefined).length} notes exported as Markdown files.`);
+  }
 
   async function exportAll() {
     try {
@@ -2242,6 +2255,10 @@ export default function App() {
         <button onClick={() => setVaultOpen(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line" data-testid="import-vault">
           Import an Obsidian vault
           <span className="mt-0.5 block text-xs text-dim">Notes, folders and pictures from a .zip of your vault.</span>
+        </button>
+        <button onClick={exportVault} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line" data-testid="export-vault">
+          Export as Markdown files
+          <span className="mt-0.5 block text-xs text-dim">One .md file per note, inside its folder, in a .zip. Opens in Obsidian and in any text editor.</span>
         </button>
         <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Trash ({trashed.length})</button>
         <p className="text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders, attached files and your preferences, so restoring it on a new phone brings everything back.</p>
