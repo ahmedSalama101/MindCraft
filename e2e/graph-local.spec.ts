@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { goToSection, newNote, openApp, openNote, uniqueTitle, waitForWorkspace } from "./helpers";
 
+/** The depth control lives in the graph sheet now, so a test reaches it the way a person does: open the
+ *  sheet, set the slider, close it again. */
+async function setDepth(page: import("@playwright/test").Page, value: number) {
+  await page.getByRole("button", { name: "Graph controls" }).click();
+  await page.getByLabel("Graph depth").fill(String(value));
+  await page.getByRole("button", { name: "Done" }).click();
+}
+
 /**
  * The graph two ways of looking at it: the whole notebook, and the notes around the one that is open.
  *
@@ -26,20 +34,21 @@ test("the local graph shows the notes around the open one, and the zoom controls
 
   // The hub is the note that is open, so it is the root of the local view.
   await goToSection(page, "Graph");
-  const depth = page.getByLabel("Graph depth");
-  await expect(depth).toBeVisible();
+  await page.getByRole("button", { name: "Graph controls" }).click();
+  await expect(page.getByLabel("Graph depth")).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
 
   // Depth 0 is the whole notebook: no local line, and the canvas is up.
   await expect(page.locator("canvas")).toBeVisible();
   await expect(page.getByText(/within \d+ links?/)).toHaveCount(0);
 
-  await depth.fill("1");
+  await setDepth(page, 1);
   const local = page.getByText(/within 1 link$/);
   await expect(local, "the local view has to say what it is showing").toBeVisible();
   await expect(local).toHaveText("3 notes within 1 link");
 
   // The leaves link to nothing, so one more link out adds nobody.
-  await depth.fill("2");
+  await setDepth(page, 2);
   await expect(page.getByText(/within 2 links$/)).toHaveText("3 notes within 2 links");
 
   // Zoom is a real transform, and the percentage is what a person can read back.
@@ -58,7 +67,7 @@ test("the local graph shows the notes around the open one, and the zoom controls
   await expect(zoom).not.toHaveText("64%");
 
   // Back to the whole notebook.
-  await depth.fill("0");
+  await setDepth(page, 0);
   await expect(page.getByText(/within \d+ links?/)).toHaveCount(0);
 });
 
@@ -83,11 +92,24 @@ test("changing the depth does not restart the layout", async ({ page }) => {
   });
   await goToSection(page, "Graph");
   await expect(page.locator("canvas")).toBeVisible();
-  // Let the first view finish whatever settling it does.
-  await page.waitForTimeout(1500);
+  const frames = () => page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
+  const frameRate = async () => {
+    const a = await frames();
+    await page.waitForTimeout(600);
+    return (await frames()) - a;
+  };
 
-  const before = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
+  // This test used to assert that a depth change asks for no frames at all, which was true when the layout
+  // stopped once it settled. It does not stop any more: the idle drift keeps the picture alive on purpose, so
+  // the loop asks for frames whatever the person does, and "zero frames" would now be measuring the drift
+  // rather than the depth change. What the test is about is that a depth change draws a different picture of
+  // the same layout instead of reheating it, so that is what it measures: frames while the sheet is open and
+  // the depth is being switched, against the same loop idling.
+  const idle = await frameRate();
+
+  await page.getByRole("button", { name: "Graph controls" }).click();
   const depth = page.getByLabel("Graph depth");
+  const a = await frames();
   await depth.fill("1");
   await expect(page.getByText(/within 1 link$/)).toBeVisible();
   await depth.fill("2");
@@ -95,8 +117,13 @@ test("changing the depth does not restart the layout", async ({ page }) => {
   await depth.fill("0");
   await expect(page.getByText(/within \d+ links?/)).toHaveCount(0);
   await page.waitForTimeout(300);
-  const after = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
-  expect(after - before, "a depth change is a different picture of the same layout, not a simulation").toBe(0);
+  const switching = (await frames()) - a;
+
+  expect(idle, "the drift keeps the loop alive, so an idle second is not zero frames").toBeGreaterThan(0);
+  expect(
+    switching,
+    `a depth change is a different picture of the same layout, not a simulation: ${switching} frames against ${idle} while idle`,
+  ).toBeLessThanOrEqual(Math.max(4, idle * 2));
 });
 
 /** The badge and the count line are English whatever the page direction is. In a right-to-left page the
@@ -110,7 +137,7 @@ test("the graph's numbers stay in place in a right-to-left page", async ({ page 
   });
   await openNote(page, "Welcome to MindCraft");
   await goToSection(page, "Graph");
-  await page.getByLabel("Graph depth").fill("1");
+  await setDepth(page, 1);
 
   const badge = page.getByText(/within 1 link$/);
   await expect(badge).toBeVisible();
