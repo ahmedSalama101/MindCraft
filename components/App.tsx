@@ -2524,7 +2524,8 @@ export default function App() {
                     <button onClick={() => setGSettings(false)} className="rounded-lg border border-line px-[var(--gap-3)] py-1 text-dim">Done</button>
                   </div>
                   <div className="grid gap-[var(--gap-2)]">
-                    <span className="text-xs uppercase tracking-wide text-dim">Filters</span>
+                    <span className="text-xs uppercase tracking-wide text-dim">What is in the picture</span>
+                    <p className="text-xs text-dim">Narrow the graph to one folder, one tag, or the notes that link to nothing.</p>
                     <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-0 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
                     <div className="flex gap-[var(--gap-2)]">
                       <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-2)]">
@@ -2542,7 +2543,8 @@ export default function App() {
                       allows, the whole picture is a hairball, and the useful question is "what is around this
                       note". 0 keeps the whole notebook. */}
                   <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
-                    <span className="text-xs uppercase tracking-wide text-dim">Local graph</span>
+                    <span className="text-xs uppercase tracking-wide text-dim">How much of it</span>
+                    <p className="text-xs text-dim">Depth keeps only the notes within that many links of the open one. All keeps the whole notebook.</p>
                     <label className="flex h-[var(--ctl-2)] items-center gap-[var(--gap-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)] text-dim">
                       <span>Depth</span>
                       <input type="range" min={0} max={3} step={1} value={gDepth} onChange={(e) => setGDepth(Number(e.target.value))} aria-label="Graph depth" className="min-w-0 flex-1" />
@@ -2550,7 +2552,46 @@ export default function App() {
                     </label>
                   </div>
                   <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
-                    <span className="text-xs uppercase tracking-wide text-dim">Display</span>
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-xs uppercase tracking-wide text-dim">Names and links</span>
+                      <button
+                        onClick={() => { const next = { ...prefs.graph, arrows: DEFAULT_SETTINGS.graph.arrows, labelZoom: DEFAULT_SETTINGS.graph.labelZoom }; setGraph(next); void commitGraph(next); }}
+                        className="text-[11px] text-dim underline"
+                        data-testid="graph-reset-names"
+                      >Reset</button>
+                    </div>
+                    <p className="text-xs text-dim">A name has to earn its place: only the hubs are named at first, and more appear as you zoom in. Below the zoom below, nothing is named except the note under your finger.</p>
+                <label className="flex items-center gap-[var(--gap-2)]">
+                  <span className="w-24 shrink-0 text-dim">Labels below</span>
+                  <input
+                    type="range"
+                    min={20}
+                    max={100}
+                    step={5}
+                    value={prefs.graph.labelZoom}
+                    onChange={(e) => setGraph({ ...prefs.graph, labelZoom: Number(e.target.value) })}
+                    onPointerUp={(e) => void commitGraph({ ...prefs.graph, labelZoom: Number((e.target as HTMLInputElement).value) })}
+                    onKeyUp={(e) => void commitGraph({ ...prefs.graph, labelZoom: Number((e.target as HTMLInputElement).value) })}
+                    aria-label="Labels below zoom"
+                    title={`Below this zoom no names are drawn. Default ${DEFAULT_SETTINGS.graph.labelZoom}%.`}
+                    className="min-w-0 flex-1"
+                  />
+                  <span className="w-12 shrink-0 text-end tabular-nums text-ink">{prefs.graph.labelZoom}%</span>
+                </label>
+                <label className="flex items-center gap-[var(--gap-2)]">
+                  <input type="checkbox" checked={prefs.graph.arrows} onChange={(e) => { const next = { ...prefs.graph, arrows: e.target.checked }; setGraph(next); void commitGraph(next); }} />
+                  <span>Arrows on links</span>
+                  <span className="text-xs text-dim">{DEFAULT_SETTINGS.graph.arrows ? "(default: on)" : "(default: off)"}</span>
+                </label>
+                <div className="mt-[var(--gap-3)] flex items-baseline justify-between">
+                  <span className="text-xs uppercase tracking-wide text-dim">How it settles</span>
+                  <button
+                    onClick={() => { const next = { ...prefs.graph, forces: { ...DEFAULT_SETTINGS.graph.forces }, solver: DEFAULT_SETTINGS.graph.solver }; setGraph(next); void commitGraph(next); }}
+                    className="text-[11px] text-dim underline"
+                    data-testid="graph-reset-layout"
+                  >Reset</button>
+                </div>
+                <p className="text-xs text-dim">These decide where the notes land, not what they look like. They take effect the next time the layout moves: tap Fit, or drag a note.</p>
                 {([
                   ["Repel", "repel", 400, 6000, 100],
                   ["Link distance", "link", 40, 200, 5],
@@ -2574,10 +2615,6 @@ export default function App() {
                   </label>
                 ))}
                 <label className="flex items-center gap-[var(--gap-2)]">
-                  <input type="checkbox" checked={prefs.graph.arrows} onChange={(e) => { const next = { ...prefs.graph, arrows: e.target.checked }; setGraph(next); void commitGraph(next); }} />
-                  <span>Arrows on links</span>
-                </label>
-                <label className="flex items-center gap-[var(--gap-2)]">
                   <span className="w-24 shrink-0 text-dim">Layout</span>
                   <select
                     value={prefs.graph.solver}
@@ -2593,23 +2630,7 @@ export default function App() {
                     <option value="d3">d3 (Obsidian&apos;s arithmetic)</option>
                   </select>
                 </label>
-                <label className="flex items-center gap-[var(--gap-2)]">
-                  <span className="w-24 shrink-0 text-dim">Labels below</span>
-                  <input
-                    type="range"
-                    min={20}
-                    max={100}
-                    step={5}
-                    value={prefs.graph.labelZoom}
-                    onChange={(e) => setGraph({ ...prefs.graph, labelZoom: Number(e.target.value) })}
-                    onPointerUp={(e) => void commitGraph({ ...prefs.graph, labelZoom: Number((e.target as HTMLInputElement).value) })}
-                    onKeyUp={(e) => void commitGraph({ ...prefs.graph, labelZoom: Number((e.target as HTMLInputElement).value) })}
-                    aria-label="Labels below zoom"
-                    className="min-w-0 flex-1"
-                  />
-                  <span className="w-12 shrink-0 text-end tabular-nums text-ink">{prefs.graph.labelZoom}%</span>
-                </label>
-                <p className="text-xs text-dim">Labels stop being drawn when the picture is zoomed out past that percentage, once the graph is large enough to be a hairball. The forces take effect the next time the layout moves: tap Fit or drag a note. The layout choice is the same: switch it, then tap Fit to watch the other one build the picture.</p>
+                <p className="text-xs text-dim">The layout choice is the same: switch it, then tap Fit to watch the other one build the picture.</p>
                   </div>
                   {/* Colour groups: a rule list, tried in order, first match wins. A colour set on a note by
                       hand still beats every rule, so a group can never overwrite a decision he made himself. */}
