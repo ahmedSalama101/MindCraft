@@ -301,6 +301,47 @@ export function labelledNodes(nodes: readonly GraphNode[], activeId: string | nu
   return out;
 }
 
+/** A label, where it would be drawn: the text's centre and the box it covers. */
+export type LabelCandidate = { id: string; x: number; y: number; w: number; h: number };
+
+/** Which labels can be drawn where they are without two of them touching, and without one covering a dot.
+ *
+ *  Two labels on top of each other read as neither, and a label over a dot hides the thing it names: in the
+ *  reference nothing overlaps, and every word it draws is legible. The order of `candidates` is the rule for
+ *  who gives way, so the caller passes the hubs and the open note first and a leaf last.
+ */
+export function labelsThatFit(
+  candidates: readonly LabelCandidate[],
+  dots: readonly { id?: string; x: number; y: number; r: number }[],
+  gap = 2,
+): Set<string> {
+  const taken: LabelCandidate[] = [];
+  const out = new Set<string>();
+  for (const c of candidates) {
+    const left = c.x - c.w / 2, top = c.y - c.h / 2, right = left + c.w, bottom = top + c.h;
+    let clear = true;
+    for (const t of taken) {
+      const tl = t.x - t.w / 2, tt = t.y - t.h / 2;
+      if (left < tl + t.w + gap && right + gap > tl && top < tt + t.h + gap && bottom + gap > tt) { clear = false; break; }
+    }
+    if (clear) {
+      for (const d of dots) {
+        // Its own dot is where the label belongs, so it is not an obstacle: the label hangs under it by
+        // design, and counting it would drop every label at any zoom where the two nearly touch.
+        if (d.id === c.id) continue;
+        // The nearest point of the box to the dot's centre, so the test is a box against a circle and not a
+        // box against a box: a label may sit beside a dot, not on it.
+        if (Math.abs(d.x - c.x) > c.w / 2 + d.r + gap || Math.abs(d.y - c.y) > c.h / 2 + d.r + gap) continue;
+        const nx = Math.max(left, Math.min(d.x, right));
+        const ny = Math.max(top, Math.min(d.y, bottom));
+        if (Math.hypot(nx - d.x, ny - d.y) < d.r + gap) { clear = false; break; }
+      }
+    }
+    if (clear) { taken.push(c); out.add(c.id); }
+  }
+  return out;
+}
+
 /** Where the nodes ended up last time.
  *
  *  The graph is unmounted whenever the person leaves the tab, so without this every return rebuilt the

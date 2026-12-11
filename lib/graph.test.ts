@@ -11,6 +11,7 @@ import {
   fitView,
   forgetLayout,
   labelledNodes,
+  labelsThatFit,
   layoutKey,
   localGraph,
   reheat,
@@ -268,6 +269,47 @@ describe("which nodes get a label", () => {
     expect(labelled.has("n500"), "a leaf loses it").toBe(false);
     expect(labelled.has("n1999"), "the note the person is looking at always keeps it").toBe(true);
     expect(labelled.size).toBeLessThanOrEqual(11);
+  });
+
+  it("drops a label that would land on another label", () => {
+    const fits = labelsThatFit(
+      [
+        { id: "a", x: 100, y: 100, w: 40, h: 12 },
+        { id: "b", x: 110, y: 104, w: 40, h: 12 },
+      ],
+      [],
+    );
+    expect([...fits], "the first label keeps its place, the second gives way").toEqual(["a"]);
+  });
+
+  it("drops a label that would cover a dot", () => {
+    const fits = labelsThatFit(
+      [
+        { id: "a", x: 100, y: 100, w: 40, h: 12 },
+        { id: "b", x: 200, y: 100, w: 40, h: 12 },
+      ],
+      [{ x: 196, y: 100, r: 8 }],
+    );
+    expect([...fits], "a word over a dot is neither readable nor a dot").toEqual(["a"]);
+  });
+
+  it("never counts a label's own dot as an obstacle", () => {
+    const fits = labelsThatFit([{ id: "a", x: 100, y: 112, w: 40, h: 12 }], [{ id: "a", x: 100, y: 100, r: 8 }]);
+    expect([...fits], "the label belongs under its own dot").toEqual(["a"]);
+  });
+
+  it("keeps a label that only comes close to a dot", () => {
+    const fits = labelsThatFit([{ id: "a", x: 100, y: 100, w: 40, h: 12 }], [{ x: 130, y: 100, r: 6 }]);
+    expect([...fits], "beside a dot is fine, on it is not").toEqual(["a"]);
+  });
+
+  it("lets every label through when nothing is near", () => {
+    const fits = labelsThatFit([
+      { id: "a", x: 0, y: 0, w: 30, h: 12 },
+      { id: "b", x: 200, y: 0, w: 30, h: 12 },
+      { id: "c", x: 400, y: 0, w: 30, h: 12 },
+    ], []);
+    expect(fits.size).toBe(3);
   });
 });
 

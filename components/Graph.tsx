@@ -13,7 +13,9 @@ import {
   cacheLayout,
   clampPan,
   fitView,
+  type LabelCandidate,
   labelledNodes,
+  labelsThatFit,
   localGraph,
   reheat,
   restoreLayout,
@@ -32,6 +34,15 @@ import { d3OptionsFrom, stepD3 } from "@/lib/graph-d3";
 const nodeRadius = (deg: number) => 6 + Math.min(8, deg * 1.5);
 /** A bookmark's half-width. Slightly under the radius so the square reads as the same weight as the dot. */
 const squareHalf = (deg: number) => nodeRadius(deg) * 0.9;
+
+/** A dot's radius in graph units, which is what the scaled canvas wants.
+ *
+ *  A dot is a size on screen, not a size in the picture: it grows as the square root of the zoom. At 100% it
+ *  is exactly the size it has always been, and at 300% it is 1.7 times as big instead of 3 times - in the
+ *  reference the dots stay modest at every zoom and the links do the growing. Zoomed out it also keeps them
+ *  visible instead of shrinking them to specks. */
+const radiusAt = (deg: number, zoom: number) => nodeRadius(deg) / Math.sqrt(zoom);
+const halfAt = (deg: number, zoom: number) => squareHalf(deg) / Math.sqrt(zoom);
 
 /** A rounded square as a path segment. Drawn by hand rather than with `roundRect`, which older Safari
  *  does not have, and a missing call would blank every bookmark in the graph. */
@@ -186,6 +197,8 @@ export default function Graph({
     };
 
     let drag: GraphNode | null = null, moved = false, down = { x: 0, y: 0 };
+    /** The node the finger or the pointer is on, which is the only label drawn when zoomed out. */
+    let pointerNode: GraphNode | null = null;
     /** The hidden link under the finger when the press began, if there was one. A node always wins: opening a
      *  note is what the graph is for, and a curve that stole the tap would be a worse control than no curve. */
     let edgeDown: { a: GraphNode; b: GraphNode } | null = null;
@@ -321,8 +334,8 @@ export default function Graph({
           const ux = dx / len, uy = dy / len;
           // The tip sits just outside the target's dot, so the arrow reads as pointing at it rather than
           // being swallowed by it.
-          const tipX = bx - ux * (nodeRadius(b.deg) + 2 / v.zoom);
-          const tipY = by - uy * (nodeRadius(b.deg) + 2 / v.zoom);
+          const tipX = bx - ux * (radiusAt(b.deg, v.zoom) + 2 / v.zoom);
+          const tipY = by - uy * (radiusAt(b.deg, v.zoom) + 2 / v.zoom);
           const size = 5 / v.zoom;
           ctx.moveTo(tipX, tipY);
           ctx.lineTo(tipX - ux * size - uy * size * 0.5, tipY - uy * size + ux * size * 0.5);
@@ -367,7 +380,7 @@ export default function Graph({
         ctx.fillStyle = colour;
         ctx.beginPath();
         for (const n of group) {
-          const r = nodeRadius(n.deg);
+          const r = radiusAt(n.deg, v.zoom);
           ctx.moveTo(px(n) + r, py(n));
           ctx.arc(px(n), py(n), r, 0, Math.PI * 2);
         }
@@ -376,7 +389,7 @@ export default function Graph({
       for (const [colour, group] of squares) {
         ctx.fillStyle = colour;
         ctx.beginPath();
-        for (const n of group) squarePath(ctx, px(n), py(n), squareHalf(n.deg), 3);
+        for (const n of group) squarePath(ctx, px(n), py(n), halfAt(n.deg, v.zoom), 3);
         ctx.fill();
       }
       const openNode = nodes.find((n) => n.id === active);
@@ -390,9 +403,9 @@ export default function Graph({
         ctx.beginPath();
         const openNote = noteOf.get(openNode.id);
         if (openNote && isBookmark(openNote)) {
-          squarePath(ctx, px(openNode), py(openNode), squareHalf(openNode.deg) + 0.9 / v.zoom, 3);
+          squarePath(ctx, px(openNode), py(openNode), halfAt(openNode.deg, v.zoom) + 0.9 / v.zoom, 3);
         } else {
-          ctx.arc(px(openNode), py(openNode), nodeRadius(openNode.deg) + 0.9 / v.zoom, 0, Math.PI * 2);
+          ctx.arc(px(openNode), py(openNode), radiusAt(openNode.deg, v.zoom) + 0.9 / v.zoom, 0, Math.PI * 2);
         }
         ctx.stroke();
         ctx.lineWidth = 1;
@@ -409,14 +422,38 @@ export default function Graph({
       ctx.lineWidth = 3.5 / v.zoom;
       ctx.lineJoin = "round";
       ctx.miterLimit = 2;
-      for (const n of nodes) {
-        if (v.zoom < labelBelow && nodes.length > 150 && n.id !== active) continue;
-        if (!labelled.has(n.id) && n.id !== active) continue;
-        const r = nodeRadius(n.deg);
-        const text = n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title;
-        const ty = py(n) + r + 13 / v.zoom;
-        ctx.strokeText(text, px(n), ty);
-        ctx.fillText(text, px(n), ty);
+      const labelText = (n: GraphNode) => (n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title);
+      const labelY = (n: GraphNode) => py(n) + radiusAt(n.deg, v.zoom) + 13 / v.zoom;
+      const drawLabel = (n: GraphNode) => {
+        const text = labelText(n);
+        ctx.strokeText(text, px(n), labelY(n));
+        ctx.fillText(text, px(n), labelY(n));
+      };
+      if (v.zoom < labelBelow) {
+        // Zoomed out, the names are gone: the picture is the shape, and a screen of small words over it is
+        // noise. The one name that comes back is the node under his finger or his pointer - the note he is
+        // asking about - and only that one, so touching a dot answers "which is this?" without turning every
+        // label back on.
+        if (pointerNode && nodes.includes(pointerNode)) drawLabel(pointerNode);
+      } else {
+        // Above the threshold the labels are drawn where they fit. The open note and the hubs ask first, and a
+        // label that would land on another label or on a dot gives way instead of piling up.
+        const order = [...nodes].sort((a, b) =>
+          a.id === active ? -1 : b.id === active ? 1 : b.deg - a.deg);
+        const candidates: LabelCandidate[] = [];
+        for (const n of order) {
+          if (!labelled.has(n.id) && n.id !== active) continue;
+          const text = labelText(n);
+          candidates.push({
+            id: n.id,
+            x: px(n),
+            y: labelY(n) - 4 / v.zoom,
+            w: ctx.measureText(text).width,
+            h: 13 / v.zoom,
+          });
+        }
+        const fits = labelsThatFit(candidates, nodes.map((n) => ({ id: n.id, x: px(n), y: py(n), r: radiusAt(n.deg, v.zoom) })));
+        for (const n of order) if (fits.has(n.id)) drawLabel(n);
       }
       ctx.lineWidth = 1;
     }
@@ -532,6 +569,8 @@ export default function Graph({
       const p = centre(e);
       const world = toWorld(p);
       const node = hit(world);
+      // Touching a dot is asking which note it is: the name appears at the press, not after the tap lands.
+      pointerNode = node;
       moved = false;
       down = p;
       edgeDown = node ? null : hiddenAt(world);
@@ -542,6 +581,7 @@ export default function Graph({
         reheat(model);
         canvas.setPointerCapture(e.pointerId);
         start();
+        draw();
       } else {
         // Nothing under the finger: drag the picture, not a node.
         panning = true;
@@ -571,7 +611,12 @@ export default function Graph({
         draw();
         return;
       }
-      if (!drag) return;
+      if (!drag) {
+        // Nothing is being held: this is a pointer moving over the picture, so the name follows the pointer.
+        const under = hit(toWorld(p));
+        if (under !== pointerNode) { pointerNode = under; draw(); }
+        return;
+      }
       if (Math.hypot(p.x - down.x, p.y - down.y) > 5) moved = true;
       const world = toWorld(p);
       drag.x = world.x;
@@ -597,6 +642,8 @@ export default function Graph({
         drag.vy = 0;
       }
       drag = null;
+      pointerNode = null;
+      draw();
       start();
     };
     const onWheel = (e: WheelEvent) => {
@@ -614,6 +661,9 @@ export default function Graph({
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerup", onUp);
     canvas.addEventListener("pointercancel", onUp);
+    canvas.addEventListener("pointerleave", () => {
+      if (!drag && pointerNode) { pointerNode = null; draw(); }
+    });
     canvas.addEventListener("wheel", onWheel, { passive: false });
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
