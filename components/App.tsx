@@ -1983,13 +1983,13 @@ export default function App() {
     </div>
   );
 
-  /** The chip cloud.
+  /** The chip cloud: one row, scrolling sideways.
    *
-   *  It used to grow with the number of tags and eat the tree above it: at sixty tags the notes were a
-   *  handful of rows above a wall of chips. So the area is capped at about a third of the sidebar and
-   *  scrolls on its own, which is what makes showing every tag safe rather than a cap on the count. The
-   *  fade at the bottom edge is the "there is more below" a thumb cannot otherwise see, and the scroll
-   *  container is the only one that scrolls, so a swipe over the chips does not drag the note list.
+   *  He wants the tags to cost one row's height, not a box that eats the tree: the chips stay on a single
+   *  line and the row scrolls horizontally, so every tag is there and the height never grows with how many
+   *  there are. `overscroll-x-contain` keeps a sideways swipe on the chips from dragging the note list
+   *  underneath, the fade at the right edge is the sign that more are off to the side, and each chip is
+   *  `shrink-0` so a narrow phone truncates nothing.
    */
   const tagsPane = tags.length > 0 && (
     <div className="shrink-0 border-t border-line px-2 pb-2 pt-2" data-testid="tag-cloud">
@@ -1997,10 +1997,10 @@ export default function App() {
         <span className="text-xs uppercase tracking-wide text-dim">Tags <span className="opacity-60">{tags.length}</span></span>
         {tagFilter && <button onClick={() => setTagFilter(null)} className="text-xs text-accent">clear</button>}
       </div>
-      <div className="tag-cloud relative max-h-[28vh] min-h-[2.5rem] overflow-y-auto overscroll-contain px-1" data-testid="tag-cloud-scroll">
-        <div className="flex flex-wrap gap-1">
+      <div className="tag-cloud relative overflow-x-auto overflow-y-hidden overscroll-x-contain px-1 pb-1" data-testid="tag-cloud-scroll">
+        <div className="flex w-max flex-nowrap gap-1">
           {tags.map((t) => (
-            <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent text-black" : "bg-panel text-dim"}`}>#{t.tag} <span className="opacity-60">{t.count}</span></button>
+            <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent text-black" : "bg-panel text-dim"}`}>#{t.tag} <span className="opacity-60">{t.count}</span></button>
           ))}
         </div>
       </div>

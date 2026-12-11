@@ -659,10 +659,11 @@ html[data-motion="on"] .motion-menu[data-state="open"] { opacity: 1; transform: 
   :root { --island-clearance: calc(var(--ctl-2) * 2 + var(--island-h)); }
 }
 
-/* The chip cloud: a capped, scrollable area whose bottom edge fades, so "there is more below" is visible
-   on a phone without a scrollbar nobody can see. The mask sits on the scroller, so it does not scroll away
-   with the chips, and overscroll-contain (on the element) keeps a swipe here from dragging the tree. */
+/* The chip cloud: one row that scrolls sideways, whose right edge fades, so "there are more to the right"
+   is visible on a phone without a scrollbar nobody can see. The mask sits on the scroller, so it does not
+   scroll away with the chips, and overscroll-x-contain (on the element) keeps a sideways swipe here from
+   dragging the note list underneath. The row is one line tall whatever the number of tags. */
 .tag-cloud {
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent 100%);
 }
