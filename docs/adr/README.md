@@ -44,10 +44,10 @@ Status vocabulary:
 | 0027 | Mermaid diagrams | accepted | `0027-mermaid-diagrams.md` |
 | 0028 | Undo is owned by the note body | accepted | `0028-undo-ownership-in-the-note-body.md` |
 | 0029 | Motion | accepted | `0029-motion.md` |
-| 0030 | The sync contract: envelope, ordering, conflict, status codes | proposed | `0030-sync-contract.md` |
+| 0030 | The sync contract: envelope, ordering, conflict, status codes | accepted | `0030-sync-contract.md` |
 | 0031 | Who owns embeddings and where the key lives in hybrid mode | reserved | Named in `MASTER_ARCHITECTURE.md` section 7 and `DEVELOPMENT_ROADMAP.md` |
 | 0032 | The agent execution runtime | reserved | Named in `AGENT_ARCHITECTURE.md` section 1 |
-| 0033 | Fine-grained scopes for tokens, agents and MCP clients | proposed | `0033-fine-grained-scopes.md` |
+| 0033 | Fine-grained scopes for tokens, agents and MCP clients | accepted | `0033-fine-grained-scopes.md` |
 | 0034 | Job execution: in-process claim loop or a worker process | reserved | Named in `MASTER_ARCHITECTURE.md` section 7 |
 | 0035 | A2A trust: which peers, and what they may do unattended | reserved | Named in `A2A_INTEGRATION.md` section 5 |
 

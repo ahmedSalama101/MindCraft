@@ -1,7 +1,8 @@
 # ADR-0033: Fine-grained scopes for tokens, agents and MCP clients
 
-- Status: **proposed**. The decision is the owner's; section 6 lists what he has to choose.
+- Status: **accepted**, 2026-12-11, on the owner's instruction.
 - Date: 2026-12-11
+- Decided by: the owner (Ahmed), in reply to the questions below: "امشي بتوصياتك" (go with your recommendations), with the three questions left open settled the conservative way. Section 6 records what was decided and what was not chosen.
 - Relates to: ADR-0007 (the app connects to the backend), ADR-0030 (the sync contract), `AGENT_GOVERNANCE.md` (the autonomy tiers and the scope vocabulary), `MCP_INTEGRATION.md` (the tool surface that depends on this).
 - Evidence: `services/api/api/core/deps.py` (`ALL_SCOPES`, `SCOPE_LADDER`, `ROLE_SCOPE`, `has_scope`, `require_workspace`, `require_note`), `api/routers/tokens.py` (mint-time escalation guard), `api/db/models.py` (`ApiToken.scopes` is JSONB), `services/api/tests/test_scope_matrix.py`, `services/api/tests/test_token_scope_escalation.py`.
 
@@ -65,12 +66,31 @@ Expansion works in one direction only: a stored legacy scope widens to its fine 
 
 No migration. `api_tokens.scopes` is JSONB and holds strings; a narrow token is a shorter list, not a new column.
 
-## 6. What he has to decide
+## 6. The decisions, and what was not chosen
 
-1. **A, B or C** (section 3). Recommendation: A.
-2. **Whether the legacy ladder is retired later.** Recommendation: keep it as the expansion source and stop minting it; the settings screen offers fine scopes only.
-3. **Whether `admin:tokens` is separable from `admin:workspace`.** Recommendation: yes, because minting a token is how an escalation starts and a workspace admin should not need it.
-4. **Whether a session JWT keeps holding everything.** Today a session with no claim holds `ALL_SCOPES`. Recommendation: keep it for now, and give the app a claim once ADR-0030 lands, so the app can hold `notes:read`, `notes:write` and nothing else.
+**1. Option A: an additive vocabulary with an expansion table.** Existing tokens keep working because
+a stored `read`, `write` or `admin` widens to the fine scopes it already implied; new tokens can be
+narrow. No column change, no rewrite of stored rows. Not chosen: replacing the ladder with a data
+migration (spends the risk before anyone needs the narrowness, and a mistake locks the owner out of
+his own clients), and keeping the ladder with decorative per-route scopes (the declared scopes would
+be fiction).
+
+**2. The ladder stays for now and is not retired in this phase.** It remains the expansion source;
+minting through the settings screen moves to fine scopes when there is a screen for them. Not chosen:
+retiring it now, which would force every existing token through a migration in the same change that
+introduces the vocabulary.
+
+**3. Minting tokens is not split out of `admin`.** `admin:tokens` is named in the vocabulary so a
+later change can grant it separately, but this phase does not separate it. Not chosen: splitting it
+now, which would change what an existing admin token can do.
+
+**4. The app's own session keeps everything it holds today.** A session with no scope claim keeps
+`ALL_SCOPES`, exactly as `api/core/deps.py` behaves now. Not chosen: giving the app a narrow claim
+immediately, which couples this decision to the sync client and would make two changes fail together.
+
+**What this does not do yet:** no route declares a scope, and the vocabulary exists only in this
+record. The implementation is a separate change with its own tests (section 5), and until it lands
+`SECURITY_MODEL.md` describes the ladder, which is what the code has.
 
 ## 7. Consequences
 
