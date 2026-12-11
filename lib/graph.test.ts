@@ -469,6 +469,20 @@ describe("the view", () => {
     expect(zoomAt({ zoom: 0.2, panX: 0, panY: 0 }, 0.1, { x: 0, y: 0 }).zoom).toBe(0.2);
   });
 
+  it("leaves room for the widest name, not just for the band", () => {
+    // "Welcome to MindCraft" is about 130px wide at the drawn size, so it reaches 65px either side of its dot
+    // whatever the zoom. A fixed 34px band left it hanging off the right edge of a phone after a Fit.
+    const nodes = [
+      { id: "a", title: "a", x: -100, y: -50, vx: 0, vy: 0, deg: 1 },
+      { id: "b", title: "Welcome to MindCraft", x: 100, y: 50, vx: 0, vy: 0, deg: 1 },
+    ];
+    const view = fitView(nodes, 390, 600, 40, 65);
+    const rightEdge = 100 * view.zoom + 65;
+    expect(rightEdge, "the longest name ends inside the frame").toBeLessThanOrEqual(195);
+    // And the fit is still the largest one that fits: the room the name needs is what sets the scale.
+    expect(view.zoom).toBeCloseTo((195 - 40 - 65) / 100, 5);
+  });
+
   it("fits every node inside the canvas, with a margin", () => {
     const nodes = [at(-300, -100), at(300, 100)];
     const view = fitView(nodes, 400, 300, 20);

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import dynamic from "next/dynamic";
 import Editor from "./Editor";
 import EditorWhenReady from "./EditorWhenReady";
-import Graph from "./Graph";
+import GraphWhenReady from "./GraphWhenReady";
 import HiddenLinkModal from "./HiddenLinkModal";
 import { HIDDEN_OFF_LINE, hiddenCalibration, hiddenLine, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
 import { readMeasured, writeMeasured, measuredKey } from "@/lib/hidden-measured";
@@ -2819,7 +2819,7 @@ export default function App() {
               )}
             </div>
             <div className="min-h-0 flex-1">
-              <Graph
+              <GraphWhenReady
                 notes={graphNotes}
                 activeId={activeId}
                 onOpen={openNote}

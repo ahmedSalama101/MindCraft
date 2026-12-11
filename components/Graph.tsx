@@ -5,6 +5,7 @@ import { isBookmark } from "@/lib/favourites";
 import { type ColourGroup, noteColor } from "@/lib/note-colour";
 import {
   GRAPH_DEFAULTS,
+  LABEL_BAND,
   type GraphNode,
   type GraphOptions,
   type GraphView,
@@ -42,6 +43,10 @@ const squareHalf = (deg: number) => nodeRadius(deg) * 0.9;
  *  is exactly the size it has always been, and at 300% it is 1.7 times as big instead of 3 times - in the
  *  reference the dots stay modest at every zoom and the links do the growing. Zoomed out it also keeps them
  *  visible instead of shrinking them to specks. */
+/** The name a node is drawn with. Truncated, because a label is a hint at which note this is, not the title:
+ *  the whole name is in the panel, and a long one used to run off the frame. Shared with the fit, so the room
+ *  Fit leaves is the room the name actually takes. */
+const labelTextOf = (n: { title: string }) => (n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title);
 const radiusAt = (deg: number, zoom: number) => nodeRadius(deg) / Math.sqrt(zoom);
 const halfAt = (deg: number, zoom: number) => squareHalf(deg) / Math.sqrt(zoom);
 
@@ -120,6 +125,15 @@ export default function Graph({
   const repaint = useRef<(() => void) | null>(null);
   /** Fit is only known once the canvas has been measured, so it waits for the first layout. */
   const fit = useRef<(() => void) | null>(null);
+  /** True once the person pans, pinches or zooms. After that the view is theirs and the layout may not take
+   *  it back; before it, a settle refits, so a graph that spread while it cooled is still shown whole. It is
+   *  held here, not in the loop's effect, because that effect is torn down and rebuilt whenever App re-renders
+   *  with a new note array: a person's zoom must not become "untouched" again because the loop was rebuilt,
+   *  and a layout that came back from the cache is drawn without ever settling, so nothing else would notice. */
+  const touchedRef = useRef(false);
+  /** A Fit waiting to be honoured. Set by the control, taken by the next settle or by the next rebuild - a
+   *  rebuild between the press and the settle used to lose the request and leave the picture cut. */
+  const fitWantedRef = useRef(false);
   const [zoomLabel, setZoomLabel] = useState(100);
   /** Obsidian's graph has a pause, and so does this: the drift keeps the picture alive, and a person who
    *  wants to look at one arrangement without it moving under them has no other way to hold it still. */
@@ -207,6 +221,8 @@ export default function Graph({
       const r = canvas.getBoundingClientRect();
       W = r.width; H = r.height;
       canvas.width = W * dpr; canvas.height = H * dpr;
+      // A Fit asked for before the canvas had a size is taken now that it has one.
+      if (fitWantedRef.current && W && H) { fitWantedRef.current = false; applyView(fitTo()); }
       draw();
     };
 
@@ -314,6 +330,24 @@ export default function Graph({
       const w = ctx.measureText(text).width;
       widths.set(text, w);
       return w;
+    };
+
+    /** The widest name this picture can draw, in screen pixels, halved. A label is drawn at a fixed size on
+     *  screen, so this is how far a name reaches past its dot at any zoom - and Fit has to leave that room, or
+     *  "Welcome to MindCraft" hangs off the edge of the frame the moment the picture breathes. */
+    const widestHalfLabel = () => {
+      const font = ctx.font;
+      ctx.font = "12px system-ui, sans-serif";
+      let half = LABEL_BAND;
+      for (const n of nodes) half = Math.max(half, ctx.measureText(labelTextOf(n)).width / 2);
+      ctx.font = font;
+      return half;
+    };
+    /** The fit to take now. Names are only drawn above the label threshold, so a picture that is zoomed out
+     *  far enough to drop them is fitted to the dots alone and keeps its scale. */
+    const fitTo = () => {
+      const dots = fitView(nodes, W, H);
+      return dots.zoom >= labelBelow ? fitView(nodes, W, H, undefined, widestHalfLabel()) : dots;
     };
 
     /** A stable phase for one note's drift, so a node keeps its place in the cycle across rebuilds. */
@@ -503,7 +537,7 @@ export default function Graph({
       ctx.lineWidth = 3.5 / v.zoom;
       ctx.lineJoin = "round";
       ctx.miterLimit = 2;
-      const labelText = (n: GraphNode) => (n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title);
+      const labelText = labelTextOf;
       const labelY = (n: GraphNode) => py(n) + radiusAt(n.deg, v.zoom) + 13 / v.zoom;
       const drawLabel = (n: GraphNode) => {
         const text = labelText(n);
@@ -553,12 +587,6 @@ export default function Graph({
       ctx.lineWidth = 1;
     }
 
-    /** True once the person pans, pinches or zooms. After that the view is theirs and the layout may not take
-     *  it back; before it, a settle refits, so a graph that spread while it cooled is still shown whole. */
-    let touched = false;
-    /** Set by the Fit control. A layout that is still spreading after a Fit grows out of the frame it was just
-     *  given, so the fit is taken again when it settles - unless the person has moved the view since. */
-    let fitWanted = false;
     const frame = () => {
       if (!alive) return;
       // Paused: stop asking for frames. `running` goes false so lifting the pause starts the loop again
@@ -591,9 +619,9 @@ export default function Graph({
         // The layout spread while it cooled, so the fit taken at mount describes a picture that no longer
         // exists: a hub and its notes can end up outside the frame and stay there. Unless the person has
         // moved the view themselves, the settle fits what is actually there.
-        if ((!touched || fitWanted) && W && H) {
-          fitWanted = false;
-          applyView(fitView(nodes, W, H));
+        if ((!touchedRef.current || fitWantedRef.current) && W && H) {
+          fitWantedRef.current = false;
+          applyView(fitTo());
           draw();
         }
         startDrift();
@@ -682,10 +710,15 @@ export default function Graph({
       else startDrift();
     };
     fit.current = () => {
+      // A fit is a request to be framed, and it can arrive before the canvas has been measured - the graph tab
+      // now mounts a frame after the tap, so the button can be pressed while W and H are still zero. The
+      // request is remembered and honoured as soon as the size is known, instead of being dropped and leaving
+      // the picture wherever the zoom had put it.
+      fitWantedRef.current = true;
       if (!W || !H) return;
-      // Only worth asking again if the layout is still moving; a settled picture does not grow after a fit.
-      fitWanted = running;
-      applyView(fitView(nodes, W, H));
+      // The layout may not have started yet (see above), so this is not conditioned on the loop running: the
+      // next settle honours it, and if the picture is already still the fit taken now is the final one.
+      applyView(fitTo());
       draw();
     };
 
@@ -727,8 +760,8 @@ export default function Graph({
         const span = Math.hypot(a.x - b.x, a.y - b.y);
         if (pinchSpan > 0 && span > 0) {
           const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-          touched = true;
-          fitWanted = false;
+          touchedRef.current = true;
+          fitWantedRef.current = false;
           applyView(zoomAt(viewRef.current, span / pinchSpan, mid));
           pinchSpan = span;
           draw();
@@ -738,8 +771,8 @@ export default function Graph({
       const p = centre(e);
       if (panning) {
         const v = viewRef.current;
-        touched = true;
-        fitWanted = false;
+        touchedRef.current = true;
+        fitWantedRef.current = false;
         applyView({ ...v, panX: v.panX + (p.x - down.x), panY: v.panY + (p.y - down.y) });
         down = p;
         draw();
@@ -788,8 +821,8 @@ export default function Graph({
       const factor = Math.exp(-e.deltaY * 0.0015);
       const r = canvas.getBoundingClientRect();
       const at = { x: e.clientX - r.left - W / 2, y: e.clientY - r.top - H / 2 };
-      touched = true;
-      fitWanted = false;
+      touchedRef.current = true;
+      fitWantedRef.current = false;
       applyView(zoomAt(viewRef.current, factor, at));
       draw();
     };

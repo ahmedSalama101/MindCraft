@@ -558,7 +558,13 @@ export function clampView(view: GraphView, nodes: readonly GraphNode[], width: n
   return dx || dy ? { zoom: view.zoom, panX: view.panX + dx, panY: view.panY + dy } : view;
 }
 
-export function fitView(nodes: readonly GraphNode[], width: number, height: number, padding = 40): GraphView {
+export function fitView(
+  nodes: readonly GraphNode[],
+  width: number,
+  height: number,
+  padding = 40,
+  labelHalf = LABEL_BAND,
+): GraphView {
   if (!nodes.length || width <= 0 || height <= 0) return { ...VIEW_DEFAULTS };
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const n of nodes) {
@@ -570,9 +576,12 @@ export function fitView(nodes: readonly GraphNode[], width: number, height: numb
   // A node is not a point: its dot has a radius and its label hangs under it. Fitting the centres alone put the
   // right-hand note's name off the edge of the screen on his phone, which is what Fit looked like it was for.
   // Both the padding and that band are screen pixels, so they come off the room before the scale is solved.
+  // The band is only a floor for the horizontal room: a name is drawn at a fixed size on screen, so a long
+  // title is wider than the band at any zoom, and a fixed band left "Welcome to MindCraft" hanging off the
+  // right edge of his phone after a Fit. The caller passes the widest half-label it can draw, in screen pixels.
   const spanX = Math.max(1, maxX - minX);
   const spanY = Math.max(1, maxY - minY);
-  const roomX = Math.max(1, width - 2 * (padding + LABEL_BAND));
+  const roomX = Math.max(1, width - 2 * (padding + Math.max(LABEL_BAND, labelHalf)));
   const roomY = Math.max(1, height - 2 * (padding + LABEL_BAND));
   const zoom = clamp(Math.min(roomX / spanX, roomY / spanY), FIT_ZOOM_MIN, ZOOM_MAX);
   const cx = (minX + maxX) / 2;
