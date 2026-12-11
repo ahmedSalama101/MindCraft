@@ -77,6 +77,11 @@ export type GraphOptions = {
    *  reset whenever something the person did should move the layout again. */
   alphaDecay: number;
   alphaMin: number;
+  /** Which solver moves the layout: ours, or d3's arithmetic (lib/graph-d3.ts). The switch exists so the two
+   *  pictures can be compared on the same notebook. The numbers in this type mean the same thing to both
+   *  where they can - the link slider is a link distance in pixels, the repel slider is the charge, the
+   *  centre slider is the centring strength - and `d3OptionsFrom` carries the conversion. */
+  solver: "ours" | "d3";
   /** The most frames one run of the layout may spend. A large graph can jitter just above the settle
    *  speed forever; a picture that is close enough is worth more than a frame budget spent polishing it,
    *  and a drag or a filter change starts the run again. */
@@ -103,6 +108,8 @@ export const GRAPH_DEFAULTS: GraphOptions = {
   alphaDecay: 0.978,
   alphaMin: 0.001,
   maxFrames: 360,
+  // The switch starts on the solver the graph has always used. Nothing changes under him until he flips it.
+  solver: "ours",
 };
 
 /** The widest the starting ring may get. Measured, not guessed: a seed ring of 1,200px does not settle at

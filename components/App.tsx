@@ -1096,8 +1096,13 @@ export default function App() {
   /** The layout numbers the graph sliders set. Memoised on the three values, not on the whole record: a
    *  change to any other preference must not rebuild the graph. */
   const graphOptions = useMemo(
-    () => ({ repulsion: prefs.graph.forces.repel, springLength: prefs.graph.forces.link, centrePull: prefs.graph.forces.centre }),
-    [prefs.graph.forces.repel, prefs.graph.forces.link, prefs.graph.forces.centre],
+    () => ({
+      repulsion: prefs.graph.forces.repel,
+      springLength: prefs.graph.forces.link,
+      centrePull: prefs.graph.forces.centre,
+      solver: prefs.graph.solver,
+    }),
+    [prefs.graph.forces.repel, prefs.graph.forces.link, prefs.graph.forces.centre, prefs.graph.solver],
   );
 
   const graphNotes = useMemo(() => {
@@ -2323,6 +2328,22 @@ export default function App() {
                   <span>Arrows on links</span>
                 </label>
                 <label className="flex items-center gap-[var(--gap-2)]">
+                  <span className="w-24 shrink-0 text-dim">Layout</span>
+                  <select
+                    value={prefs.graph.solver}
+                    onChange={(e) => {
+                      const next = { ...prefs.graph, solver: e.target.value as Settings["graph"]["solver"] };
+                      setGraph(next);
+                      void commitGraph(next);
+                    }}
+                    aria-label="Layout solver"
+                    className="min-w-0 flex-1"
+                  >
+                    <option value="ours">Tuned (the original)</option>
+                    <option value="d3">d3 (Obsidian&apos;s arithmetic)</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-[var(--gap-2)]">
                   <span className="w-24 shrink-0 text-dim">Labels below</span>
                   <input
                     type="range"
@@ -2338,7 +2359,7 @@ export default function App() {
                   />
                   <span className="w-12 shrink-0 text-end tabular-nums text-ink">{prefs.graph.labelZoom}%</span>
                 </label>
-                <p className="text-xs text-dim">Labels stop being drawn when the picture is zoomed out past that percentage, once the graph is large enough to be a hairball. The forces take effect the next time the layout moves: tap Fit or drag a note.</p>
+                <p className="text-xs text-dim">Labels stop being drawn when the picture is zoomed out past that percentage, once the graph is large enough to be a hairball. The forces take effect the next time the layout moves: tap Fit or drag a note. The layout choice is the same: switch it, then tap Fit to watch the other one build the picture.</p>
               </div>
             )}
             {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}

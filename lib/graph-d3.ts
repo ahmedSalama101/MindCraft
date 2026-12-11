@@ -17,7 +17,7 @@
  *  which is the right thing to measure against, and it is too slow to ship - so a shipped version needs
  *  either the quadtree or the grid window our other solver uses, and that choice changes the far field.
  */
-import { type GraphModel, type GraphNode, type StepStats } from "./graph";
+import { type GraphModel, type GraphNode, type GraphOptions, type StepStats } from "./graph";
 
 export type D3GraphOptions = {
   /** forceManyBody's strength. Negative repels. */
@@ -54,6 +54,29 @@ export const D3_DEFAULTS: D3GraphOptions = {
   alphaTarget: 0,
   speedLimit: Infinity,
 };
+
+/** d3's shape, in our pixels.
+ *
+ *  d3's numbers are unitless: a link is 30 units and the charge is -30. Our canvas draws in pixels, where the
+ *  tuned link is 90. Running d3's constants in a pixel canvas gives a picture a third of the size it should be,
+ *  and scaling the renderer would move the drag maths and the cached positions with it. Scaling the
+ *  constants is the smaller change, and it is exact rather than approximate: multiply every length by k and
+ *  the charge by k squared, and every force in d3 - the spring, which is linear in length, and the charge,
+ *  which falls off as 1/d - scales by the same k, so the trajectory is d3's trajectory with the ruler moved.
+ *  k is 3 here, which is 90 / 30: our tuned link distance over d3's. */
+export const D3_PIXEL: D3GraphOptions = { ...D3_DEFAULTS, charge: -270, distanceMin: 3, linkDistance: 90 };
+
+/** The graph settings, read as d3's numbers. The sliders keep their meaning across the switch, so flipping it
+ *  compares two solvers on the same intent instead of on two different sets of numbers: the link slider is
+ *  already a link distance in pixels, the repel slider is the charge (1800 tuned here is -270 in d3's pixel
+ *  units, hence the factor), and the centre slider is the centring strength (0.004 here is 0.1 there). */
+export function d3OptionsFrom(o: Partial<GraphOptions>): Partial<D3GraphOptions> {
+  const out: Partial<D3GraphOptions> = { ...D3_PIXEL };
+  if (o.repulsion !== undefined) out.charge = -o.repulsion * (270 / 1800);
+  if (o.springLength !== undefined) out.linkDistance = o.springLength;
+  if (o.centrePull !== undefined) out.centreStrength = o.centrePull * (0.1 / 0.004);
+  return out;
+}
 
 /** One d3 tick: cool, apply the forces, then move. */
 export function stepD3(model: GraphModel, options: Partial<D3GraphOptions> = {}, pinned: GraphNode | null = null): StepStats {

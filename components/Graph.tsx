@@ -20,6 +20,7 @@ import {
   zoomAt,
 } from "@/lib/graph";
 import { bowOf, controlWithBow, distanceToCurve } from "@/lib/graph-curve";
+import { d3OptionsFrom, stepD3 } from "@/lib/graph-d3";
 
 /** A node's radius: the bigger a note's degree, the bigger its dot. */
 const nodeRadius = (deg: number) => 6 + Math.min(8, deg * 1.5);
@@ -392,7 +393,8 @@ export default function Graph({
 
     const frame = () => {
       if (!alive) return;
-      stepSimulation(model, o, drag);
+      if (o.solver === "d3") stepD3(model, d3OptionsFrom(o), drag);
+      else stepSimulation(model, o, drag);
       draw();
       drawn++;
       // The heat decides when the picture has settled, the way d3-force decides it: alpha fades by a fixed

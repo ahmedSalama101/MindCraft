@@ -355,3 +355,19 @@ describe("the graph's own numbers", () => {
     expect(problemFields(problems)).toEqual(["graph"]);
   });
 });
+
+describe("the layout switch", () => {
+  it("starts on the tuned solver, so a version 6 record is the picture it had", () => {
+    const { settings, problems } = validateSettings({ schemaVersion: 6 });
+    expect(settings.graph.solver).toBe("ours");
+    expect(settings.schemaVersion).toBe(SETTINGS_SCHEMA_VERSION);
+    expect(problems).toEqual([]);
+  });
+
+  it("keeps a choice of d3, and repairs a layout it does not know", () => {
+    expect(validateSettings({ graph: { solver: "d3" } }).settings.graph.solver).toBe("d3");
+    const odd = validateSettings({ graph: { solver: "barnes-hut" } });
+    expect(odd.settings.graph.solver).toBe("ours");
+    expect(odd.problems.some((p) => p.field === "graph.solver")).toBe(true);
+  });
+});

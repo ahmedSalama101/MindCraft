@@ -24,7 +24,7 @@ export const SETTINGS_KEY = "prefs";
  *  Version 6 adds `graph`: the three layout numbers worth tuning by hand and two drawing choices. A version
  *  5 record reads as one that never changed them, which is exactly the graph it had.
  */
-export const SETTINGS_SCHEMA_VERSION = 6;
+export const SETTINGS_SCHEMA_VERSION = 7;
 /** The synchronous mirror the boot script reads. Only the paint-critical values go in it. */
 export const MIRROR_KEY = "mindcraft:prefs";
 
@@ -83,6 +83,10 @@ export type Settings = {
     /** The zoom percentage below which labels stop being drawn: at 45 a small graph labels everything and a
      *  large one only its hubs. */
     labelZoom: number;
+    /** Which solver moves the layout. `ours` is the one the graph has always used; `d3` is d3-force's
+     *  arithmetic in our pixels. Stored so the choice survives a reload, and it lives in settings for the same
+     *  reason the forces do: settings travel in the backup. */
+    solver: "ours" | "d3";
   };
 };
 
@@ -115,6 +119,7 @@ export const DEFAULT_SETTINGS: Settings = {
     forces: { repel: 1800, link: 90, centre: 0.004 },
     arrows: false,
     labelZoom: 45,
+    solver: "ours",
   },
 };
 
@@ -262,6 +267,14 @@ export function validateSettings(raw: unknown): ValidatedSettings {
   const forcesRaw = isObject(graphRaw.forces) ? graphRaw.forces : {};
   if (graphRaw.forces !== undefined && !isObject(graphRaw.forces)) problems.push({ field: "graph.forces", message: "was not a set of forces, so the defaults are being used" });
 
+  // Which layout solver. A value this version does not know is repaired to the tuned one and said out loud,
+  // rather than silently switching the picture to something else.
+  const solverRaw = graphRaw.solver;
+  const solver: Settings["graph"]["solver"] = solverRaw === "d3" || solverRaw === "ours" ? solverRaw : defaults.graph.solver;
+  if (solverRaw !== undefined && solver !== solverRaw) {
+    problems.push({ field: "graph.solver", message: "was not a layout this version knows, so the tuned one is in force" });
+  }
+
   const editorRaw = isObject(raw.editor) ? raw.editor : {};
   if (raw.editor !== undefined && !isObject(raw.editor)) problems.push({ field: "editor", message: "was not a set of editor defaults, so the defaults are being used" });
   const featuresRaw = isObject(raw.features) ? raw.features : {};
@@ -350,6 +363,7 @@ export function validateSettings(raw: unknown): ValidatedSettings {
         },
         arrows: boolean(graphRaw.arrows, "graph.arrows", defaults.graph.arrows, problems),
         labelZoom: number(graphRaw.labelZoom, "graph.labelZoom", defaults.graph.labelZoom, 20, 100, problems),
+        solver,
       },
     },
     problems,
