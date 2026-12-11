@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import Editor from "./Editor";
 import Graph from "./Graph";
 import HiddenLinkModal from "./HiddenLinkModal";
-import { hiddenCalibration, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
+import { hiddenCalibration, hiddenLine, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
 import { featureOn } from "@/lib/ai";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
@@ -798,7 +798,7 @@ export default function App() {
     { id: "trash", label: "Move to Trash", danger: true, onSelect: () => remove(n.id) },
   ];
 
-  const create = (title?: string, folder = "", content?: string, options: { open?: boolean } = {}): string | null => {
+  const create = (title?: string, folder = "", content?: string, options: { open?: boolean; writtenBy?: "ai" } = {}): string | null => {
     // A note that cannot be saved is a note that vanishes on the next reload, so it is not made at all
     // while the start is failed: the person is told, and the editor never opens on it.
     const refused = refuseWrite();
@@ -806,7 +806,7 @@ export default function App() {
     const id = uid();
     // The command makes the title unique, seeds the heading from it and reads the clock at the moment it
     // runs, so all three happen in one place and the new note has an undo entry like any other change.
-    const out = session.run(createNote({ id, title: title || "Untitled", folder, content }));
+    const out = session.run(createNote({ id, title: title || "Untitled", folder, content, writtenBy: options.writtenBy }));
     // A refused command must not open a note: the id is only a note once the command applied it, and
     // opening it regardless is how a person ends up looking at a note that does not exist.
     if (!out.ok) { setToast(out.reason); return null; }
@@ -1538,6 +1538,9 @@ export default function App() {
           return;
         }
         if (cut) setToast(`"${f.name}" is ${text.length.toLocaleString()} characters and a note holds ${NOTE_CONTENT_LIMIT.toLocaleString()}, so the note was imported with the end cut off.`);
+        // A plain .md import used to finish in silence: the row appeared and nothing said the file had been
+        // taken. The row is the evidence, and this is the word that goes with it.
+        else setToast(`Imported “${f.name}” as a note.`);
         return;
       }
       if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }
@@ -1878,7 +1881,7 @@ export default function App() {
               </span>
               <span className="text-[10px] text-dim">{loose.length}</span>
             </div>
-            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} written={n.writtenBy === "ai"} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })()}
@@ -1901,7 +1904,7 @@ export default function App() {
                 <span className="text-[10px] text-dim">{items.length}</span>
               </span>
             </div>
-            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} written={n.writtenBy === "ai"} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
           </div>
         );
       })}
@@ -1927,7 +1930,7 @@ export default function App() {
   const filteredTree = tagFilter ? (
     <div className="flex-1 overflow-auto px-2 pb-4">
       <p className="px-3 py-2 text-xs text-dim">{tagged.length} note{tagged.length === 1 ? "" : "s"} tagged #{tagFilter}</p>
-      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
+      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} written={n.writtenBy === "ai"} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
       {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
     </div>
   ) : null;
@@ -2011,7 +2014,7 @@ export default function App() {
         ) : (
           shownFavourites.map((n) => isBookmark(n)
             ? <BookmarkRow key={n.id} note={n} onOpen={openNote} />
-            : <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)
+            : <NoteRow key={n.id} id={n.id} title={n.title} written={n.writtenBy === "ai"} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)
         )}
       </div>
       {tagsPane}
@@ -2324,6 +2327,7 @@ export default function App() {
             })} />
           } lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)}
           onTrashNote={remove}
+          createWritten={(t, c) => { create(t, "", c, { writtenBy: "ai" }); }}
           onEnableAI={enableFeature}
           createNoteInPlace={(t, c) => create(t, "", c, { open: false })}
           confirm={(request) => ask(request)} />
@@ -2532,8 +2536,8 @@ export default function App() {
             )}
             {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
             <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
-            {hiddenOn && hidden.reason && (
-              <div dir="auto" className="px-4 pb-1 text-xs text-dim">{hidden.reason}</div>
+            {hiddenOn && (
+              <div dir="auto" className="px-4 pb-1 text-xs text-dim" data-testid="hidden-line">{hiddenLine(hidden.pairs.length, hidden.reason)}</div>
             )}
             <div className="min-h-0 flex-1">
               <Graph
