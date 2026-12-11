@@ -126,3 +126,32 @@ test("a name that is taken becomes a new note beside the old one, and the old on
   expect(original?.content, "the note that was already here did not change").toBe(`# Budget review\n\n${BUDGET}`);
   expect((workspace.notes.find((n) => n.title === "Budget review 2") as unknown as { writtenBy?: string }).writtenBy).toBe("ai");
 });
+
+/** The two screens he will judge, at a phone's size. Run with AI_SHOTS=1. */
+test.describe("screenshots for review", () => {
+  test.skip(!process.env.AI_SHOTS, "screenshots are taken on demand");
+  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+  test("the write offer, the preview, and the note it made", async ({ page }) => {
+    await withAI(page, { write: true });
+    await fakeModel(page);
+    await seedNote(page, "Budget review", `# Budget review\n\n${BUDGET}`);
+    await ask(page, "budget timeline");
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "/downloads/ai-1-offer.png" });
+
+    await page.getByTestId("write-as-note").click();
+    await expect(page.getByTestId("written-preview")).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: "/downloads/ai-2-preview.png" });
+
+    await page.getByTestId("save-written").click();
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: "/downloads/ai-3-saved.png" });
+    await goToSection(page, "notes");
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "/downloads/ai-4-list.png" });
+    await noteRow(page, "Budget and timeline").click();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: "/downloads/ai-5-note.png" });
+  });
+});
