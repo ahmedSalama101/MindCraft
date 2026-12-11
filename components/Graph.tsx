@@ -225,9 +225,15 @@ export default function Graph({
     // draws - a tick, a resize, a rebuild because a parent re-rendered - draws the same position for the
     // same instant. Storing it meant every rebuild cleared it and the next tick put it back, which on the
     // live build was a 4px sawtooth at rest, measured as 29 of 70 frames jumping more than a pixel.
-    const DRIFT_AMPLITUDE = 1.6; // graph units, so roughly a pixel and a half at 100%
-    const DRIFT_PERIOD_MS = 6400;
-    const DRIFT_FPS = 20;
+    // Reduce motion does not mean a dead picture, it means a slower and a smaller one. Gating the drift on
+    // this setting is what made his graph go completely still the moment he let go of a node: on a phone
+    // with Reduce Motion on, measured on root, the picture drew one distinct frame in five seconds. The
+    // setting is the device's, not a switch in here, so the shape changes and the motion stays.
+    const stillMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const driftShape = () =>
+      stillMotion.matches
+        ? { amplitude: 1.6, period: 12000, fps: 12 } // graph units, so about two pixels at 100%
+        : { amplitude: 3.2, period: 9000, fps: 24 };
     let drifting = false;
 
     /** A stable phase for one note's drift, so a node keeps its place in the cycle across rebuilds. */
@@ -242,14 +248,18 @@ export default function Graph({
 
     function draw() {
       if (drifting) {
-        const t = (performance.now() / DRIFT_PERIOD_MS) * Math.PI * 2;
+        const shape = driftShape();
+        const t = (performance.now() / shape.period) * Math.PI * 2;
         for (let i = 0; i < nodes.length; i += 1) {
           // The phase comes from the note's id, not its place in the array: the array is rebuilt whenever
           // the note list changes, and an index-keyed phase made every node jump to its neighbour's
           // position in the cycle - 14px in one frame on the live build.
           const phase = driftPhase(nodes[i].id);
-          nodes[i].ox = Math.sin(t + phase) * DRIFT_AMPLITUDE;
-          nodes[i].oy = Math.cos(t * 0.83 + phase) * DRIFT_AMPLITUDE;
+          // Two slow waves per axis, the second well off the first's frequency, so the nodes do not move in
+          // step with each other and the picture reads as alive rather than as a mechanism. A single wave of
+          // one and a half graph units was measurable and invisible: he called the result dead.
+          nodes[i].ox = (Math.sin(t + phase) + 0.45 * Math.sin(t * 0.37 + phase * 1.7)) * shape.amplitude;
+          nodes[i].oy = (Math.cos(t * 0.83 + phase) + 0.45 * Math.cos(t * 0.29 + phase * 2.1)) * shape.amplitude;
         }
       }
       const c = palette();
@@ -400,7 +410,6 @@ export default function Graph({
       }
       raf = requestAnimationFrame(frame);
     };
-    const stillMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let driftRaf = 0;
     let driftLast = 0;
     const clearDrift = () => {
@@ -417,7 +426,7 @@ export default function Graph({
     const driftTick = (now: number) => {
       if (!alive || !drifting) return;
       driftRaf = requestAnimationFrame(driftTick);
-      if (now - driftLast < 1000 / DRIFT_FPS) return;
+      if (now - driftLast < 1000 / driftShape().fps) return;
       driftLast = now;
       // A hand on the picture wins: while dragging, panning or pinching, a node drifting under a finger
       // reads as the graph fighting back.
@@ -425,17 +434,14 @@ export default function Graph({
       draw();
     };
     const startDrift = () => {
-      if (drifting || stillMotion.matches || nodes.length === 0) return;
+      if (drifting || nodes.length === 0) return;
       drifting = true;
       driftLast = 0;
       driftRaf = requestAnimationFrame(driftTick);
     };
-    const onMotionChange = () => {
-      if (!stillMotion.matches) return;
-      stopDrift();
-      clearDrift();
-      draw();
-    };
+    // The setting changed while the graph is open: the shape is read on every tick and every draw, so this
+    // only has to paint the new one. It does not stop the drift - that was the bug, not the remedy.
+    const onMotionChange = () => draw();
     stillMotion.addEventListener("change", onMotionChange);
 
     const start = () => {
