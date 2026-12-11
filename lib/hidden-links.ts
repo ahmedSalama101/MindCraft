@@ -55,6 +55,13 @@ export type HiddenCalibration = { ok: true; min: number } | { ok: false; reason:
  *  An empty line is a dead end: "nothing found" and "not working" look the same, and the person is left to
  *  guess which one they are looking at. So the count is always said, in words, whenever the feature is on and
  *  there is nothing else to report. */
+/** What the graph says when the feature is switched off.
+ *
+ *  It used to say nothing at all, so the feature did not exist on a fresh browser: the one place it lives was
+ *  empty, and "off" was indistinguishable from "not built". The switch is offered here, in place, so the
+ *  capability is discoverable without hunting through settings. */
+export const HIDDEN_OFF_LINE = "Hidden links are off. Turn them on to see the connections your notes imply.";
+
 export function hiddenLine(pairs: number, reason: string): string {
   if (reason) return reason;
   if (pairs === 0) return "Hidden links: none found in these notes yet. Add a few notes on the same subject and they will appear here.";

@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import Editor from "./Editor";
 import Graph from "./Graph";
 import HiddenLinkModal from "./HiddenLinkModal";
-import { hiddenCalibration, hiddenLine, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
+import { HIDDEN_OFF_LINE, hiddenCalibration, hiddenLine, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
 import { featureOn } from "@/lib/ai";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
@@ -2668,9 +2668,16 @@ export default function App() {
             )}
             {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
             <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
-            {hiddenOn && (
-              <div dir="auto" className="px-4 pb-1 text-xs text-dim" data-testid="hidden-line">{hiddenLine(hidden.pairs.length, hidden.reason)}</div>
-            )}
+            {/* The line is always drawn while the graph is open: switched off used to mean nothing on
+                screen, which reads as a feature that does not exist. The switch is offered in place. */}
+            <div dir="auto" className="px-4 pb-1 text-xs text-dim" data-testid="hidden-line">
+              {hiddenOn ? hiddenLine(hidden.pairs.length, hidden.reason) : (
+                <>
+                  {HIDDEN_OFF_LINE}{" "}
+                  <button onClick={() => enableFeature("hidden")} className="text-accent underline" data-testid="hidden-turn-on">Turn them on</button>
+                </>
+              )}
+            </div>
             <div className="min-h-0 flex-1">
               <Graph
                 notes={graphNotes}

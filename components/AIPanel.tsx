@@ -302,6 +302,15 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
     if (state === "changed") onNotice?.(`“${source.title}” changed after this answer, so the passage may have moved.`);
   };
 
+  /** A feature that is off, said plainly, with the switch beside it. */
+  const OffPanel = ({ name, onEnable }: { name: string; onEnable: () => void }) => (
+    <div className="m-4 rounded-xl bg-panel p-4 text-sm" data-testid="ai-off-panel">
+      <div className="mb-1 font-semibold">{name} is off</div>
+      <p className="mb-3 text-dim">It is switched off for this device, so nothing is sent anywhere. Turn it on here, and it stays off until you use it.</p>
+      <button onClick={onEnable} className="rounded-lg bg-accent px-4 py-2.5 font-medium text-black" data-testid="ai-off-turn-on">Turn it on</button>
+    </div>
+  );
+
   const needKey = (
     <div className="m-4 rounded-xl bg-panel p-4 text-sm">
       <div className="mb-1 font-semibold">Add an API key to use AI</div>
@@ -334,13 +343,17 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
       <div className="safe-t flex flex-wrap items-center gap-1 px-3 pb-2 pt-[max(1rem,var(--safe-top))]">
         <BackButton onClick={onBack} />
         <h2 className="mr-2 text-lg font-bold">MindCraft AI</h2>
-        {(["ask", "draft", "tools", "review", "dupes", "setup"] as Sub[]).filter((s) => s === "setup" || (s === "ask" ? askOn : s === "draft" ? draftOn : s === "review" ? reviewOn : s === "dupes" ? dupesOn : toolsOn)).map((s) => (
+        {/* Every tab is drawn, whether or not its feature is on: a surface that hides itself looks like a
+            surface that was never built, which is exactly how the AI section read on a fresh browser. An off
+            tab opens on a screen that says so and offers the switch. */}
+        {(["ask", "draft", "tools", "review", "dupes", "setup"] as Sub[]).map((s) => (
           <button key={s} onClick={() => setSub(s)} className={`rounded-md px-3 py-2 text-sm ${sub === s ? "bg-line text-accent" : "text-dim active:bg-line"}`}>{s === "ask" ? "Ask" : s === "draft" ? "Draft" : s === "tools" ? "Note tools" : s === "review" ? "Review" : s === "dupes" ? "Duplicates" : "Setup"}</button>
         ))}
       </div>
 
       {sub === "setup" && <div className="min-h-0 flex-1 overflow-auto"><AISetup cfg={cfg} onChange={setCfg} semantic={semanticSettings} indexing={indexing} /></div>}
 
+      {sub === "tools" && !toolsOn && <OffPanel name="Note tools" onEnable={() => onEnableAI("summarize")} />}
       {sub === "tools" && toolsOn && <div className="min-h-0 flex-1 space-y-3 overflow-auto px-4 pb-4">
         <label className="block space-y-1 text-sm"><span>Choose a note</span>
           <select dir="auto" className="w-full rounded-lg border border-line bg-bg px-3 py-2" value={toolNote?.id ?? ""} onChange={(e) => setToolId(e.target.value)}>
@@ -353,11 +366,15 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
           createNote={createNote} onNotice={onNotice} onEnable={onEnableAI} />}
       </div>}
 
+      {sub === "review" && !reviewOn && <OffPanel name="Weekly review" onEnable={() => onEnableAI("weekly")} />}
+      {sub === "dupes" && !dupesOn && <OffPanel name="Find duplicates" onEnable={() => onEnableAI("duplicates")} />}
       {sub === "review" && reviewOn && <WeeklyReview notes={notes} cfg={cfg} onSetup={() => setSub("setup")} createNote={createNote} onNotice={onNotice} />}
 
       {sub === "dupes" && dupesOn && <DuplicatesPanel notes={notes} cfg={cfg} onSetup={() => setSub("setup")}
         createNote={createNoteInPlace} onTrashNote={onTrashNote} confirm={confirm} onNotice={onNotice} />}
 
+      {sub === "ask" && !askOn && <OffPanel name="Ask your notes" onEnable={() => onEnableAI("ask")} />}
+      {sub === "draft" && !draftOn && <OffPanel name="Draft a note" onEnable={() => onEnableAI("draft")} />}
       {sub === "ask" && askOn && (!keyed ? needKey : (
         <>
           <div className="min-h-0 flex-1 space-y-3 overflow-auto px-3 pb-3">
