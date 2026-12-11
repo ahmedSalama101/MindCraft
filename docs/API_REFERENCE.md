@@ -1,6 +1,6 @@
 # MindCraft API Contract v1
 
-Status: draft v0.2 (2026-12-05). The auth, workspace and member, note, tag, search, attachment, backup, audit and collection endpoints below are **[EXISTS]**: 50 routes are declared across eleven routers, 49 of them under `/api/v1` plus the root `/health` alias (`services/api/api/main.py:29-40`), backed by eight Alembic migrations, and covered by the API tests that run in CI. The AI, memory, graph and jobs surface is **[PLANNED]** and has no route; those rows are kept in the [Planned surface](#planned-surface) section at the end so this file still says what was designed, and so nothing reads as shipped when it is not.
+Status: draft v0.3 (2026-12-11). The auth, workspace and member, note, tag, search, attachment, backup, audit, collection and sync endpoints below are **[EXISTS]**: 51 routes are declared across twelve routers, 50 of them under `/api/v1` plus the root `/health` alias (`services/api/api/main.py`), backed by nine Alembic migrations, and covered by the API tests that run in CI. `services/api/tests/test_doc_truth.py` fails when this file and the mounted routes disagree in either direction. The AI, memory, graph and jobs surface is **[PLANNED]** and has no route; those rows are kept in the [Planned surface](#planned-surface) section at the end so this file still says what was designed, and so nothing reads as shipped when it is not.
 
 Base path `/api/v1`. JSON in, JSON out, UTF-8. Timestamps are RFC 3339 UTC. Errors follow one shape.
 
@@ -118,6 +118,22 @@ A collection is a grouping beside `notes.folder`, never a replacement for it. De
 | GET | `/collections/{id}/notes` | the notes in one collection |
 | POST | `/collections/{id}/notes` | add a note by `{note_id}`; 409 if it is already there, 404 if it is deleted or in another workspace |
 | DELETE | `/collections/{id}/notes/{note_id}` | remove a note from the collection, leaving the note alone |
+
+## Sync
+
+One call carries the deltas a device wants applied and returns the changes it has not seen (ADR-0030). The caller needs the `editor` role, because the call can write; a workspace the caller is not a member of is `403`, not an empty result.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/workspaces/{wid}/sync` | apply note deltas, then return the changes above `since` |
+
+Request: `{client_id, since, limit, deltas: [{client_note_id, op, base_revision, title?, body?, folder?, properties?, pinned?, tags?, client_updated_at?}]}`. `op` is `upsert`, `delete` or `restore`; `base_revision` is the revision the delta was based on, and `0` means "the server has never seen this note".
+
+Each delta answers `applied` (with the new `revision`), `conflict` (with the server's `current` note, which the client keeps beside its own copy rather than overwriting), or `rejected` (with the `field` and a reason; retrying it unchanged will keep failing). A delta whose answer was lost is answered again rather than applied twice: `(client_id, note_id, base_revision)` is the replay key.
+
+The response carries `changes` above `since`, oldest first, each with `client_note_id`, `note_id`, `op`, `revision`, `deleted`, and the note's fields; `cursor` is the highest change id in the page, and `has_more` says whether to ask again.
+
+A stale `base_revision` answers `conflict`, not `412 Precondition Failed`, and the single-note routes answer `409` for the same case. That deviation from RFC 9110 is deliberate and recorded in ADR-0030.
 
 ## Audit
 

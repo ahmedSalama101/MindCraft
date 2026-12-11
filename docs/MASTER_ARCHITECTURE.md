@@ -40,7 +40,7 @@ Each domain owns its tables and exposes one service module. Cross-domain reads g
 | --- | --- | --- | --- | --- |
 | 1 | Identity | Security & Governance (identity half) | `users`, `refresh_tokens`, `api_tokens` | BACKEND ONLY |
 | 2 | Workspaces | Security & Governance (tenancy half) | `workspaces`, `memberships` | BACKEND ONLY |
-| 3 | Knowledge Core | Knowledge Core, Intelligent Editor (storage half) | `notes`, `collections`, `note_collections` | EXISTS in the app (IndexedDB); BACKEND ONLY on the server |
+| 3 | Knowledge Core | Knowledge Core, Intelligent Editor (storage half) | `notes`, `collections`, `note_collections`, `note_changes` (the sync cursor) | EXISTS in the app (IndexedDB); BACKEND ONLY on the server |
 | 4 | Organisation | Knowledge Core (tags, folders) | `tags`, `note_tags`, `tag_corrections`; folders live in the note body | EXISTS in the app; BACKEND ONLY on the server |
 | 5 | Files | Knowledge Core (attachments) | `attachments`, `orphaned_files` | EXISTS in the app (IndexedDB `mindcraft-files`); BACKEND ONLY on the server, with a local-disk and an S3 adapter |
 | 6 | Retrieval | Intelligence & Retrieval | `chunks`, `embeddings` (**not migrated**) | EXISTS in the browser (word ranking plus optional embeddings); server side PLANNED |

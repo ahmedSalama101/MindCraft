@@ -1,6 +1,6 @@
 # MindCraft Data Model
 
-Status: draft v0.3 (2026-12-11). Section 1 is the browser schema and **[EXISTS]**. The Postgres schema in the rest of this file is written as eight Alembic migrations (`services/api/migrations/versions/0001`-`0008`) and applied by the API tests, by the compose job in CI, and by the deployed service, whose health endpoint reports migration `0008_tag_corrections`. **[PLANNED]** marks what no migration creates: the pgvector image is in use, but there is no `vector` column and no extension created yet.
+Status: draft v0.3 (2026-12-11). Section 1 is the browser schema and **[EXISTS]**. The Postgres schema in the rest of this file is written as nine Alembic migrations (`services/api/migrations/versions/0001`-`0009`) and applied by the API tests, by the compose job in CI, and by the deployed service, whose health endpoint reports the migration it has applied. **[PLANNED]** marks what no migration creates: the pgvector image is in use, but there is no `vector` column and no extension created yet.
 
 Rules applied throughout:
 - Every table has `id uuid primary key default gen_random_uuid()`.
@@ -217,6 +217,34 @@ create table saved_searches (
   created_at timestamptz not null default now()
 );
 ```
+
+## 4.2 Sync change log [EXISTS]
+
+One row per note mutation, and the cursor a client catches up from (ADR-0030). `id` is the cursor:
+a device sends the highest id it has applied and receives the rows above it. `client_id` and
+`base_revision` are the replay key, so a delta whose answer was lost is answered again instead of
+applied twice.
+
+```sql
+create table note_changes (
+  id bigserial primary key,
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  note_id uuid not null references notes(id) on delete cascade,
+  op text not null check (op in ('upsert', 'delete', 'restore')),
+  revision int not null,
+  client_id text,
+  base_revision int,
+  actor_id uuid references users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index note_changes_ws_id on note_changes (workspace_id, id);
+create unique index note_changes_replay on note_changes (workspace_id, note_id, client_id, base_revision)
+  where client_id is not null;
+```
+
+Migration `0009_note_changes` also gives every note that already exists one row, so a device that has
+never synced receives the whole corpus through the same path as a change rather than a separate
+first-sync code path.
 
 ## 5. Retrieval [PLANNED]
 
