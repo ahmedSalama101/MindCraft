@@ -23,14 +23,12 @@ import { bowOf, controlWithBow, distanceToCurve } from "@/lib/graph-curve";
 import { d3OptionsFrom, stepD3 } from "@/lib/graph-d3";
 
 /** A node's radius: the bigger a note's degree, the bigger its dot. */
-/** How big a dot is, and this is the number his recording set.
+/** How big a dot is. 6px at the smallest and 14px at the biggest, by degree - the sizing he already had.
  *
- *  Ours were 6px at the smallest and 14px at the biggest: at a few hundred notes that is a picture of
- *  overlapping discs with the links hidden underneath them. Obsidian's graph draws leaves as dots barely two
- *  pixels across and lets the hubs be the only things with size, which is what makes a dense cluster read as
- *  texture and a hub read as a hub. Degree still decides the size, but on a square root and from a much
- *  smaller floor, so a leaf stays a speck and a ten-link hub is still visibly a hub. */
-const nodeRadius = (deg: number) => 1.7 + Math.min(5.2, Math.sqrt(deg) * 1.35);
+ *  I shrank these to 1.7px to match the dots in his Obsidian recording, and he does not want them: at his
+ *  notebook's size the small dots read as specks, and he asked for the size he knows. Put back exactly as it
+ *  was. The fainter links stay, because that part he did not object to. */
+const nodeRadius = (deg: number) => 6 + Math.min(8, deg * 1.5);
 /** A bookmark's half-width. Slightly under the radius so the square reads as the same weight as the dot. */
 const squareHalf = (deg: number) => nodeRadius(deg) * 0.9;
 
@@ -415,7 +413,7 @@ export default function Graph({
         if (!labelled.has(n.id) && n.id !== active) continue;
         const r = nodeRadius(n.deg);
         const text = n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title;
-        const ty = py(n) + r + 11 / v.zoom;
+        const ty = py(n) + r + 13 / v.zoom;
         ctx.strokeText(text, px(n), ty);
         ctx.fillText(text, px(n), ty);
       }
