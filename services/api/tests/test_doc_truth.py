@@ -338,3 +338,37 @@ def test_the_stated_browser_versions_match_the_code() -> None:
         f"docs/DATABASE_SCHEMA.md says schemaVersion {stated_schema.group(1)}, "
         f"lib/settings.ts says {schema_version.group(1)}"
     )
+
+
+# ----------------------------------------------------------------------------------------------------------
+# The API's own README. It claimed, months after the fact, that auth, workspaces, notes, tags, links, search,
+# attachments and import/export were "not implemented yet" while `api/main.py` mounted all of them. The list
+# under that heading is the one a developer reads first, so it is checked like any other claim.
+
+API_README = REPO / "services" / "api" / "README.md"
+NOT_IMPLEMENTED = re.compile(r"^##\s+What is not implemented yet\s*$(.*?)(?=^##\s|\Z)", re.MULTILINE | re.DOTALL)
+
+
+def mounted_routers() -> set[str]:
+    main = (API / "main.py").read_text(encoding="utf-8")
+    return {name for name, _ in re.findall(r"app\.include_router\((\w+)\.(\w+)", main)}
+
+
+def test_api_readme_does_not_call_a_mounted_router_unimplemented() -> None:
+    """Every router the service mounts is absent from the README's 'not implemented' section."""
+    text = API_README.read_text(encoding="utf-8")
+    section = NOT_IMPLEMENTED.search(text)
+    assert section, "services/api/README.md lost its 'What is not implemented yet' section"
+    # A claim is a name in a list - "auth, workspaces, notes, tags" - not a word in a sentence about notes in
+    # the browser. So a router counts as claimed-unimplemented when it starts a list item or follows a comma,
+    # a semicolon, a colon or "and", which is how the stale sentence was written.
+    body = section.group(1)
+    wrongly = sorted(
+        r for r in mounted_routers()
+        if re.search(rf"(?:^|[,;:]|\band\b)[ \t]*{re.escape(r)}\b", body, re.IGNORECASE | re.MULTILINE)
+    )
+    assert not wrongly, (
+        "services/api/README.md says these are not implemented, and api/main.py mounts them: "
+        f"{', '.join(wrongly)}. Either the README is out of date - move them to 'What is implemented today' - "
+        "or the router should not be mounted."
+    )

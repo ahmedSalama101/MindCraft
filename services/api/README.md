@@ -12,9 +12,18 @@ FastAPI service for the server deployment described in `docs/ARCHITECTURE.md`. T
 - Docker image, entrypoint that waits for Postgres then applies migrations, and a compose file with Postgres 16 plus pgvector. `Dockerfile`, `docker-compose.yml`, `scripts/entrypoint.sh`
 - Tests: 17, all passing. Health and readiness behaviour, error shape on 404, 405 and validation failures, model metadata against the schema doc, and offline migration SQL generation.
 
+- Routers for auth, tokens, workspaces, notes, tags, search, attachments, backup, audit and collections: 49
+  routes across 12 routers, all mounted in `api/main.py` and documented in `docs/API_REFERENCE.md`.
+- Tests: 249, covering auth, scopes, notes, tags, search, attachments, backup, audit, collections, rate limits,
+  concurrency, the migration, the schema drift and the documents themselves (`tests/test_doc_truth.py`).
+
 ## What is not implemented yet
 
-Auth routes, workspaces, notes, tags, links, search, attachments and import/export. They are specified in `docs/API_REFERENCE.md` and scheduled in `docs/PLAN_PHASE1.md` epics E3 to E7. No endpoint in this service accepts a user yet.
+- **The client half.** The PWA never calls this service: it keeps its notes in the browser and works with no
+  server. Accounts, sign-in and sharing exist here and nowhere in the app, so a person cannot use them yet.
+- **Sync.** There is no delta/push/pull endpoint. Two devices are still two notebooks.
+- Server-side retrieval and embeddings: the app does retrieval in the browser (`lib/retrieval.ts`).
+
 
 ## Run it
 
