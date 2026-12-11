@@ -96,6 +96,13 @@ export default function Graph({
   /** Fit is only known once the canvas has been measured, so it waits for the first layout. */
   const fit = useRef<(() => void) | null>(null);
   const [zoomLabel, setZoomLabel] = useState(100);
+  /** Obsidian's graph has a pause, and so does this: the drift keeps the picture alive, and a person who
+   *  wants to look at one arrangement without it moving under them has no other way to hold it still. */
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  /** Set inside the loop's effect, called when the pause is lifted: the loops stop scheduling themselves
+   *  while paused, so something has to start them again. */
+  const resume = useRef<() => void>(() => {});
 
   const full = useMemo(() => {
     const built = buildGraph(notes);
@@ -393,6 +400,12 @@ export default function Graph({
 
     const frame = () => {
       if (!alive) return;
+      // Paused: stop asking for frames. `running` goes false so lifting the pause starts the loop again
+      // instead of finding it already running and doing nothing.
+      if (pausedRef.current) {
+        running = false;
+        return;
+      }
       if (o.solver === "d3") stepD3(model, d3OptionsFrom(o), drag);
       else stepSimulation(model, o, drag);
       draw();
@@ -427,6 +440,11 @@ export default function Graph({
     };
     const driftTick = (now: number) => {
       if (!alive || !drifting) return;
+      if (pausedRef.current) {
+        drifting = false;
+        driftRaf = 0;
+        return;
+      }
       driftRaf = requestAnimationFrame(driftTick);
       if (now - driftLast < 1000 / driftShape().fps) return;
       driftLast = now;
@@ -457,6 +475,11 @@ export default function Graph({
       raf = requestAnimationFrame(frame);
     };
     repaint.current = draw;
+    resume.current = () => {
+      if (!alive || pausedRef.current) return;
+      if ((model.alpha ?? 0) > 0 && !running) start();
+      else startDrift();
+    };
     fit.current = () => {
       if (!W || !H) return;
       applyView(fitView(nodes, W, H));
@@ -591,6 +614,11 @@ export default function Graph({
     };
   }, [model, labelled, full, applyView, notes, folderHues, hiddenEdges, options, arrows, labelZoom]);
 
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (!paused) resume.current?.();
+  }, [paused]);
+
   const zoomBy = (factor: number) => applyView(zoomAt(viewRef.current, factor, { x: 0, y: 0 }));
 
   return (
@@ -601,6 +629,14 @@ export default function Graph({
         <span aria-live="polite" className="w-10 text-center tabular-nums">{zoomLabel}%</span>
         <button aria-label="Zoom in" onClick={() => zoomBy(1.25)} className="rounded px-2 py-1 active:bg-line">+</button>
         <button onClick={() => fit.current?.()} className="rounded px-2 py-1 active:bg-line">Fit</button>
+        <button
+          aria-label={paused ? "Resume the motion" : "Pause the motion"}
+          aria-pressed={paused}
+          onClick={() => setPaused((v) => !v)}
+          className={`rounded px-2 py-1 active:bg-line ${paused ? "text-accent" : ""}`}
+        >
+          {paused ? "▶" : "❚❚"}
+        </button>
       </div>
       {local && (
         // The badge is positioned with logical properties, so it has to inherit the page direction: a
