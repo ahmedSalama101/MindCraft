@@ -10,6 +10,7 @@
  *  so a note keeps the colour it already had.
  */
 import { PRESETS, parseColour } from "@/lib/palette";
+import { ColourPicker } from "./ui/colour-picker";
 
 export default function ColourPalette({ value, onPick, clearLabel }: {
   value: number | string | null;
@@ -32,23 +33,13 @@ export default function ColourPalette({ value, onPick, clearLabel }: {
             style={{ background: preset }}
           />
         ))}
-        {/* Any colour at all. The input is the operating system's picker, so it is the one the person already
-            knows, and the swatch beside it shows what they chose. */}
-        <label
-          className={`relative flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-line ${chosen ? "ring-2 ring-ink ring-offset-2 ring-offset-[rgb(var(--panel))]" : ""}`}
-          style={chosen && current ? { background: current } : undefined}
-          aria-label="Pick any colour"
-          data-testid="colour-custom"
-        >
-          {!chosen && <span aria-hidden="true" className="text-[13px] leading-none text-dim">+</span>}
-          <input
-            type="color"
-            value={chosen && current ? toHex(current) : "#8FA9C7"}
-            onChange={(e) => onPick(e.target.value)}
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-            aria-label="Choose a colour"
-          />
-        </label>
+        {/* Any colour at all, from the app's own picker rather than the operating system's dialog: the wheel,
+            the hex field and the swatch are one control, and it reads in both themes. */}
+        <ColourPicker
+          value={chosen && current ? toHex(current) : "#8FA9C7"}
+          chosen={!!chosen}
+          onChange={onPick}
+        />
       </div>
       <button
         onClick={() => onPick(null)}
