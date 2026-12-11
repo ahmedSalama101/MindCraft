@@ -69,7 +69,7 @@ test("nothing matched, so nothing was sent, and the two ways forward are offered
 
   await ask(page, "quantum chromodynamics lattice spacing");
 
-  await expect(page.getByText(/No note in this space matches that, so nothing was sent to the model/)).toBeVisible();
+  await expect(page.getByText(/searched this space for notes matching the words in your question and found none, so nothing was sent to the model/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Ask my 3 latest notes" })).toBeVisible();
   await expect(page.getByTestId("sent-line")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("ai-2-no-results.png") });

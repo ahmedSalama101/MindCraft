@@ -395,8 +395,19 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
             {turns.map((t, i) => t.role === "user" ? (
               <div key={i} className="ms-10 rounded-2xl rounded-ee-sm bg-accent/20 px-3 py-2 text-[15px]" dir="auto">{t.content}</div>
             ) : t.empty ? (
-              <div key={i} className="me-6 rounded-2xl rounded-es-sm bg-panel px-3 py-3 text-sm">
-                <p className="mb-2">{t.checkedMeaning ? "No note in this space matches that, so no notes were sent to the answer model." : "No note in this space matches that, so nothing was sent to the model."}</p>
+              <div key={i} className="me-6 rounded-2xl rounded-es-sm bg-panel px-3 py-3 text-sm" data-testid="ask-empty">
+                {/* An empty answer says what it looked for and what it did not look at. "Not in your notes" is a
+                    judgement only the answer model can make, and it makes it from the notes it was sent; when
+                    nothing was sent, the honest sentence is about the search, not about his notebook. */}
+                <p className="mb-1">I searched this space for notes matching the words in your question and found none, so nothing was sent to the model.</p>
+                {t.checkedMeaning ? (
+                  <p className="mb-2 text-dim">I also searched by meaning, in case the note says it in different words, and that found nothing either.</p>
+                ) : (
+                  <p className="mb-2 text-dim">
+                    Meaning search is off for this space, so a note that says the same thing in other words is not found.{" "}
+                    <button onClick={() => setSub("setup")} className="text-accent underline" data-testid="empty-setup-meaning">Set it up</button>
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <button onClick={() => inputRef.current?.focus()} className="rounded-lg bg-line px-3 py-2 text-sm">Try different words</button>
                   <button onClick={() => askLatest(t.empty!)} disabled={busy} className="rounded-lg bg-line px-3 py-2 text-sm text-accent disabled:opacity-40">Ask my 3 latest notes</button>

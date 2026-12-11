@@ -12,7 +12,7 @@ import { goToSection, noteRow, readWorkspace, seedNote } from "./helpers";
  */
 
 const BUDGET = "The budget is fixed for the quarter. The timeline is owned by the client team.\n";
-const ANSWER = "The budget is fixed for the quarter, and the client team owns the timeline.";
+const ANSWER = "The budget is fixed for the quarter, and the client team owns the timeline [1].";
 const WRITTEN = "# Budget and timeline\n\n- The budget is fixed for the quarter.\n- The client team owns the timeline.\n";
 
 async function withAI(page: Page, features: Record<string, boolean> = {}) {
@@ -29,14 +29,14 @@ async function withAI(page: Page, features: Record<string, boolean> = {}) {
 
 /** The model, answered here: the system prompt decides which of the two replies this call gets, so the ask
  *  and the write are both exercised without contacting a provider. */
-async function fakeModel(page: Page, written = WRITTEN) {
+async function fakeModel(page: Page, written = WRITTEN, answer = ANSWER) {
   await page.route("**/v1/chat/completions", async (route) => {
     const body = route.request().postData() ?? "";
     const isWrite = body.includes("You write one Markdown note");
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ choices: [{ message: { role: "assistant", content: isWrite ? written : ANSWER } }] }),
+      body: JSON.stringify({ choices: [{ message: { role: "assistant", content: isWrite ? written : answer } }] }),
     });
   });
 }
@@ -52,7 +52,9 @@ async function ask(page: Page, question: string) {
   await expect(box).toBeVisible();
   await box.fill(question);
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByTestId("write-as-note").or(page.getByText("Writing notes is off."))).toBeVisible({ timeout: 20_000 });
+  await expect(
+    page.getByTestId("write-as-note").or(page.getByText("Writing notes is off.")).or(page.getByTestId("write-not-offered")),
+  ).toBeVisible({ timeout: 20_000 });
 }
 
 test("writing is off until its switch is on, and says so where it would be used", async ({ page }) => {
@@ -105,6 +107,31 @@ test("a note is written from the answer, marked as the assistant's, and nothing 
   // And the editor says it where the note's own facts are, with the author in the properties bar.
   await row.click();
   await expect(page.getByTestId("ai-author")).toHaveText("written by the assistant");
+});
+
+test("an answer that is a refusal is never offered as a note, and cannot be written", async ({ page }) => {
+  await withAI(page, { write: true });
+  await fakeModel(page, WRITTEN, "Not in your notes");
+  await seedNote(page, "Budget review", `# Budget review\n\n${BUDGET}`);
+
+  await ask(page, "budget timeline");
+  // The button is not offered, and the panel says why instead of leaving a dead end.
+  await expect(page.getByTestId("write-not-offered")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("write-as-note")).toHaveCount(0);
+  await expect(page.getByTestId("write-not-offered")).toContainText("nothing in this answer to make a note from");
+  const notes = (await readWorkspace(page)).notes;
+  expect(notes.filter((n) => n.content.includes("Not in your notes")), "no note was written").toHaveLength(0);
+});
+
+test("an answer that cites nothing is not offered as a note either", async ({ page }) => {
+  await withAI(page, { write: true });
+  await fakeModel(page, WRITTEN, "The budget is probably fine this quarter.");
+  await seedNote(page, "Budget review", `# Budget review\n\n${BUDGET}`);
+
+  await ask(page, "budget timeline");
+  await expect(page.getByTestId("write-not-offered")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("write-not-offered")).toContainText("not grounded in your notes");
+  await expect(page.getByTestId("write-as-note")).toHaveCount(0);
 });
 
 test("a name that is taken becomes a new note beside the old one, and the old one is untouched", async ({ page }) => {
