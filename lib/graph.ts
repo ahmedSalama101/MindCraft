@@ -270,6 +270,10 @@ export function stepSimulation(
     }
     n.x += n.vx;
     n.y += n.vy;
+    // Nothing is laid out beyond the world the view can reach: a node out there is a note that is drawn off
+    // the picture and cannot be found again.
+    if (n.x > WORLD_LIMIT || n.x < -WORLD_LIMIT) { n.x = clamp(n.x, -WORLD_LIMIT, WORLD_LIMIT); n.vx = 0; }
+    if (n.y > WORLD_LIMIT || n.y < -WORLD_LIMIT) { n.y = clamp(n.y, -WORLD_LIMIT, WORLD_LIMIT); n.vy = 0; }
     if (speed > maxSpeed) maxSpeed = speed;
     total += speed;
     counted++;
@@ -417,6 +421,19 @@ export type GraphView = { zoom: number; panX: number; panY: number };
 
 export const ZOOM_MIN = 0.2;
 export const ZOOM_MAX = 3;
+/** The floor a *fit* may go to, which is not the floor a pinch may.
+ *
+ *  Fitting is the promise that everything comes back into the picture, and a layout can legitimately be
+ *  wider than a phone at the interaction floor: a note with two hundred links spreads the ring it sits in,
+ *  and at zoom 0.2 a 390px canvas shows 1,950px of world. A fit clamped to that floor would answer "here is
+ *  everything" while drawing a third of it. So the fit may go lower - far enough to hold the whole of
+ *  WORLD_LIMIT across a phone, 390 / (2 * 20,000) - and a pinch still stops at ZOOM_MIN, because a person
+ *  zooming out by hand wants to stop somewhere readable. */
+export const FIT_ZOOM_MIN = 0.005;
+/** The furthest a node may be laid out from the origin, in world pixels. The centre pull keeps a real layout
+ *  within a few hundred pixels; this is the guard that makes "a node somewhere the view cannot reach" a
+ *  thing that cannot happen at all, whatever the forces do. */
+export const WORLD_LIMIT = 20_000;
 export const VIEW_DEFAULTS: GraphView = { zoom: 1, panX: 0, panY: 0 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -431,6 +448,28 @@ export function zoomAt(view: GraphView, factor: number, at: { x: number; y: numb
 
 /** The view that fits every node in the canvas, with a margin so a node's circle and label are not cut
  *  off at the edge. */
+/** Keeps the picture where a hand can bring it back: the content's own centre is not allowed to leave the
+ *  canvas. Panning is how a person looks around, and it used to be unbounded, so the whole graph could be
+ *  dragged out of the frame and left there with nothing on screen to drag back. */
+export function clampPan(view: GraphView, nodes: readonly GraphNode[], width: number, height: number): GraphView {
+  if (!nodes.length || width <= 0 || height <= 0) return view;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of nodes) {
+    if (n.x < minX) minX = n.x;
+    if (n.x > maxX) maxX = n.x;
+    if (n.y < minY) minY = n.y;
+    if (n.y > maxY) maxY = n.y;
+  }
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  // Where the content's centre lands on screen, and the rectangle it may land in: the canvas itself.
+  const sx = width / 2 + view.panX + cx * view.zoom;
+  const sy = height / 2 + view.panY + cy * view.zoom;
+  const dx = clamp(sx, 0, width) - sx;
+  const dy = clamp(sy, 0, height) - sy;
+  return { zoom: view.zoom, panX: view.panX + dx, panY: view.panY + dy };
+}
+
 export function fitView(nodes: readonly GraphNode[], width: number, height: number, padding = 40): GraphView {
   if (!nodes.length || width <= 0 || height <= 0) return { ...VIEW_DEFAULTS };
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -442,7 +481,7 @@ export function fitView(nodes: readonly GraphNode[], width: number, height: numb
   }
   const spanX = Math.max(1, maxX - minX) + padding * 2;
   const spanY = Math.max(1, maxY - minY) + padding * 2;
-  const zoom = clamp(Math.min(width / spanX, height / spanY), ZOOM_MIN, ZOOM_MAX);
+  const zoom = clamp(Math.min(width / spanX, height / spanY), FIT_ZOOM_MIN, ZOOM_MAX);
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
   return { zoom, panX: -cx * zoom, panY: -cy * zoom };

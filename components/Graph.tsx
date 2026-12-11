@@ -11,6 +11,7 @@ import {
   VIEW_DEFAULTS,
   buildGraph,
   cacheLayout,
+  clampPan,
   fitView,
   labelledNodes,
   localGraph,
@@ -420,6 +421,9 @@ export default function Graph({
       ctx.lineWidth = 1;
     }
 
+    /** True once the person pans, pinches or zooms. After that the view is theirs and the layout may not take
+     *  it back; before it, a settle refits, so a graph that spread while it cooled is still shown whole. */
+    let touched = false;
     const frame = () => {
       if (!alive) return;
       // Paused: stop asking for frames. `running` goes false so lifting the pause starts the loop again
@@ -442,6 +446,13 @@ export default function Graph({
         // for a handful of frames that moved the picture for no reason.
         running = false;
         model.alpha = 0;
+        // The layout spread while it cooled, so the fit taken at mount describes a picture that no longer
+        // exists: a hub and its notes can end up outside the frame and stay there. Unless the person has
+        // moved the view themselves, the settle fits what is actually there.
+        if (!touched && W && H) {
+          applyView(fitView(nodes, W, H));
+          draw();
+        }
         startDrift();
         return;
       }
@@ -544,6 +555,7 @@ export default function Graph({
         const span = Math.hypot(a.x - b.x, a.y - b.y);
         if (pinchSpan > 0 && span > 0) {
           const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          touched = true;
           applyView(zoomAt(viewRef.current, span / pinchSpan, mid));
           pinchSpan = span;
           draw();
@@ -553,7 +565,8 @@ export default function Graph({
       const p = centre(e);
       if (panning) {
         const v = viewRef.current;
-        viewRef.current = { ...v, panX: v.panX + (p.x - down.x), panY: v.panY + (p.y - down.y) };
+        touched = true;
+        viewRef.current = clampPan({ ...v, panX: v.panX + (p.x - down.x), panY: v.panY + (p.y - down.y) }, nodes, W, H);
         down = p;
         draw();
         return;
@@ -593,6 +606,7 @@ export default function Graph({
       const factor = Math.exp(-e.deltaY * 0.0015);
       const r = canvas.getBoundingClientRect();
       const at = { x: e.clientX - r.left - W / 2, y: e.clientY - r.top - H / 2 };
+      touched = true;
       applyView(zoomAt(viewRef.current, factor, at));
       draw();
     };
