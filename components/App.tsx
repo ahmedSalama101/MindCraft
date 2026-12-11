@@ -1141,8 +1141,9 @@ export default function App() {
    *  when the finger comes up: a slider that waits for a transaction stutters, and a slider that never
    *  writes forgets. */
   const setGraph = (next: Settings["graph"]) => setPrefs({ ...prefs, graph: next });
-  const commitGraph = async () => {
-    const graph = prefs.graph;
+  // The value is passed in rather than read back from `prefs`: a checkbox and its write happen in the same
+  // handler, and reading the record there would read the one from before the click and undo it.
+  const commitGraph = async (graph: Settings["graph"]) => {
     try {
       const written = await patchSettings(() => ({ graph }));
       setPrefs(written);
@@ -2309,8 +2310,8 @@ export default function App() {
                       step={step}
                       value={prefs.graph.forces[key]}
                       onChange={(e) => setGraph({ ...prefs.graph, forces: { ...prefs.graph.forces, [key]: Number(e.target.value) } })}
-                      onPointerUp={() => void commitGraph()}
-                      onKeyUp={() => void commitGraph()}
+                      onPointerUp={(e) => void commitGraph({ ...prefs.graph, forces: { ...prefs.graph.forces, [key]: Number((e.target as HTMLInputElement).value) } })}
+                      onKeyUp={(e) => void commitGraph({ ...prefs.graph, forces: { ...prefs.graph.forces, [key]: Number((e.target as HTMLInputElement).value) } })}
                       aria-label={label}
                       className="min-w-0 flex-1"
                     />
@@ -2318,7 +2319,7 @@ export default function App() {
                   </label>
                 ))}
                 <label className="flex items-center gap-[var(--gap-2)]">
-                  <input type="checkbox" checked={prefs.graph.arrows} onChange={(e) => { setGraph({ ...prefs.graph, arrows: e.target.checked }); void commitGraph(); }} />
+                  <input type="checkbox" checked={prefs.graph.arrows} onChange={(e) => { const next = { ...prefs.graph, arrows: e.target.checked }; setGraph(next); void commitGraph(next); }} />
                   <span>Arrows on links</span>
                 </label>
                 <label className="flex items-center gap-[var(--gap-2)]">
@@ -2330,8 +2331,8 @@ export default function App() {
                     step={5}
                     value={prefs.graph.labelZoom}
                     onChange={(e) => setGraph({ ...prefs.graph, labelZoom: Number(e.target.value) })}
-                    onPointerUp={() => void commitGraph()}
-                    onKeyUp={() => void commitGraph()}
+                    onPointerUp={(e) => void commitGraph({ ...prefs.graph, labelZoom: Number((e.target as HTMLInputElement).value) })}
+                    onKeyUp={(e) => void commitGraph({ ...prefs.graph, labelZoom: Number((e.target as HTMLInputElement).value) })}
                     aria-label="Labels below zoom"
                     className="min-w-0 flex-1"
                   />
