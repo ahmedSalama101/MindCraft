@@ -2358,7 +2358,7 @@ export default function App() {
                       void commitGraph(next);
                     }}
                     aria-label="Layout solver"
-                    className="min-w-0 flex-1"
+                    className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-2)] text-ink"
                   >
                     <option value="ours">Tuned (the original)</option>
                     <option value="d3">d3 (Obsidian&apos;s arithmetic)</option>
