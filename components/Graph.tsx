@@ -18,6 +18,7 @@ import {
   stepSimulation,
   zoomAt,
 } from "@/lib/graph";
+import { bowOf, controlWithBow, distanceToCurve } from "@/lib/graph-curve";
 
 /** A node's radius: the bigger a note's degree, the bigger its dot. */
 const nodeRadius = (deg: number) => 6 + Math.min(8, deg * 1.5);
@@ -55,6 +56,8 @@ export default function Graph({
   onOpen,
   depth = 0,
   folderHues,
+  hiddenEdges,
+  onHiddenEdge,
 }: {
   notes: Note[];
   activeId: string | null;
@@ -65,6 +68,10 @@ export default function Graph({
   folderHues?: Record<string, number>;
   onOpen: (id: string) => void;
   depth?: number;
+  /** The links meaning implies and the text never wrote, as pairs of note ids. Empty when the feature is off,
+   *  which is how the graph he uses stays the graph it was until he turns it on. */
+  hiddenEdges?: readonly { a: string; b: string }[];
+  onHiddenEdge?: (a: string, b: string) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   /** Read inside the draw and pointer handlers, so a change of active note is a repaint and not a rebuild. */
@@ -108,6 +115,17 @@ export default function Graph({
     const dpr = window.devicePixelRatio || 1;
     let W = 0, H = 0, raf = 0, alive = true, running = false, still = 0, drawn = 0;
     const { nodes, edges } = model;
+    // The hidden links as curves. The bow is decided once per layout against every other node - that is the
+    // measurement that keeps a curve off its neighbours - and the control point is rebuilt from the current
+    // positions each frame, so a curve always starts and ends on the notes it links as they are drawn.
+    const nodeOf = new Map(nodes.map((n) => [n.id, n]));
+    const hidden = (hiddenEdges ?? [])
+      .map(({ a, b }) => ({ a: nodeOf.get(a), b: nodeOf.get(b) }))
+      .filter((p): p is { a: GraphNode; b: GraphNode } => !!p.a && !!p.b)
+      .map((p) => {
+        const others = nodes.filter((n) => n !== p.a && n !== p.b).map((n) => ({ x: n.x, y: n.y }));
+        return { ...p, ...bowOf({ x: p.a.x, y: p.a.y }, { x: p.b.x, y: p.b.y }, others) };
+      });
 
     const resize = () => {
       const r = canvas.getBoundingClientRect();
@@ -117,6 +135,19 @@ export default function Graph({
     };
 
     let drag: GraphNode | null = null, moved = false, down = { x: 0, y: 0 };
+    /** The hidden link under the finger when the press began, if there was one. A node always wins: opening a
+     *  note is what the graph is for, and a curve that stole the tap would be a worse control than no curve. */
+    let edgeDown: { a: GraphNode; b: GraphNode } | null = null;
+    const hiddenAt = (world: { x: number; y: number }) => {
+      const reach = 10 / viewRef.current.zoom;
+      for (const h of hidden) {
+        const ax = h.a.x + (h.a.ox ?? 0), ay = h.a.y + (h.a.oy ?? 0);
+        const bx = h.b.x + (h.b.ox ?? 0), by = h.b.y + (h.b.oy ?? 0);
+        const ctrl = controlWithBow({ x: ax, y: ay }, { x: bx, y: by }, h.bow, h.side);
+        if (distanceToCurve(world, { x: ax, y: ay }, { x: bx, y: by }, ctrl).distance < reach) return h;
+      }
+      return null;
+    };
     let panning = false;
     const pinch = new Map<number, { x: number; y: number }>();
     let pinchSpan = 0;
@@ -136,7 +167,7 @@ export default function Graph({
     // once per theme change rather than once per frame. Hard-coded hex here was a second palette: it did
     // not move when the theme did, and the violet it painted is not in the brand system at all.
     let themed: string | null = null;
-    let colours = { edge: "", node: "", leaf: "", active: "", label: "", bg: "" };
+    let colours = { edge: "", node: "", leaf: "", active: "", label: "", bg: "", sky: "" };
     const palette = () => {
       const key = document.documentElement.className;
       if (key === themed) return colours;
@@ -145,6 +176,9 @@ export default function Graph({
       const rgb = (name: string) => `rgb(${cs.getPropertyValue(name).trim().split(/\s+/).join(", ")})`;
       colours = {
         edge: rgb("--line-strong"),
+        // A hidden link is a different kind of edge, not a themed one: one bright sky blue in both themes, so
+        // it never reads as a link the person wrote and never disappears into the theme's lines.
+        sky: "rgb(56, 189, 248)",
         node: rgb("--accent-2"),
         leaf: rgb("--dim"),
         active: rgb("--accent"),
@@ -171,6 +205,18 @@ export default function Graph({
       ctx.beginPath();
       for (const [a, b] of edges) { ctx.moveTo(px(a), py(a)); ctx.lineTo(px(b), py(b)); }
       ctx.stroke();
+      if (hidden.length) {
+        ctx.strokeStyle = c.sky;
+        ctx.lineWidth = 1.4 / v.zoom;
+        ctx.beginPath();
+        for (const h of hidden) {
+          const ax = px(h.a), ay = py(h.a), bx = px(h.b), by = py(h.b);
+          const ctrl = controlWithBow({ x: ax, y: ay }, { x: bx, y: by }, h.bow, h.side);
+          ctx.moveTo(ax, ay);
+          ctx.quadraticCurveTo(ctrl.x, ctrl.y, bx, by);
+        }
+        ctx.stroke();
+      }
       // One path per colour: leaves, hubs, and the one note that is open. At 2,000 notes a call per node
       // was most of the frame.
       // One bucket per colour, so a folder is one fill rather than one fill per node. A note inside a
@@ -349,9 +395,11 @@ export default function Graph({
         return;
       }
       const p = centre(e);
-      const node = hit(toWorld(p));
+      const world = toWorld(p);
+      const node = hit(world);
       moved = false;
       down = p;
+      edgeDown = node ? null : hiddenAt(world);
       if (node) {
         drag = node;
         // A drag is something the person did, so the layout gets its heat back: the rest of the graph
@@ -400,6 +448,8 @@ export default function Graph({
       if (pinch.size < 2) pinchSpan = 0;
       if (panning) {
         panning = false;
+        // A tap that landed on a hidden link and did not turn into a pan: that is the link's own press.
+        if (!moved && edgeDown) onHiddenEdge?.(edgeDown.a.id, edgeDown.b.id);
         return;
       }
       if (drag && !moved) onOpen(drag.id);
@@ -449,7 +499,7 @@ export default function Graph({
       canvas.removeEventListener("pointercancel", onUp);
       canvas.removeEventListener("wheel", onWheel);
     };
-  }, [model, labelled, onOpen, full, applyView, notes, folderHues]);
+  }, [model, labelled, onOpen, full, applyView, notes, folderHues, hiddenEdges, onHiddenEdge]);
 
   const zoomBy = (factor: number) => applyView(zoomAt(viewRef.current, factor, { x: 0, y: 0 }));
 

@@ -10,7 +10,7 @@ export type SemanticBuild = { done: number; total: number };
 type ConfirmBuild = (message: string) => Promise<boolean>;
 const updates = "mindcraft:semantic-index";
 
-export function useSemantic(space: string, notes: Note[], showSettings: boolean, cfg: AIConfig) {
+export function useSemantic(space: string, notes: Note[], showSettings: boolean, cfg: AIConfig, wantVectors = false) {
   const [stored, setStored] = useState<{ space: string; data: SemanticSnapshot; failed?: boolean } | null>(null);
   const [run, setRun] = useState<{ space: string; progress: SemanticBuild } | null>(null);
   const [feedback, setFeedback] = useState<{ space: string; text: string } | null>(null);
@@ -36,7 +36,7 @@ export function useSemantic(space: string, notes: Note[], showSettings: boolean,
     // Never fetch vectors at startup. Only read the small approval record after the notebook is ready.
     // Settings loads progress on demand; queries load vectors only after the lexical fast path declines.
     const timer = setTimeout(() => {
-      const get = showSettings ? readSemantic(space) : readSemanticMeta(space).then((meta) => ({ ...blankSemantic(), meta }));
+      const get = showSettings || wantVectors ? readSemantic(space) : readSemanticMeta(space).then((meta) => ({ ...blankSemantic(), meta }));
       void get.then((data) => {
         if (alive) setStored({ space, data });
       }).catch(() => {
@@ -44,7 +44,7 @@ export function useSemantic(space: string, notes: Note[], showSettings: boolean,
       });
     }, 0);
     return () => { alive = false; clearTimeout(timer); };
-  }, [space, showSettings, epoch]);
+  }, [space, showSettings, wantVectors, epoch]);
   const data = stored?.space === space ? stored.data : null;
   const meta = data?.meta;
   const draft = useMemo(() => embeddingConfigOf(cfg), [cfg]);
@@ -129,6 +129,9 @@ export function useSemantic(space: string, notes: Note[], showSettings: boolean,
     loaded: !!data, failed: stored?.space === space && !!stored.failed,
     progress: run?.space === space ? run.progress : null, message: feedback?.space === space ? feedback.text : "",
     draft, config, meta, counts, lookup: config && meta?.indexed && !run ? lookup : undefined,
+    /** The whole index, vectors included, for the one caller that needs to compare notes with each other.
+     *  Only read when `wantVectors` asks for it: nothing else pays for loading vectors at startup. */
+    snapshot: data,
   };
 }
 

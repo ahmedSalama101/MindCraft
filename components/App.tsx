@@ -3,6 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import dynamic from "next/dynamic";
 import Editor from "./Editor";
 import Graph from "./Graph";
+import HiddenLinkModal from "./HiddenLinkModal";
+import { hiddenCalibration, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
+import { featureOn } from "@/lib/ai";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
 import SemanticSettings from "./SemanticSettings";
@@ -1023,7 +1026,19 @@ export default function App() {
   };
 
   const results = useMemo(() => runSearch(live, q).slice(0, 50), [q, live]);
-  const semantic = useSemantic(ready && !loadFailed ? spaceId.current : "", live, tab === "ai", cfg);
+  const semantic = useSemantic(ready && !loadFailed ? spaceId.current : "", live, tab === "ai", cfg, featureOn(cfg, "hidden"));
+  // The links meaning implies. Nothing is computed and no vector is read until the switch is on, and a space
+  // whose index was never calibrated for its own model draws nothing rather than borrowing a threshold.
+  const hiddenOn = featureOn(cfg, "hidden");
+  const hidden = useMemo(() => {
+    if (!hiddenOn) return { pairs: [] as HiddenPair[], reason: "" };
+    const snapshot = semantic.snapshot;
+    const calibration = hiddenCalibration(snapshot?.meta ?? null);
+    if (!calibration.ok) return { pairs: [] as HiddenPair[], reason: calibration.reason };
+    if (!snapshot) return { pairs: [] as HiddenPair[], reason: "The index is still loading." };
+    return { pairs: hiddenPairs(snapshot, live), reason: "" };
+  }, [hiddenOn, semantic.snapshot, live]);
+  const [hiddenOpen, setHiddenOpen] = useState<HiddenPair | null>(null);
   const semanticQuery = useRef<AbortController | null>(null);
   const [semanticResults, setSemanticResults] = useState<{ query: string; approval: string | undefined; hits: SemanticHit[]; status: string } | null>(null);
   useEffect(() => () => { semanticQuery.current?.abort(); }, [semantic.lookup]);
@@ -2256,7 +2271,23 @@ export default function App() {
             </div>
             {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
             <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
-            <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} depth={gDepth} folderHues={prefs.folderHues} /></div>
+            {hiddenOn && hidden.reason && (
+              <div dir="auto" className="px-4 pb-1 text-xs text-dim">{hidden.reason}</div>
+            )}
+            <div className="min-h-0 flex-1">
+              <Graph
+                notes={graphNotes}
+                activeId={activeId}
+                onOpen={openNote}
+                depth={gDepth}
+                folderHues={prefs.folderHues}
+                hiddenEdges={hidden.pairs}
+                onHiddenEdge={(a, b) => setHiddenOpen(hidden.pairs.find((p) => pairKey(p.a, p.b) === pairKey(a, b)) ?? null)}
+              />
+            </div>
+            {hiddenOpen && (
+              <HiddenLinkModal pair={hiddenOpen} notes={live} onClose={() => setHiddenOpen(null)} onOpen={(id) => { setHiddenOpen(null); openNote(id); }} />
+            )}
           </div>
         ) : tab === "settings" ? settingsPane : trashOpen ? (
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />

@@ -142,6 +142,20 @@ export function controlAt(a: Pt, b: Pt, others: readonly Pt[], ms: number, motio
   return { x: (a.x + b.x) / 2 + nx * bow, y: (a.y + b.y) / 2 + ny * bow };
 }
 
+/** The control point of a curve whose bow and side were decided once, when the layout was built.
+ *
+ *  The graph moves while the simulation runs, so the bow cannot be recomputed per frame against every other
+ *  node. Deciding it once and rebuilding only the control from the current positions keeps the ends exact -
+ *  the curve always starts and ends on the two notes as they are drawn - while the clearance was measured
+ *  against the layout it was laid out in. */
+export function controlWithBow(a: Pt, b: Pt, bow: number, side: 1 | -1): Pt {
+  const edge = length(sub(b, a));
+  if (!bow || !edge) return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const nx = (-(b.y - a.y) / edge) * side;
+  const ny = ((b.x - a.x) / edge) * side;
+  return { x: (a.x + b.x) / 2 + nx * bow, y: (a.y + b.y) / 2 + ny * bow };
+}
+
 /** The point on the curve at parameter `t`, 0 at the first note and 1 at the second. */
 export function pointAt(a: Pt, b: Pt, c: Pt, t: number): Pt {
   const k = 1 - t;
