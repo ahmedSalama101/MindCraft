@@ -480,9 +480,14 @@ export default function Graph({
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
     resize();
-    // A layout restored from the last visit is already settled: draw it and leave the loop alone.
-    if (model.alpha === 0) draw();
-    else start();
+    // A layout restored from the last visit is already settled: draw it and leave the simulation loop
+    // alone. It still breathes: the drift used to start only from the settle branch of that loop, so the
+    // first visit to the graph moved and every visit after it was a still picture. Measured on the live
+    // build: 143 frames over seven seconds, one distinct frame, 0.00px of movement.
+    if (model.alpha === 0) {
+      draw();
+      startDrift();
+    } else start();
 
     return () => {
       alive = false;
