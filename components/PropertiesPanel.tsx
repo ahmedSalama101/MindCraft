@@ -17,7 +17,7 @@ import type { Heading } from "@/lib/headings";
 import { PROPERTY_TYPES, fieldsOf, type Field, type PropertyType } from "@/lib/properties";
 import { frontmatterGaps } from "@/lib/frontmatter";
 import { isColourKey } from "@/lib/note-colour";
-import { basicProperties } from "@/lib/property-basics";
+import { basicProperties, type Basics } from "@/lib/property-basics";
 
 export type PanelTab = "properties" | "outline";
 
@@ -33,7 +33,7 @@ export type Props = {
   /** A type the person picked for this name, remembered by the app rather than written into the note. */
   types: Readonly<Record<string, PropertyType>>;
   /** The stamps the app keeps for this note, shown above his own properties and edited like them. */
-  basics?: { created: number; updated: number };
+  basics?: Basics;
   onType: (key: string, type: PropertyType) => void;
   /** Jump to a heading. `occurrence` says which of the headings that read alike this row is, so two sections
    *  with the same name are two places rather than one. */

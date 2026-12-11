@@ -19,6 +19,9 @@ export type NoteRowProps = {
   title: string;
   /** One grey line of the note's own words, so a row can be recognised without opening it. */
   preview?: string;
+  /** True for a note the assistant wrote. The row says so, because a note he did not write must be one he can
+   *  tell apart at a glance rather than by opening it. */
+  written?: boolean;
   /** The colour the note is drawn in, from the one reader (lib/note-colour.ts). Absent when it has none. */
   colour?: string | null;
   /** Opens the colour palette for this note. The dot is the control; the row's long press reaches the same
@@ -39,7 +42,7 @@ export type NoteRowProps = {
   onRender?: (id: string) => void;
 };
 
-export const NoteRow = memo(function NoteRow({ id, title, preview, tags, colour, onColour, selected, onOpen, onMenu, menuOpen, onRender }: NoteRowProps) {
+export const NoteRow = memo(function NoteRow({ id, title, preview, written, tags, colour, onColour, selected, onOpen, onMenu, menuOpen, onRender }: NoteRowProps) {
   onRender?.(id);
   const { pressing, handlers, swallowClick } = useRowMenu(id, onMenu);
 
@@ -61,7 +64,10 @@ export const NoteRow = memo(function NoteRow({ id, title, preview, tags, colour,
       className={`block min-w-0 flex-1 select-none rounded-md [-webkit-touch-callout:none] px-3 py-2.5 text-start active:bg-line ${menuOpen || pressing ? "note-row-pressing" : ""}`}
       dir="auto"
     >
-      <span className={`block truncate text-[15px] ${selected ? "text-accent" : ""}`}>{title}</span>
+      <span className="flex items-center gap-1.5">
+        <span className={`min-w-0 truncate text-[15px] ${selected ? "text-accent" : ""}`}>{title}</span>
+        {written ? <span className="shrink-0 rounded bg-line px-1 text-[10px] uppercase tracking-wide text-dim">AI</span> : null}
+      </span>
       {preview ? <span className="mt-0.5 block truncate text-xs text-dim">{preview}</span> : null}
       {/* The tags are on the row so a note says what it is about without being opened. Three is what fits
           on one line at this width; the count says the rest are there. */}

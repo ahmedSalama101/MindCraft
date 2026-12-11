@@ -104,7 +104,7 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
     {
       id: "note.create",
       label: "New note",
-      args: { id: "string", title: "string", folder: "text?", content: "text?", at: "number" },
+      args: { id: "string", title: "string", folder: "text?", content: "text?", writtenBy: "text?", at: "number" },
       precheck(state, args) {
         if (state.notes.some((n) => n.id === str(args, "id"))) return "A note with that id already exists.";
         if (!str(args, "title").trim()) return "A note needs a title.";
@@ -120,6 +120,9 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
           content: optStr(args, "content") ?? `# ${title}\n\n`,
           created: at,
           updated: at,
+          // Only the assistant's mark is a value this command understands. Anything else is not written, so a
+          // note's authorship cannot be set to something the app has no meaning for.
+          ...(optStr(args, "writtenBy") === "ai" ? { writtenBy: "ai" as const } : {}),
         };
         return withNotes(state, [note, ...state.notes]);
       },
@@ -581,7 +584,7 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
 
 /* Typed call builders. A shortcut, a palette entry or a component builds one of these, so the argument
  * names are checked where they are written instead of at the dispatcher. */
-export const createNote = (a: { id: string; title: string; folder?: string; content?: string; at?: number }): CommandCall =>
+export const createNote = (a: { id: string; title: string; folder?: string; content?: string; writtenBy?: "ai"; at?: number }): CommandCall =>
   ({ id: "note.create", args: { ...a } });
 export const duplicateNote = (a: { noteId: string; id: string; at?: number }): CommandCall =>
   ({ id: "note.duplicate", args: { ...a } });

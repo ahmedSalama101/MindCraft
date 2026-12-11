@@ -792,7 +792,7 @@ export default function App() {
     { id: "trash", label: "Move to Trash", danger: true, onSelect: () => remove(n.id) },
   ];
 
-  const create = (title?: string, folder = "", content?: string, options: { open?: boolean } = {}): string | null => {
+  const create = (title?: string, folder = "", content?: string, options: { open?: boolean; writtenBy?: "ai" } = {}): string | null => {
     // A note that cannot be saved is a note that vanishes on the next reload, so it is not made at all
     // while the start is failed: the person is told, and the editor never opens on it.
     const refused = refuseWrite();
@@ -800,7 +800,7 @@ export default function App() {
     const id = uid();
     // The command makes the title unique, seeds the heading from it and reads the clock at the moment it
     // runs, so all three happen in one place and the new note has an undo entry like any other change.
-    const out = session.run(createNote({ id, title: title || "Untitled", folder, content }));
+    const out = session.run(createNote({ id, title: title || "Untitled", folder, content, writtenBy: options.writtenBy }));
     // A refused command must not open a note: the id is only a note once the command applied it, and
     // opening it regardless is how a person ends up looking at a note that does not exist.
     if (!out.ok) { setToast(out.reason); return null; }
@@ -2257,6 +2257,7 @@ export default function App() {
             })} />
           } lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)}
           onTrashNote={remove}
+          createWritten={(t, c) => { create(t, "", c, { writtenBy: "ai" }); }}
           onEnableAI={enableFeature}
           createNoteInPlace={(t, c) => create(t, "", c, { open: false })}
           confirm={(request) => ask(request)} />
