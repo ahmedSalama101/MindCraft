@@ -15,6 +15,7 @@ import { unitAt, unitsOf, unwrapItem, type Unit } from "@/lib/live";
 import { headingElement, headingNodeAt, scrollToHeading } from "@/lib/anchors";
 import { toggleTaskAt } from "@/lib/tasks";
 import { useProgressiveChunks } from "@/lib/progressive";
+import { AI_AUTHOR } from "@/lib/ai-write";
 import { AIConfig, type AIFeature } from "@/lib/ai";
 import { withTags } from "@/lib/auto-tags";
 import AssistSheet from "./AssistSheet";
@@ -1380,6 +1381,14 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             <span dir="auto">{note.folder || "Unfiled"}</span>
             <span aria-hidden="true">·</span>
             <span>edited <bdi>{formatDay(note.updated)}</bdi></span>
+            {/* A note the assistant wrote says so where the note's own facts live, so it is never mistaken for
+                one he wrote, and it stays a note he can edit or delete like any other. */}
+            {note.writtenBy === "ai" ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span data-testid="ai-author">written by the assistant</span>
+              </>
+            ) : null}
           </div>
         </div>
       </header>
@@ -1433,7 +1442,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           <div className="motion-pop absolute inset-x-0 top-0 shadow-[var(--shadow-island)]">
             <PropertiesPanel
               content={note.content}
-              basics={{ created: note.created, updated: note.updated }}
+              basics={{ created: note.created, updated: note.updated, author: note.writtenBy === "ai" ? AI_AUTHOR : undefined }}
               headings={headings.from === note.content ? headings.rows : NO_HEADINGS}
               tab={panel}
               onTab={setPanel}

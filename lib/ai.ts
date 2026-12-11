@@ -5,7 +5,7 @@ export const ALLOWED_HOSTS: string[] = hosts;
 export const AI_FEATURES = {
   ask: "Ask your notes", draft: "Draft a note", summarize: "Summarize a note", tasks: "Make tasks", related: "Related notes",
   weekly: "Weekly review", tags: "Suggest tags", duplicates: "Find duplicates", translate: "Translate a note",
-  selection: "Act on a selection", hidden: "Hidden links",
+  selection: "Act on a selection", hidden: "Hidden links", write: "Write notes",
 } as const;
 export type AIFeature = keyof typeof AI_FEATURES;
 export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; model: string; remember: boolean;
@@ -14,7 +14,7 @@ export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; mo
  *  tags, a merge of two notes, a translation. They are off until the switch in AI settings says otherwise,
  *  in this device's own record. The older features keep their old reading - on unless turned off - because
  *  changing that would silently switch off an install that already relies on them. */
-export const OFF_BY_DEFAULT: ReadonlySet<AIFeature> = new Set<AIFeature>(["weekly", "tags", "duplicates", "translate", "selection", "hidden"]);
+export const OFF_BY_DEFAULT: ReadonlySet<AIFeature> = new Set<AIFeature>(["weekly", "tags", "duplicates", "translate", "selection", "hidden", "write"]);
 export const featureOn = (cfg: AIConfig, key: AIFeature) =>
   OFF_BY_DEFAULT.has(key) ? cfg.features?.[key] === true : cfg.features?.[key] !== false;
 export type Msg = { role: "user" | "assistant"; content: string };

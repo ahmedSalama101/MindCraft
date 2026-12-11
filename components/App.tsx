@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import Editor from "./Editor";
 import Graph from "./Graph";
 import HiddenLinkModal from "./HiddenLinkModal";
-import { hiddenCalibration, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
+import { hiddenCalibration, hiddenLine, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
 import { featureOn } from "@/lib/ai";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
@@ -94,10 +94,13 @@ const previewOf = (n: Note) => {
 import { NoteResultRow } from "./NoteResultRow";
 import type { MenuVia } from "./useRowMenu";
 import { createSession } from "@/lib/commands/session";
-import { appendCapture, appendToNote, createFolder, createNote, deleteNote, insertText, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
+import { appendCapture, appendToNote, createFolder, createNote, deleteNote, insertText, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit, vaultImport } from "@/lib/commands/note-commands";
 import { effectiveBindings, labelFor, resolve } from "@/lib/commands/keymap";
 import { afterCommand, afterTyping, undoRoute } from "@/lib/editor/undo-routing";
 import HotkeySettings from "./HotkeySettings";
+import VaultImport from "./VaultImport";
+import { folderReader, importVault, zipReader, type ImportProgress, type VaultReader, type VaultResult } from "@/lib/vault-import";
+import { stageVault } from "@/lib/vault-stage";
 import RescueSection from "./RescueSection";
 import SpaceMenu from "./SpaceMenu";
 import BookmarkDialog, { type BookmarkDraft } from "./BookmarkDialog";
@@ -381,6 +384,9 @@ export default function App() {
   /** The note whose version history the menu asked to open, consumed once by the editor. */
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
+  /** The vault import sheet, and the files the last import stored, so its undo can take them with it. */
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const vaultFiles = useRef<string[]>([]);
   const [revs, setRevs] = useState<{ noteId: string; list: Revision[] }>({ noteId: "", list: [] });
   /** The newest snapshot, so a retry re-sends the latest text and not the text of the failed attempt. */
   const latest = useRef<Workspace | null>(null);
@@ -800,7 +806,7 @@ export default function App() {
     { id: "trash", label: "Move to Trash", danger: true, onSelect: () => remove(n.id) },
   ];
 
-  const create = (title?: string, folder = "", content?: string, options: { open?: boolean } = {}): string | null => {
+  const create = (title?: string, folder = "", content?: string, options: { open?: boolean; writtenBy?: "ai" } = {}): string | null => {
     // A note that cannot be saved is a note that vanishes on the next reload, so it is not made at all
     // while the start is failed: the person is told, and the editor never opens on it.
     const refused = refuseWrite();
@@ -808,7 +814,7 @@ export default function App() {
     const id = uid();
     // The command makes the title unique, seeds the heading from it and reads the clock at the moment it
     // runs, so all three happen in one place and the new note has an undo entry like any other change.
-    const out = session.run(createNote({ id, title: title || "Untitled", folder, content }));
+    const out = session.run(createNote({ id, title: title || "Untitled", folder, content, writtenBy: options.writtenBy }));
     // A refused command must not open a note: the id is only a note once the command applied it, and
     // opening it regardless is how a person ends up looking at a note that does not exist.
     if (!out.ok) { setToast(out.reason); return null; }
@@ -1540,6 +1546,9 @@ export default function App() {
           return;
         }
         if (cut) setToast(`"${f.name}" is ${text.length.toLocaleString()} characters and a note holds ${NOTE_CONTENT_LIMIT.toLocaleString()}, so the note was imported with the end cut off.`);
+        // A plain .md import used to finish in silence: the row appeared and nothing said the file had been
+        // taken. The row is the evidence, and this is the word that goes with it.
+        else setToast(`Imported “${f.name}” as a note.`);
         return;
       }
       if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }
@@ -1696,6 +1705,63 @@ export default function App() {
       alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}${prefsText}${repairedNote}${missingText}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
+
+  /** An Obsidian vault: read it, store its files, and commit its notes as one step.
+   *
+   *  The same rule as every other import in this app: nothing is announced before it is on the device, and a
+   *  failed write takes back both the notes and the bytes it stored. */
+  const runVaultImport = useCallback(async (
+    openReader: () => VaultReader | Promise<VaultReader>,
+    signal: AbortSignal,
+    onProgress: (p: ImportProgress) => void,
+  ): Promise<VaultResult> => {
+    const refused = refuseWrite();
+    if (refused) throw new Error(refused);
+    const reader = await openReader();
+    const fileIds: string[] = [];
+    // The device's own numbers, read now: the import's budget is whatever is left minus a headroom, so the
+    // app never picks a size for a phone it cannot see. A browser that will not say falls back inside
+    // lib/vault-import.ts, and the sheet says which path ran.
+    const storage = await navigator.storage?.estimate?.().then((e) => ({ quota: e.quota, usage: e.usage })).catch(() => null) ?? null;
+    const result = await importVault(reader, workspace.current.notes, {
+      storeFile: async (blob, name, type) => {
+        const id = crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 20) : Math.random().toString(36).slice(2, 14) + Date.now().toString(36);
+        const stored = await restoreFile({ id, name: name.slice(0, 200), type, blob });
+        fileIds.push(stored.id);
+        return { id: stored.id };
+      },
+      commit: (newNotes, newFolders) => {
+        const token = stageVault(newNotes, newFolders);
+        const out = session.run(vaultImport({ token, fileIds: fileIds.join(",") }));
+        if (!out.ok) setToast(out.reason);
+        return out.ok;
+      },
+      onProgress,
+      signal,
+      storage,
+    });
+    if (result.cancelled || result.notes === 0) return result;
+    vaultFiles.current = fileIds;
+    try {
+      // Written before it is reported, for the reason the .md import writes first: a note that is only in
+      // the app is a note a closed tab takes away, and the sheet would have said it arrived.
+      const sent = { notes: workspace.current.notes, folders: workspace.current.folders };
+      adoptSaved(sent, await serial(() => saveSpaceNotes(spaceId.current, sent)));
+    } catch (err) {
+      session.undo();
+      for (const id of fileIds) await removeFile(id).catch(() => undefined);
+      throw new Error(`The vault was read, but this device could not save the notebook, so nothing was imported. ${describeStorageError(err)}`);
+    }
+    return result;
+  }, [refuseWrite, session, serial, adoptSaved]);
+
+  /** The sheet's own undo: the notes in one step, and the bytes the import stored with them. */
+  const undoVaultImport = useCallback(() => {
+    const out = session.undo();
+    if (!out.ok) { setToast(out.reason); return; }
+    for (const id of vaultFiles.current) void removeFile(id);
+    vaultFiles.current = [];
+  }, [session]);
 
   const eraseAll = async () => {
     const yes = await ask({
@@ -1889,7 +1955,7 @@ export default function App() {
     if (!row) return null;
     if (row.kind === "head") return treeHead(row);
     const n = row.note;
-    return <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
+    return <NoteRow key={n.id} id={n.id} title={n.title} written={n.writtenBy === "ai"} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
   };
 
   const tree = () => (
@@ -1937,7 +2003,7 @@ export default function App() {
   const taggedRow = (i: number) => {
     const n = tagged[i];
     if (!n) return null;
-    return <NoteRow key={n.id} id={n.id} title={n.title} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
+    return <NoteRow key={n.id} id={n.id} title={n.title} written={n.writtenBy === "ai"} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
   };
 
   const filteredTree = tagFilter ? (
@@ -2065,7 +2131,7 @@ export default function App() {
         ) : (
           shownFavourites.map((n) => isBookmark(n)
             ? <BookmarkRow key={n.id} note={n} onOpen={openNote} />
-            : <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)
+            : <NoteRow key={n.id} id={n.id} title={n.title} written={n.writtenBy === "ai"} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)
         )}
       </div>
       {tagsPane}
@@ -2127,6 +2193,10 @@ export default function App() {
         <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
         <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
         <input ref={fileRef} type="file" accept=".json,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAll(f); e.target.value = ""; }} />
+        <button onClick={() => setVaultOpen(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line" data-testid="import-vault">
+          Import an Obsidian vault
+          <span className="mt-0.5 block text-xs text-dim">Notes, folders and pictures from a .zip of your vault.</span>
+        </button>
         <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Trash ({trashed.length})</button>
         <p className="text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders, attached files and your preferences, so restoring it on a new phone brings everything back.</p>
       </div>
@@ -2374,6 +2444,7 @@ export default function App() {
             })} />
           } lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)}
           onTrashNote={remove}
+          createWritten={(t, c) => { create(t, "", c, { writtenBy: "ai" }); }}
           onEnableAI={enableFeature}
           createNoteInPlace={(t, c) => create(t, "", c, { open: false })}
           confirm={(request) => ask(request)} />
@@ -2582,8 +2653,8 @@ export default function App() {
             )}
             {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
             <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
-            {hiddenOn && hidden.reason && (
-              <div dir="auto" className="px-4 pb-1 text-xs text-dim">{hidden.reason}</div>
+            {hiddenOn && (
+              <div dir="auto" className="px-4 pb-1 text-xs text-dim" data-testid="hidden-line">{hiddenLine(hidden.pairs.length, hidden.reason)}</div>
             )}
             <div className="min-h-0 flex-1">
               <Graph
@@ -2618,6 +2689,15 @@ export default function App() {
         )}
       </main>
       </div>
+      {vaultOpen && (
+        <VaultImport
+          onClose={() => setVaultOpen(false)}
+          onUndo={undoVaultImport}
+          folderPicker={typeof window !== "undefined" && "webkitdirectory" in document.createElement("input") && !/Android|iPhone|iPad/i.test(navigator.userAgent)}
+          onZip={(file, signal, onProgress) => runVaultImport(() => zipReader(file), signal, onProgress)}
+          onFolder={(files, signal, onProgress) => runVaultImport(() => folderReader(files), signal, onProgress)}
+        />
+      )}
       {palette && <Palette notes={live} actions={actions} onOpenNote={openNote} onCapture={quickCapture} onClose={() => setPalette(false)} />}
       <ConfirmDialog request={confirmRequest} onAnswer={answerConfirm} />
       {tapDebug && <TapDebug />}

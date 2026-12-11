@@ -12,7 +12,7 @@ Where each piece stands:
 | FastAPI service, Postgres schema, migrations, auth, notes, tags, search, export/import, attachments | [BACKEND ONLY] - tested in CI, called by nothing in the app |
 | The PWA using the API: accounts, sync, server retrieval | [PLANNED] - ADR-0007; Vercel for the frontend, Neon for Postgres |
 | Embeddings, memory, agents, MCP | [PLANNED] |
-| Notes in IndexedDB instead of localStorage | In review (PR #3) |
+| Notes in IndexedDB instead of localStorage | [EXISTS] since v0.8.0 (`lib/store.ts`, database version 3) |
 
 ## 1. Today: a static local-first app
 

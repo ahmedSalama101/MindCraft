@@ -50,6 +50,17 @@ export const HIDDEN_MEASURED: Record<string, number> = { "offline-e5": 0.83, "ge
 
 export type HiddenCalibration = { ok: true; min: number } | { ok: false; reason: string };
 
+/** What the graph says about hidden links above itself.
+ *
+ *  An empty line is a dead end: "nothing found" and "not working" look the same, and the person is left to
+ *  guess which one they are looking at. So the count is always said, in words, whenever the feature is on and
+ *  there is nothing else to report. */
+export function hiddenLine(pairs: number, reason: string): string {
+  if (reason) return reason;
+  if (pairs === 0) return "Hidden links: none found in these notes yet. Add a few notes on the same subject and they will appear here.";
+  return `Hidden links: ${pairs.toLocaleString()} ${pairs === 1 ? "pair" : "pairs"}. Tap a blue line to see why.`;
+}
+
 /** Whether this space's vectors can carry links at all, and the line to draw them at when they can. The reason
  *  is written for a person: it is what the surface says instead of drawing edges. */
 export function hiddenCalibration(meta: SemanticMeta | null): HiddenCalibration {

@@ -15,10 +15,10 @@ beforeEach(async () => {
 
 describe("the four new features are off until they are turned on", () => {
   it("has a switch for each of them, next to the older ones", () => {
-    expect(Object.keys(AI_FEATURES)).toEqual(expect.arrayContaining(["weekly", "tags", "duplicates", "translate"]));
+    expect(Object.keys(AI_FEATURES)).toEqual(expect.arrayContaining(["weekly", "tags", "duplicates", "translate", "write"]));
     // Not an exact set: a surface added later that also starts off belongs here too, and the selection bar
     // (lib/selection-actions.ts) is one. What matters is that each of these has a switch that starts off.
-    expect([...OFF_BY_DEFAULT]).toEqual(expect.arrayContaining(["weekly", "tags", "duplicates", "translate", "selection"]));
+    expect([...OFF_BY_DEFAULT]).toEqual(expect.arrayContaining(["weekly", "tags", "duplicates", "translate", "selection", "write"]));
   });
 
   it("is off in a device that has never touched the switches", () => {
