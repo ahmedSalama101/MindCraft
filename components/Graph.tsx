@@ -259,7 +259,11 @@ export default function Graph({
     }
 
     function draw() {
-      if (drifting) {
+      // The drift is not recomputed while the pause is on, whatever started this draw. Stopping the drift loop
+      // at the press is the first line of defence; this is the second, because a draw that arrives from
+      // anywhere else - a repaint, a resize, a re-render - would otherwise re-derive the offsets from the
+      // clock and move a picture the person asked to hold still.
+      if (drifting && !pausedRef.current) {
         const shape = driftShape();
         const t = (performance.now() / shape.period) * Math.PI * 2;
         for (let i = 0; i < nodes.length; i += 1) {
