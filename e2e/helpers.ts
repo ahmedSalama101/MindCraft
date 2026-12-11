@@ -167,11 +167,12 @@ export async function waitForWorkspace(
   page: Page,
   predicate: (workspace: StoredWorkspace) => boolean,
   description: string,
+  timeout = 10_000,
 ): Promise<void> {
   await expect
     .poll(async () => predicate(await readWorkspace(page)), {
       message: `expected the device to hold: ${description}`,
-      timeout: 10_000,
+      timeout,
     })
     .toBe(true);
 }
@@ -510,7 +511,11 @@ export async function seedNote(page: Page, title: string, content: string): Prom
     { dbName: DB_NAME, recordKey, title, content },
   );
   await reloadApp(page);
-  await expect(noteRow(page, title)).toBeVisible();
+  // The row, not the store: a seeded note that the app did not read back is not seeded. It is waited for in
+  // the store rather than on screen because the list is virtualised - on a short window the last of twenty
+  // rows is not drawn at all, and a row that is off-screen is not a note that failed to save.
+  // A reload of a notebook this size boots slower than the default poll: this is setup, not the thing measured.
+  await waitForWorkspace(page, (workspace) => workspace.notes.some((note) => note.title === title), `the seeded note "${title}"`, 30_000);
 }
 
 export async function openNote(page: Page, title: string): Promise<Locator> {

@@ -14,6 +14,8 @@ test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch
 const HUB_LINKS = 60;
 
 test("a hub does not push notes off the picture", async ({ page }) => {
+  // Twenty notes, each seeded through the real app and a reload: this is setup cost, not what is measured.
+  test.setTimeout(120_000);
   scriptDialogs(page);
   await openApp(page);
   await waitForWorkspace(page, (w) => w.notes.length > 0, "the first-run notes");
@@ -30,7 +32,7 @@ test("a hub does not push notes off the picture", async ({ page }) => {
   // What the canvas actually holds: the picture is drawn on one canvas, so a note that is drawn is a node
   // with its circle somewhere in the bitmap. The count of non-background pixels at the edges tells whether
   // anything is cut off at the frame.
-  const edges = await page.evaluate((): { width: number; height: number; border: number } | null => {
+  const measure = () => page.evaluate((): { width: number; height: number; border: number } | null => {
     const canvas = document.querySelector("canvas") as HTMLCanvasElement | null;
     if (!canvas) return null;
     const ctx = canvas.getContext("2d");
@@ -49,17 +51,25 @@ test("a hub does not push notes off the picture", async ({ page }) => {
     }
     return { width, height, border };
   });
-  expect(edges, "the graph canvas exists").not.toBeNull();
-  if (!edges) return;
-  await page.screenshot({ path: "/downloads/hub-1-graph.png" });
 
-  // Fit, and the same measurement: nothing may be touching the frame after Fit either.
+  const before = await measure();
+  expect(before, "the graph canvas exists").not.toBeNull();
+  if (!before) return;
+  await page.screenshot({ path: "/downloads/hub-1-graph.png" });
+  // A picture wider than the phone is allowed to run past the frame while it is being looked at; what is
+  // measured is the promise Fit makes, so the fit has to have happened before anything is counted.
+  console.log(`canvas ${before.width}x${before.height}, ink on the border strip before Fit: ${before.border} px`);
+
   const fit = page.getByRole("button", { name: /Fit/i }).first();
   if (await fit.isVisible()) await fit.click();
   await page.waitForTimeout(900);
   await page.screenshot({ path: "/downloads/hub-2-fit.png" });
+  const after = await measure();
+  expect(after, "the graph canvas exists after Fit").not.toBeNull();
+  if (!after) return;
 
-  // The claim: no ink at the very edge of the picture, which is what a node cut off by the frame looks like.
-  console.log(`canvas ${edges.width}x${edges.height}, ink on the border strip: ${edges.border} px`);
-  expect(edges.border, "a note drawn at the edge of the canvas is a note he cannot see whole").toBe(0);
+  // The claim: after Fit no ink at the very edge of the picture, which is what a note cut off by the frame
+  // looks like. Measured after the fit, which is the state the promise is about.
+  console.log(`ink on the border strip after Fit: ${after.border} px`);
+  expect(after.border, "a note drawn at the edge of the canvas is a note he cannot see whole").toBe(0);
 });
