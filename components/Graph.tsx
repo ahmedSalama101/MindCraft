@@ -300,6 +300,21 @@ export default function Graph({
         ? { amplitude: 1.6, period: 12000, fps: 12 } // graph units, so about two pixels at 100%
         : { amplitude: 3.2, period: 9000, fps: 24 };
     let drifting = false;
+    /** The last label layout, and the key it was taken for. */
+    let labelKey = "";
+    let labelFrames = 0;
+    let labelFit = new Set<string>();
+    let labelAnchor: string | null = null;
+    /** Measured widths, by text. `measureText` is the expensive call in the label pass and the answer for a
+     *  given string and font never changes. */
+    const widths = new Map<string, number>();
+    const textWidth = (text: string) => {
+      const known = widths.get(text);
+      if (known !== undefined) return known;
+      const w = ctx.measureText(text).width;
+      widths.set(text, w);
+      return w;
+    };
 
     /** A stable phase for one note's drift, so a node keeps its place in the cycle across rebuilds. */
     function driftPhase(id: string): number {
@@ -509,24 +524,30 @@ export default function Graph({
         const order = [...nodes].sort((a, b) =>
           a.id === active ? -1 : b.id === active ? 1 : b.deg - a.deg);
         ctx.globalAlpha = named.alpha;
-        const candidates: LabelCandidate[] = [];
-        for (const n of order) {
-          if (!named.ids.has(n.id)) continue;
-          const text = labelText(n);
-          candidates.push({
-            id: n.id,
-            x: px(n),
-            y: labelY(n) - 4 / v.zoom,
-            w: ctx.measureText(text).width,
-            h: 13 / v.zoom,
-          });
+        // Which names fit is decided by the zoom and the picture, not by the idle drift: measuring every label
+        // and testing every pair on each of the twenty frames a second the drift draws was the largest cost of a
+        // still picture. The answer is kept while the zoom and the open note stay the same, and taken again
+        // when either changes or once a second, so a node that moved still loses its name when it must.
+        const key = `${v.zoom.toFixed(3)}|${active ?? ""}|${nodes.length}|${labelBelow}`;
+        labelFrames += 1;
+        if (key !== labelKey || labelFrames > 20) {
+          labelKey = key;
+          labelFrames = 0;
+          const candidates: LabelCandidate[] = [];
+          for (const n of order) {
+            if (!named.ids.has(n.id)) continue;
+            const text = labelText(n);
+            const width = textWidth(text);
+            candidates.push({ id: n.id, x: px(n), y: labelY(n) - 4 / v.zoom, w: width / v.zoom, h: 13 / v.zoom });
+          }
+          labelFit = labelsThatFit(candidates, nodes.map((n) => ({ id: n.id, x: px(n), y: py(n), r: radiusAt(n.deg, v.zoom) })));
+          labelAnchor = order.find((n) => named.ids.has(n.id))?.id ?? null;
         }
-        const fits = labelsThatFit(candidates, nodes.map((n) => ({ id: n.id, x: px(n), y: py(n), r: radiusAt(n.deg, v.zoom) })));
         // The single most important name is drawn whatever is around it: the hub is what the picture is about,
         // and a graph whose biggest note is anonymous reads as a picture with no anchor at all.
-        const anchor = order.find((n) => named.ids.has(n.id));
-        if (anchor) { drawLabel(anchor); fits.delete(anchor.id); }
-        for (const n of order) if (fits.has(n.id)) drawLabel(n);
+        const anchorNode = labelAnchor ? nodes.find((n) => n.id === labelAnchor) : undefined;
+        if (anchorNode) drawLabel(anchorNode);
+        for (const n of order) if (labelFit.has(n.id) && n.id !== labelAnchor) drawLabel(n);
         ctx.globalAlpha = 1;
       }
       ctx.lineWidth = 1;
@@ -590,14 +611,37 @@ export default function Graph({
     };
     const stopDrift = () => {
       drifting = false;
-      if (driftRaf) cancelAnimationFrame(driftRaf);
+      if (driftRaf) { cancelAnimationFrame(driftRaf); clearTimeout(driftRaf); }
       driftRaf = 0;
     };
+    /** How long the picture keeps breathing after the layout settles. The drift exists so the graph does not
+     *  look dead the moment it stops, and that impression is made in the first seconds. After this it is a
+     *  still picture that wakes sixty times a second and redraws twenty of them for a three-pixel wobble: on a
+     *  phone that is heat, battery and a slower app to scroll, which is what "the graph is very heavy" is made
+     *  of. Any interaction starts it again. */
+    const DRIFT_MS = 10_000;
+    let driftStarted = 0;
     const driftTick = (now: number) => {
       if (!alive || !drifting) return;
       if (pausedRef.current) {
         drifting = false;
         driftRaf = 0;
+        return;
+      }
+      if (now - driftStarted > DRIFT_MS) {
+        drifting = false;
+        driftRaf = 0;
+        clearDrift();
+        draw();
+        return;
+      }
+      // Sleep until the next frame is actually due instead of waking on every vsync to skip two of three: a
+      // timeout at the drift's own rate, then one animation frame to draw in step with the display.
+      const wait = 1000 / driftShape().fps - (now - driftLast);
+      if (wait > 1) {
+        driftRaf = window.setTimeout(() => {
+          driftRaf = requestAnimationFrame(driftTick);
+        }, wait) as unknown as number;
         return;
       }
       driftRaf = requestAnimationFrame(driftTick);
@@ -612,6 +656,7 @@ export default function Graph({
       if (drifting || nodes.length === 0) return;
       drifting = true;
       driftLast = 0;
+      driftStarted = performance.now();
       driftRaf = requestAnimationFrame(driftTick);
     };
     // The setting changed while the graph is open: the shape is read on every tick and every draw, so this

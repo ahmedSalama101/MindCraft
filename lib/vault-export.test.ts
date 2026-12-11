@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Note } from "./notes";
-import { exportFiles, exportPath, exportZip } from "./vault-export";
+import { exportFiles, exportPath, exportWithAttachments, exportZip } from "./vault-export";
 import { importVault } from "./vault-import";
 import { readZipDirectory, readZipText, writeZip } from "./zip";
 
@@ -101,5 +101,73 @@ describe("the zip writer itself", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ name: "a.txt", size: 5, method: 0 });
     expect(await readZipText(zip, entries[0])).toBe("hello");
+  });
+});
+
+describe("pictures leave with the note that references them", () => {
+  const withPicture: Note[] = [
+    note({ id: "n1", title: "Trip", folder: "Travel", content: "# Trip\n\n![the sea](attach:a1)\n\nand a link to [the map](attach:a2)\n" }),
+    note({ id: "n2", title: "Other", content: "# Other\n\nno pictures here\n" }),
+  ];
+  const files = [
+    { id: "a1", name: "sea.jpg" },
+    { id: "a2", name: "map.png" },
+    { id: "a3", name: "orphan.png" },
+  ];
+
+  it("writes each referenced file once, under attachments/, and points the note at it", () => {
+    const { files: out, attachments } = exportWithAttachments(withPicture, files);
+    expect(attachments.map((a) => a.path).sort()).toEqual(["attachments/map.png", "attachments/sea.jpg"]);
+    expect(out.find((f) => f.path === "Travel/Trip.md")?.text).toBe(
+      "# Trip\n\n![the sea](attachments/sea.jpg)\n\nand a link to [the map](attachments/map.png)\n",
+    );
+    // An orphan in the store is not part of the notebook.
+    expect(attachments.some((a) => a.id === "a3")).toBe(false);
+  });
+
+  it("numbers two files that share a name instead of overwriting one", () => {
+    const two = [{ id: "b1", name: "shot.png" }, { id: "b2", name: "shot.png" }];
+    const notes = [note({ id: "n", title: "Both", content: "![a](attach:b1) ![b](attach:b2)" })];
+    const { files: out, attachments } = exportWithAttachments(notes, two);
+    expect(attachments.map((a) => a.path)).toEqual(["attachments/shot.png", "attachments/shot 2.png"]);
+    expect(out[0].text).toBe("![a](attachments/shot.png) ![b](attachments/shot 2.png)");
+  });
+
+  it("leaves a reference to a file the store no longer has exactly as it was", () => {
+    const notes = [note({ id: "n", title: "Gone", content: "![missing](attach:zzz)" })];
+    const { files: out, attachments } = exportWithAttachments(notes, []);
+    expect(out[0].text).toBe("![missing](attach:zzz)");
+    expect(attachments).toEqual([]);
+  });
+
+  it("round trip: the picture is attached to the note again", async () => {
+    const { files: out, attachments } = exportWithAttachments(withPicture, files);
+    const encoder = new TextEncoder();
+    const zip = writeZip([
+      ...out.map((f) => ({ path: f.path, bytes: encoder.encode(f.text) })),
+      // Real bytes for the two files, so the importer reads them like a vault's own pictures.
+      ...attachments.map((a) => ({ path: a.path, bytes: new Uint8Array([137, 80, 78, 71]) })),
+    ], new Date(2026, 11, 11, 16, 0, 0));
+
+    const entries = await readZipDirectory(zip);
+    const stored: string[] = [];
+    const landed: Note[] = [];
+    const result = await importVault(
+      {
+        entries: entries.map((e) => ({ path: e.name, size: e.size, mtime: e.mtime })),
+        read: async (path: string) => new Blob([await readZipText(zip, entries.find((e) => e.name === path)!)], { type: "image/png" }),
+      },
+      [],
+      {
+        storeFile: async (_blob, name) => { stored.push(name); return { id: `stored${stored.length}` }; },
+        commit: (notes) => { landed.push(...notes); return true; },
+        now: () => 1,
+      },
+    );
+    expect(result.files).toBe(2);
+    expect(stored.sort()).toEqual(["map.png", "sea.jpg"]);
+    const trip = landed.find((n) => n.title === "Trip");
+    // The importer rewrites the path back into its own reference, with the id the store gave it.
+    expect(trip?.content).toContain("(attach:stored");
   });
 });

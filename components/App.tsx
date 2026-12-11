@@ -109,7 +109,8 @@ import VaultImport from "./VaultImport";
 import { folderReader, importVault, zipReader, type ImportProgress, type VaultReader, type VaultResult } from "@/lib/vault-import";
 import { stageVault } from "@/lib/vault-stage";
 import { testCopyNotice } from "@/lib/build-info";
-import { exportZip } from "@/lib/vault-export";
+import { exportWithAttachments } from "@/lib/vault-export";
+import { writeZip } from "@/lib/zip";
 import RescueSection from "./RescueSection";
 import SpaceMenu from "./SpaceMenu";
 import BookmarkDialog, { type BookmarkDraft } from "./BookmarkDialog";
@@ -1526,15 +1527,38 @@ export default function App() {
     return index === undefined ? null : text.length;
   };
 
-  /** Every note as a .md file in its folder, in one zip: the way back out that mirrors the vault import. */
-  function exportVault() {
-    const blob = exportZip(live);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `MindCraft vault ${new Date().toISOString().slice(0, 10)}.zip`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-    setToast(`${live.filter((n) => n.deletedAt === undefined).length} notes exported as Markdown files.`);
+  /** Every note as a .md file in its folder, with the files they reference, in one zip: the way back out that
+   *  mirrors the vault import. */
+  async function exportVault() {
+    try {
+      const stored = await allFiles();
+      const { files, attachments } = exportWithAttachments(live, stored.map((f) => ({ id: f.id, name: f.name })));
+      const total = attachments.reduce((n, a) => n + (stored.find((f) => f.id === a.id)?.size ?? 0), 0);
+      if (total > 50 * 1_048_576) {
+        const yes = await ask({
+          title: "Include the pictures?",
+          message: `The pictures these notes reference add up to ${(total / 1_048_576).toFixed(1)} MB, so the archive will be about that size and may take a while to write on a phone.`,
+          confirmLabel: "Include them",
+        });
+        if (!yes) return;
+      }
+      const byId = new Map(stored.map((f) => [f.id, f] as const));
+      const encoder = new TextEncoder();
+      const bytes: { path: string; bytes: Uint8Array<ArrayBuffer> }[] = [];
+      for (const a of attachments) {
+        const file = byId.get(a.id);
+        if (file) bytes.push({ path: a.path, bytes: new Uint8Array(await file.blob.arrayBuffer()) });
+      }
+      const blob = writeZip([...files.map((f) => ({ path: f.path, bytes: encoder.encode(f.text) })), ...bytes]);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `MindCraft vault ${new Date().toISOString().slice(0, 10)}.zip`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      setToast(`${files.length} notes${bytes.length ? ` and ${bytes.length} files` : ""} exported as Markdown.`);
+    } catch {
+      setToast("The export could not be written.");
+    }
   }
 
   async function exportAll() {
