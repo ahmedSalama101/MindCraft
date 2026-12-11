@@ -19,6 +19,8 @@ EXPECTED_TABLES = {
     "orphaned_files",
     "tag_corrections",
     "note_changes",
+    "chunks",
+    "embeddings",
 }
 
 

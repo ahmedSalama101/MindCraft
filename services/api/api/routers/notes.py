@@ -32,6 +32,7 @@ from api.schemas.notes import (
 from api.services.markup import clean_explicit_tags
 from api.services.notes_sync import resolve_title, retitle_links, sync_links, sync_tags
 from api.services.purge import delete_bytes_after_commit
+from api.services.retrieval import index_note_safe
 
 router = APIRouter(tags=["notes"])
 
@@ -222,6 +223,7 @@ def create_note(
         target_id=note.id,
     )
     session.commit()
+    index_note_safe(session, note)
     return _detail(session, note)
 
 
@@ -303,6 +305,7 @@ def patch_note(
             detail={"fields": sorted(updates)},
         )
         session.commit()
+        index_note_safe(session, note)
     return _detail(session, note)
 
 

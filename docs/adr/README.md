@@ -45,12 +45,13 @@ Status vocabulary:
 | 0028 | Undo is owned by the note body | accepted | `0028-undo-ownership-in-the-note-body.md` |
 | 0029 | Motion | accepted | `0029-motion.md` |
 | 0030 | The sync contract: envelope, ordering, conflict, status codes | accepted | `0030-sync-contract.md` |
-| 0031 | Who owns embeddings and where the key lives in hybrid mode | reserved | Named in `MASTER_ARCHITECTURE.md` section 7 and `DEVELOPMENT_ROADMAP.md` |
+| 0031 | A clip keeps the page's pictures, through one proxy | accepted | `0031-clip-pictures.md` |
 | 0032 | The agent execution runtime | reserved | Named in `AGENT_ARCHITECTURE.md` section 1 |
 | 0033 | Fine-grained scopes for tokens, agents and MCP clients | accepted | `0033-fine-grained-scopes.md` |
 | 0034 | Job execution: in-process claim loop or a worker process | reserved | Named in `MASTER_ARCHITECTURE.md` section 7 |
 | 0035 | A2A trust: which peers, and what they may do unattended | reserved | Named in `A2A_INTEGRATION.md` section 5 |
 | 0036 | The lists draw a window, not the notebook | accepted | `0036-virtualised-lists.md` |
+| 0037 | Who owns the embeddings, and where the key lives | accepted | `0037-embedding-key-ownership.md` |
 
 Numbers 0015 and 0016 are unused. They were reserved for records that were never written and never
 referenced; leaving the gap is cheaper than renumbering accepted records that other files cite.

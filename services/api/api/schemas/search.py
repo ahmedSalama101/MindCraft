@@ -20,6 +20,9 @@ class SearchHit(BaseModel):
 class SearchResponse(BaseModel):
     query: str
     mode: str
+    #: True when a leg of the search was missing: no embedding provider configured, or no vectors yet.
+    #: A person reading a partial answer is told, rather than quietly given less.
+    partial: bool = False
     filters: dict
     items: list[SearchHit]
     took_ms: float

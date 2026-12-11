@@ -79,7 +79,7 @@ The app writes version 4 today: version 3 added `revisions` (the device's local 
 | GET | `/workspaces/{wid}/tags` | tags with counts |
 | POST | `/workspaces/{wid}/tags` | create or rename |
 | DELETE | `/tags/{id}` | delete, removes note_tags |
-| GET | `/workspaces/{wid}/search` | `?q=`, `?mode=fts`, `?limit=`, `?offset=`; ranked notes with plain-text snippets |
+| GET | `/workspaces/{wid}/search` | `?q=`, `?mode=fts`, `?mode=hybrid`, `?limit=`, `?offset=`; ranked notes with plain-text snippets, plus `partial` |
 | GET | `/workspaces/{wid}/search/saved` | saved searches for the caller |
 | POST | `/workspaces/{wid}/search/saved` | save a query `{name, query}` |
 | GET | `/workspaces/{wid}/search/saved/{id}/run` | run a saved query |
@@ -89,7 +89,7 @@ Query operators, parsed from `q`: `tag:errand` (repeatable) and `path:home` or `
 
 Search response: `{query, mode, filters: {text, tags, paths}, items: [{note_id, title, snippet, score, folder, updated_at, tags}], took_ms, limit, offset}`. `snippet` is plain text with no markup; the client highlights the query terms itself.
 
-`mode=hybrid` is refused with 422 and a message naming Phase 2, because hybrid ranking needs embeddings that do not exist yet. It is not silently downgraded to `fts`.
+`mode=hybrid` ranks full-text and vector hits together (reciprocal rank fusion, `k=60`). When no embedding provider is configured the vector leg is skipped, the answer comes from full text alone, and the response says so: `"partial": true`. `mode=fts` is unchanged and always `"partial": false`.
 
 ## Attachments
 
