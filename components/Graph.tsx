@@ -512,11 +512,15 @@ export default function Graph({
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
     resize();
-    // A layout restored from the last visit is already settled: draw it and leave the simulation loop
-    // alone. It still breathes: the drift used to start only from the settle branch of that loop, so the
-    // first visit to the graph moved and every visit after it was a still picture. Measured on the live
-    // build: 143 frames over seven seconds, one distinct frame, 0.00px of movement.
-    if (model.alpha === 0) {
+    // A layout that came back from the cache is settled: draw it and leave the simulation loop alone, and
+    // let it breathe. The drift used to start only from the settle branch of that loop, so the first
+    // visit to the graph moved and every visit after it was a still picture: 143 frames over seven
+    // seconds, one distinct frame, 0.00px of movement.
+    // The cache is asked again here, not just in the memo above, because this effect is torn down and
+    // rebuilt whenever App re-renders with a new note array (measured: 17 rebuilds in five seconds at
+    // rest). Restarting the simulation on each of those was the jump that survived every other fix: 26 of
+    // 71 frames at rest moving more than a pixel, up to 11px. A rebuild now redraws the same positions.
+    if (model.alpha === 0 || restoreLayout(model)) {
       draw();
       startDrift();
     } else start();
