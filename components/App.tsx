@@ -66,6 +66,7 @@ import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions,
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
+import { VirtualList } from "./VirtualList";
 import { useEnter, useMotionReady } from "./motion";
 import NoteMenu, { type NoteMenuItem } from "./NoteMenu";
 
@@ -339,6 +340,9 @@ export default function App() {
    *  arrives with the subscription. */
   const sortBy = useSyncExternalStore(subscribeListSort, readListSort, readListSortOnServer);
   const [palette, setPalette] = useState(false);
+  /** Bumped whenever a note is opened, so the list that holds it scrolls it into view even when it is the
+   *  note that was already open (see openNote). */
+  const [revealToken, setRevealToken] = useState(0);
   // The flag lives in the URL, which only the browser has, so read it through a store instead of state set from
   // an effect: the server render and the first client render both say no.
   const tapDebug = useSyncExternalStore(subscribeNothing, tapDebugInUrl, tapDebugOnServer);
@@ -749,6 +753,10 @@ export default function App() {
     setActiveId(id);
     setOpen(true);
     setTrashOpen(false);
+    // Asking for a note is also asking to see where it is. The list scrolls the open note into view, and this
+    // counter is what makes that happen when the note is the one already open: opening it from a link or from
+    // find-in-list is a request to look at it, not a request to leave the list where it is.
+    setRevealToken((t) => t + 1);
     // A history request belongs to the note that asked for it. Opening any other note drops it, so the
     // panel does not open later on a note nobody asked about.
     setHistoryFor((f) => (f === id ? f : null));
@@ -1025,7 +1033,7 @@ export default function App() {
     if (name && !folders.includes(name)) session.run(createFolder({ name }));
   };
 
-  const results = useMemo(() => runSearch(live, q).slice(0, 50), [q, live]);
+  const results = useMemo(() => runSearch(live, q), [q, live]);
   const semantic = useSemantic(ready && !loadFailed ? spaceId.current : "", live, tab === "ai", cfg, featureOn(cfg, "hidden"));
   // The links meaning implies. Nothing is computed and no vector is read until the switch is on, and a space
   // whose index was never calibrated for its own model draws nothing rather than borrowing a threshold.
@@ -1060,7 +1068,7 @@ export default function App() {
   };
   const submitted = semantic.lookup && semanticResults?.query === q && semanticResults.approval === semantic.meta?.approval ? semanticResults : null;
   const displayResults = submitted?.hits.length
-    ? cascade(results.map((note) => ({ note })), submitted.hits.filter(({ note }) => live.includes(note)), 50)
+    ? cascade(results.map((note) => ({ note })), submitted.hits.filter(({ note }) => live.includes(note)), Number.POSITIVE_INFINITY)
     : results;
   const tags = useMemo(() => tagCounts(live), [live]);
   /** Each note's tags as one string, for the rows. A map of strings rather than lists so a row's props stay
@@ -1797,53 +1805,115 @@ export default function App() {
    *  not repeated here: one item kind, one list (the split Ahmed asked for). */
   const treeFolders = allFolders.filter((f) => f !== BOOKMARKS_FOLDER && !f.startsWith(`${BOOKMARKS_FOLDER}/`));
 
+  /** The notes tree as one flat list of rows, because the list that draws it draws a window.
+   *
+   *  It used to be nested markup: a div per folder holding a row per note, all of it built on every render.
+   *  At the size a notebook reaches (his imported vault is already in the hundreds, and the app's own ceiling
+   *  is 5000) that is thousands of elements the browser styles, lays out and paints again on every keystroke
+   *  in the search box, whether or not the tree is even the thing on screen. A window over a flat model keeps
+   *  the DOM the size of a screenful, and the order of the model is still the order of the DOM, so what a
+   *  screen reader walks is still the notebook.
+   *
+   *  A folder's own row is a row like any other: it carries the toggle, the colour and the count, so a
+   *  collapsed folder costs one row and nothing else. */
+  type TreeRow =
+    | { key: string; kind: "head"; label: string; count: number; colour: string; folder?: string; depth: number; collapsed?: boolean }
+    | { key: string; kind: "note"; note: Note };
+
+  /** The tree is built only while it is the pane on screen: a query replaces it, and a tag filter replaces it
+   *  with its own list, so building either would be work nobody is looking at. */
+  const treeOn = !q && !tagFilter && tab !== "bookmarks" && tab !== "favourites";
+
+  const treeRows = useMemo<TreeRow[]>(() => {
+    if (!treeOn) return [];
+    const rows: TreeRow[] = [];
+    const loose = sortNotes(live.filter((n) => !n.folder && !isBookmark(n)), sortBy, (n) => noteTags(n));
+    if (loose.length) {
+      rows.push({ key: "h:unfiled", kind: "head", label: "Unfiled", count: loose.length, colour: "hsl(227 62% 52%)", depth: 0 });
+      for (const n of loose) rows.push({ key: "n:" + n.id, kind: "note", note: n });
+    }
+    for (const f of treeFolders) {
+      // A folder inside a collapsed one is not drawn, which is what the nested version got from returning
+      // null for it: the rows simply are not in the model.
+      if ([...collapsed].some((c) => f.startsWith(c + "/"))) continue;
+      const items = sortNotes(live.filter((n) => n.folder === f), sortBy, (n) => noteTags(n));
+      rows.push({
+        key: "h:" + f,
+        kind: "head",
+        label: f.split("/").pop() ?? f,
+        count: items.length,
+        colour: folderColor(f, prefs.folderHues),
+        folder: f,
+        depth: f.split("/").length - 1,
+        collapsed: collapsed.has(f),
+      });
+      if (!collapsed.has(f)) for (const n of items) rows.push({ key: "n:" + n.id, kind: "note", note: n });
+    }
+    return rows;
+  }, [treeOn, live, treeFolders, collapsed, sortBy, prefs.folderHues]);
+
+  /** Where the open note sits in the tree, so the window can scroll it into view: a note opened from the
+   *  palette, a link or a search result is often far outside the rows that happen to be drawn. */
+  const treeActive = useMemo(() => treeRows.findIndex((r) => r.kind === "note" && r.note.id === activeId), [treeRows, activeId]);
+
+  const treeHead = (row: Extract<TreeRow, { kind: "head" }>) => (
+    <div className="flex items-center justify-between gap-[var(--gap-2)] px-[var(--gap-3)] pb-[var(--gap-1)] pt-[var(--gap-4)]" style={{ paddingInlineStart: row.depth ? row.depth * 12 : undefined }}>
+      {row.folder ? (
+        <button
+          onClick={() => setCollapsed((s) => { const x = new Set(s); if (row.collapsed) x.delete(row.folder!); else x.add(row.folder!); return x; })}
+          className="flex min-w-0 items-center gap-2 text-start text-[10px] font-semibold uppercase tracking-[0.09em] text-dim active:bg-line"
+        >
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: row.colour }} />
+          <span className="truncate">{row.label}{row.count > 1 ? ` (${row.count})` : ""}</span>
+        </button>
+      ) : (
+        <span className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: row.colour }} />
+          {row.label}
+        </span>
+      )}
+      <span className="flex shrink-0 items-center gap-[var(--gap-1)]">
+        {row.folder && (
+          <>
+            <FolderColorMenu folder={row.folder} hue={resolveFolderHue(row.folder, prefs.folderHues)} onPick={(h) => setFolderHue(row.folder!, h)} />
+            <button aria-label={`New note in ${row.folder}`} onClick={() => create(undefined, row.folder)} className="flex h-[var(--ctl-1)] w-[var(--ctl-1)] items-center justify-center rounded-md text-sm text-dim active:bg-line max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]">+</button>
+          </>
+        )}
+        <span className="text-[10px] text-dim">{row.count}</span>
+      </span>
+    </div>
+  );
+
+  const treeRow = (i: number) => {
+    const row = treeRows[i];
+    if (!row) return null;
+    if (row.kind === "head") return treeHead(row);
+    const n = row.note;
+    return <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
+  };
+
   const tree = () => (
-    <div className="flex-1 overflow-auto px-2 pb-4">
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
         <span className="text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">Notes</span>
         <SortMenu mode={sortBy} onPick={writeListSort} />
       </div>
-      {(() => {
-        const loose = sortNotes(live.filter((n) => !n.folder && !isBookmark(n)), sortBy, (n) => noteTags(n));
-        if (loose.length === 0) return null;
-        return (
-          <div>
-            <div className="flex items-center justify-between px-3 pb-1 pt-4">
-              <span className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">
-                <span className="h-1.5 w-1.5 rounded-full" style={{ background: "hsl(227 62% 52%)" }} />
-                Unfiled
-              </span>
-              <span className="text-[10px] text-dim">{loose.length}</span>
-            </div>
-            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
-          </div>
-        );
-      })()}
-      {treeFolders.map((f) => {
-        const depth = f.split("/").length - 1;
-        const hidden = [...collapsed].some((c) => f.startsWith(c + "/"));
-        if (hidden) return null;
-        const items = sortNotes(live.filter((n) => n.folder === f), sortBy, (n) => noteTags(n));
-        const isC = collapsed.has(f);
-        return (
-          <div key={f} style={{ paddingInlineStart: depth * 12 }}>
-            <div className="flex items-center justify-between gap-[var(--gap-2)] px-[var(--gap-3)] pb-[var(--gap-1)] pt-[var(--gap-4)]">
-              <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex min-w-0 items-center gap-2 text-start text-[10px] font-semibold uppercase tracking-[0.09em] text-dim active:bg-line">
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: folderColor(f, prefs.folderHues) }} />
-                <span className="truncate">{f.split("/").pop()}{items.length > 1 ? ` (${items.length})` : ""}</span>
-              </button>
-              <span className="flex shrink-0 items-center gap-[var(--gap-1)]">
-                <FolderColorMenu folder={f} hue={resolveFolderHue(f, prefs.folderHues)} onPick={(h) => setFolderHue(f, h)} />
-                <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="flex h-[var(--ctl-1)] w-[var(--ctl-1)] items-center justify-center rounded-md text-sm text-dim active:bg-line max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]">+</button>
-                <span className="text-[10px] text-dim">{items.length}</span>
-              </span>
-            </div>
-            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
-          </div>
-        );
-      })}
-      {live.length === 0 && <p className="p-4 text-sm text-dim">No notes yet. Tap + to write your first one.</p>}
-
+      {treeRows.length > 0 && (
+        <VirtualList
+          id="note-tree"
+          className="min-h-0 flex-1 px-2"
+          padBottom={16}
+          count={treeRows.length}
+          estimate={(i) => (treeRows[i]?.kind === "head" ? 34 : 60)}
+          activeIndex={treeActive >= 0 ? treeActive : undefined}
+          revealToken={revealToken}
+          label="Notes"
+          renderRow={treeRow}
+        />
+      )}
+      {/* Folders can exist with nothing in them, and that is a state a person is in right after making one:
+          the tree still draws them, and this line says why there is nothing under them yet. */}
+      {live.length === 0 && <p className="px-3 py-2 text-sm text-dim">No notes yet. Tap + to write your first one.</p>}
     </div>
   );
 
@@ -1861,19 +1931,58 @@ export default function App() {
     </div>
   );
 
+  /** One tag's notes, drawn through the same window as the tree: picking a tag can easily select hundreds of
+   *  notes, and this list had the same "one element per note" cost as the tree did. */
+  const taggedActive = useMemo(() => tagged.findIndex((n) => n.id === activeId), [tagged, activeId]);
+  const taggedRow = (i: number) => {
+    const n = tagged[i];
+    if (!n) return null;
+    return <NoteRow key={n.id} id={n.id} title={n.title} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
+  };
+
   const filteredTree = tagFilter ? (
-    <div className="flex-1 overflow-auto px-2 pb-4">
+    <div className="flex min-h-0 flex-1 flex-col">
       <p className="px-3 py-2 text-xs text-dim">{tagged.length} note{tagged.length === 1 ? "" : "s"} tagged #{tagFilter}</p>
-      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
-      {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
+      {tagged.length === 0 ? (
+        <p className="p-4 text-sm text-dim">No notes with that tag.</p>
+      ) : (
+        <VirtualList
+          className="min-h-0 flex-1 px-2"
+          padBottom={16}
+          count={tagged.length}
+          estimate={() => 60}
+          activeIndex={taggedActive >= 0 ? taggedActive : undefined}
+          revealToken={revealToken}
+          label={`Notes tagged ${tagFilter}`}
+          renderRow={taggedRow}
+        />
+      )}
     </div>
   ) : null;
 
-  /** What is in the field, shown in place of the tree while there is a query. */
+  /** What is in the field, shown in place of the tree while there is a query.
+   *
+   *  Every match is here now, not the first fifty. The cap was a rendering limit wearing a search limit's
+   *  clothes: the pane drew a row per result, so fifty was as many as it could afford. The window draws a
+   *  screenful whatever the count is, so the count can be the whole notebook, and the line at the top says
+   *  how many notes matched so a person can tell "these are all of them" from "this is a page of them". */
+  const resultActive = useMemo(() => {
+    const i = displayResults.findIndex((row) => ("note" in row ? row.note.id : row.id) === activeId);
+    return i >= 0 ? i : undefined;
+  }, [displayResults, activeId]);
+  const resultRow = (i: number) => {
+    const row = displayResults[i];
+    if (!row) return null;
+    const n = "note" in row ? row.note : row;
+    const detail = "passage" in row ? row.passage.text.replace(/\s+/g, " ").trim().slice(0, 140)
+      : snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder");
+    return <NoteResultRow key={n.id} id={n.id} title={n.title} detail={detail} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
+  };
+
   const resultsPane = (
-    <div className="flex-1 overflow-auto px-2 pb-4">
+    <div className="flex min-h-0 flex-1 flex-col">
       {submitted?.status && <p role="status" className="px-3 py-2 text-xs text-dim">{submitted.status}</p>}
-      {displayResults.length === 0 && (
+      {displayResults.length === 0 ? (
         <div className="p-4">
           <p className="text-sm text-dim">Nothing matches &ldquo;{q}&rdquo;.</p>
           {/* When search by meaning is off or has no index, a word search is the only thing that ran, and the
@@ -1891,13 +2000,21 @@ export default function App() {
             Search everything, or run a command
           </button>
         </div>
+      ) : (
+        <>
+          <p className="px-3 pb-1 pt-2 text-xs text-dim">{displayResults.length} note{displayResults.length === 1 ? "" : "s"}</p>
+          <VirtualList
+            className="min-h-0 flex-1 px-2"
+            padBottom={16}
+            count={displayResults.length}
+            estimate={() => 64}
+            activeIndex={resultActive}
+            revealToken={revealToken}
+            label="Search results"
+            renderRow={resultRow}
+          />
+        </>
       )}
-      {displayResults.map((row) => {
-        const n = "note" in row ? row.note : row;
-        const detail = "passage" in row ? row.passage.text.replace(/\s+/g, " ").trim().slice(0, 140)
-          : snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder");
-        return <NoteResultRow key={n.id} id={n.id} title={n.title} detail={detail} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
-      })}
     </div>
   );
 
