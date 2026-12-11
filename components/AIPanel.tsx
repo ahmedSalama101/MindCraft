@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AIConfig, AIError, Msg, aiProvider, complete, featureOn, hasKey, type AIFeature } from "@/lib/ai";
+import { WRITE_SYSTEM, parseWritten, takenLine, writeTarget, type WriteTarget } from "@/lib/ai-write";
 import { Note, activeNotes, findByTitle, norm, uniqueTitle } from "@/lib/notes";
 import { SearchIndex, addToIndex, buildIndexInSlices, noteBlock, removeFromIndex, rankWith } from "@/lib/retrieval";
 import {
@@ -70,7 +71,7 @@ const DRAFT_SYSTEM = `You write a new Markdown note for the user. Use the provid
 - Link related source notes with [[Exact Note Title]] where natural.
 - Reply with the note only, no preamble, no code fences.`;
 
-export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNote, createNote, onBack, onNotice, lookupSemantic, semanticSettings, indexing, openSetup, space, onInsert, onTags, onLink, onTrashNote, confirm, createNoteInPlace, onEnableAI }: {
+export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNote, createNote, onBack, onNotice, lookupSemantic, semanticSettings, indexing, openSetup, space, onInsert, onTags, onLink, onTrashNote, confirm, createNoteInPlace, createWritten, onEnableAI }: {
   onInsert: (note: Note, text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
   /** Writes suggested tags into the note's own tags property, merged with the tags it already has. */
   onTags: (note: Note, tags: string[], seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
@@ -82,6 +83,9 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
   onEnableAI: (id: AIFeature) => void;
   /** Creates a note without opening it, so the merge screen can stay on screen after the save. */
   createNoteInPlace: (title: string, content: string) => void;
+  /** Creates a note the assistant wrote: it carries the mark that says so, and it is the only way this panel
+   *  writes a note into the notebook. Never an edit, never an overwrite. */
+  createWritten: (title: string, content: string) => void;
   space: string;
   semanticSettings: ReactNode; indexing: boolean; openSetup: boolean;
   lookupSemantic?: LookupSemantic;
@@ -111,6 +115,10 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
   const [filter, setFilter] = useState("");
   const [draft, setDraft] = useState("");
   const [draftErr, setDraftErr] = useState("");
+  /** The note the assistant is offering to write from an answer, and which answer it came from. */
+  const [written, setWritten] = useState<(WriteTarget & { at: number; body: string }) | null>(null);
+  const [writing, setWriting] = useState<number | null>(null);
+  const [writeErr, setWriteErr] = useState<{ at: number; text: string } | null>(null);
   const [building, setBuilding] = useState<{ done: number; total: number } | null>(null);
 
   /** The session index, built once at the first question and kept up to date one note at a time after that.
@@ -124,7 +132,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
   useEffect(() => { keptTurns.set(turnState.conversation, turnState.turns); }, [turnState]);
   useEffect(() => () => { ctl.current?.abort(); }, [conversation]);
   const keyed = hasKey(cfg);
-  const askOn = featureOn(cfg, "ask"), draftOn = featureOn(cfg, "draft");
+  const askOn = featureOn(cfg, "ask"), draftOn = featureOn(cfg, "draft"), writeOn = featureOn(cfg, "write");
   const toolsOn = featureOn(cfg, "summarize") || featureOn(cfg, "tasks") || featureOn(cfg, "related")
     || featureOn(cfg, "tags") || featureOn(cfg, "translate");
   const reviewOn = featureOn(cfg, "weekly"), dupesOn = featureOn(cfg, "duplicates");
@@ -233,9 +241,49 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
     } catch (e) { setDraftErr(e instanceof AIError ? e.message : "Something went wrong."); }
     setBusy(false);
   };
+  /** Writes the draft as a note the assistant wrote, so it is marked as its own in the list and the editor. */
   const saveDraft = () => {
     const m = /^#\s+(.+)$/m.exec(draft);
-    createNote(uniqueTitle(notes, (m?.[1] || prompt).trim().slice(0, 80)), draft); setDraft(""); setPrompt(""); setPicked(new Set());
+    const target = writeTarget(notes, (m?.[1] || prompt).trim().slice(0, 80));
+    createWritten(target.title, draft);
+    onNotice?.(`Saved as a new note, “${target.title}”, written by the assistant.`);
+    setDraft(""); setPrompt(""); setPicked(new Set());
+  };
+
+  /** The assistant writes a note from the answer he just read.
+   *
+   *  One press, one more call, and then a preview: the exact title it will get, the line that says when that
+   *  title was already taken, and a Save he has to press. Nothing is written before that press, and the save
+   *  creates a new note - there is no path here that edits or overwrites a note that exists. */
+  const writeAsNote = async (at: number, question: string, answer: string) => {
+    if (busy || !writeOn) return;
+    setBusy(true); setWriteErr(null); setWriting(at); setWritten(null);
+    ctl.current = new AbortController();
+    try {
+      const r = await complete(cfg, WRITE_SYSTEM, [{ role: "user", content: `QUESTION: ${question}\n\nANSWER:\n${answer}` }], ctl.current.signal);
+      const parsed = parseWritten(r, question);
+      const target = writeTarget(notes, parsed.title);
+      setWritten({ ...target, at, body: parsed.body });
+    } catch (e) {
+      setWriteErr({ at, text: e instanceof AIError ? e.message : "Something went wrong." });
+    }
+    setWriting(null); setBusy(false);
+  };
+
+  const saveWritten = () => {
+    if (!written) return;
+    createWritten(written.title, written.body);
+    onNotice?.(`Saved as a new note, “${written.title}”, written by the assistant. Nothing else changed.`);
+    setWritten(null);
+  };
+
+  /** The question an answer was given, for the note the assistant writes from it. */
+  const questionBefore = (at: number) => {
+    for (let i = at - 1; i >= 0; i--) {
+      const t = turns[i];
+      if (t.role === "user") return t.content;
+    }
+    return "";
   };
 
   const list = useMemo(() => notes.filter((n) => !filter || norm(n.title).includes(norm(filter))), [notes, filter]);
@@ -346,6 +394,36 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
                     )}
                   </div>
                 )}
+                {!t.error && (writeOn ? (
+                  <div className="mt-2">
+                    <button
+                      onClick={() => void writeAsNote(i, questionBefore(i), t.content)}
+                      disabled={busy}
+                      className="rounded-lg bg-line px-3 py-2 text-sm text-accent disabled:opacity-40"
+                      data-testid="write-as-note"
+                    >
+                      {writing === i ? "Writing the note…" : "Write this as a note"}
+                    </button>
+                    {writeErr?.at === i && <p className="mt-1 rounded-lg bg-red-950 px-2 py-1.5 text-xs text-red-300">{writeErr.text}</p>}
+                    {written?.at === i && (
+                      <div className="mt-2 rounded-lg bg-line/60 p-2" data-testid="written-preview">
+                        <div className="text-[11px] uppercase tracking-wide text-dim">A new note</div>
+                        <div className="truncate text-sm font-medium" dir="auto">{written.title}</div>
+                        <p className="mt-1 line-clamp-3 text-[13px] leading-snug text-dim" dir="auto">{written.body.slice(0, 240)}</p>
+                        {written.takenBy && <p className="mt-1 text-[11px] text-dim">{takenLine(written)}</p>}
+                        <p className="mt-1 text-[11px] text-dim">It is marked as written by the assistant, so you can tell it apart, and you can edit or delete it like any note.</p>
+                        <div className="mt-2 flex gap-2">
+                          <button onClick={saveWritten} className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-black" data-testid="save-written">Save note</button>
+                          <button onClick={() => setWritten(null)} className="rounded-lg bg-panel px-3 py-2 text-sm">Discard</button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-2 text-[11px] text-dim">
+                    Writing notes is off. <button onClick={() => onEnableAI("write")} className="text-accent">Turn it on</button>
+                  </div>
+                ))}
               </div>
             ))}
             {busy && (

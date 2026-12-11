@@ -64,10 +64,10 @@ export const NoteRow = memo(function NoteRow({ id, title, preview, written, tags
       className={`block min-w-0 flex-1 select-none rounded-md [-webkit-touch-callout:none] px-3 py-2.5 text-start active:bg-line ${menuOpen || pressing ? "note-row-pressing" : ""}`}
       dir="auto"
     >
-      <span className="flex items-center gap-1.5">
-        <span className={`min-w-0 truncate text-[15px] ${selected ? "text-accent" : ""}`}>{title}</span>
-        {written ? <span className="shrink-0 rounded bg-line px-1 text-[10px] uppercase tracking-wide text-dim">AI</span> : null}
-      </span>
+      <span className={`block truncate text-[15px] ${selected ? "text-accent" : ""}`}>{title}</span>
+      {/* The mark is its own element after the title, never part of it: the row's title has to stay exactly
+          the note's name, which is what the list, the search and the tests all match on. */}
+      {written ? <span className="mt-0.5 inline-block rounded bg-line px-1 text-[10px] uppercase tracking-wide text-dim">AI</span> : null}
       {preview ? <span className="mt-0.5 block truncate text-xs text-dim">{preview}</span> : null}
       {/* The tags are on the row so a note says what it is about without being opened. Three is what fits
           on one line at this width; the count says the rest are there. */}

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { AI_AUTHOR, parseWritten, takenLine, writeTarget } from "./ai-write";
 import { sanitizeNotes, type Note } from "./notes";
+import { basicProperties } from "./property-basics";
 
-const mk = (over: Partial<Note> = {}): Note => ({ id: "a1", title: "Alpha", folder: "", content: "# Alpha\n\nhello", created: 1, updated: 1, ...over });
+const mk = (over: Partial<Note> = {}): Note => ({ id: "a1bc", title: "Alpha", folder: "", content: "# Alpha\n\nhello", created: 1, updated: 1, ...over });
 
 describe("the note the assistant wrote is read off its own text", () => {
   it("takes the H1 as the title and keeps the whole note as the body", () => {
@@ -50,7 +51,7 @@ describe("a title that is already taken is said out loud, never overwritten", ()
   });
 
   it("counts past a copy that is already there", () => {
-    expect(writeTarget([mk({ title: "Alpha" }), mk({ id: "a2", title: "Alpha 2" })], "Alpha")).toEqual({ title: "Alpha 3", takenBy: "Alpha" });
+    expect(writeTarget([mk({ title: "Alpha" }), mk({ id: "a2bc", title: "Alpha 2" })], "Alpha")).toEqual({ title: "Alpha 3", takenBy: "Alpha" });
   });
 
   it("matches a taken name the way the rest of the app does", () => {
@@ -71,5 +72,10 @@ describe("who wrote the note travels with the note", () => {
 
   it("names the author the properties bar shows", () => {
     expect(AI_AUTHOR).toBe("Assistant");
+    // The bar's own rule, checked here because it is the same promise: a row for the creator, and a value he
+    // wrote himself still wins over it.
+    const rows = basicProperties({ created: 1, updated: 1, author: AI_AUTHOR }, []);
+    expect(rows.find((r) => r.key === "author")?.values).toEqual(["Assistant"]);
+    expect(basicProperties({ created: 1, updated: 1, author: AI_AUTHOR }, ["author"]).some((r) => r.key === "author")).toBe(false);
   });
 });
