@@ -2267,40 +2267,61 @@ export default function App() {
                   control, in the same place, going back to the notes. Before this the only way out was Escape
                   on a keyboard or the Graph button in the sidebar, and on a phone neither is on screen. */}
               <BackButton onClick={() => setTab("notes")} />
-              {/* The graph's filter row is on the same control scale as the sheets: one height for every
-                  control in the row, one radius, one horizontal rhythm, so it reads as the same app as the
-                  header above the list rather than as a toolbar that arrived from somewhere else. */}
-              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-[9rem] flex-1 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
-              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)]">
-                <option value="">All folders</option>
-                {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}
-              </select>
-              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)]">
-                <option value="">All tags</option>
-                {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
-              </select>
-              <button onClick={() => setOrphans(!orphans)} className={`h-[var(--ctl-2)] rounded-lg border border-line px-[var(--gap-3)] ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
-              {/* The local graph: how many links out from the open note to draw. At the size this app
-                  allows, the whole picture is a hairball, and the useful question is "what is around
-                  this note". 0 keeps the whole notebook. */}
-              <label className="flex h-[var(--ctl-2)] items-center gap-[var(--gap-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)] text-dim">
-                <span>Depth</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={3}
-                  step={1}
-                  value={gDepth}
-                  onChange={(e) => setGDepth(Number(e.target.value))}
-                  aria-label="Graph depth"
-                  className="w-16"
-                />
-                <span className="w-7 text-center tabular-nums text-ink">{gDepth === 0 ? "All" : gDepth}</span>
-              </label>
-              <button onClick={() => setGSettings((v) => !v)} aria-expanded={gSettings} className={`h-[var(--ctl-2)] rounded-lg border border-line px-[var(--gap-3)] ${gSettings ? "bg-line text-accent" : "bg-panel text-dim"}`}>Display</button>
+              {/* One button, one sheet. The graph is a picture, and six controls across the top of it were
+                  the loudest thing on the screen. Everything they held is in the sheet behind this button, in
+                  the order a phone reads it: what to show, then how much of it, then how it is drawn. */}
+              <div className="flex-1" />
+              <button
+                onClick={() => setGSettings(true)}
+                aria-expanded={gSettings}
+                aria-label="Graph controls"
+                className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-3)] text-dim"
+              >
+                Graph
+              </button>
             </div>
             {gSettings && (
-              <div dir="auto" className="mx-[var(--gap-4)] mb-[var(--gap-2)] grid gap-[var(--gap-2)] rounded-xl border border-line bg-panel p-[var(--gap-3)] text-sm">
+              <div
+                className="motion-in fixed inset-0 z-40 flex items-end bg-black/60 md:items-center md:justify-center"
+                onClick={() => setGSettings(false)}
+              >
+                <div
+                  dir="auto"
+                  onClick={(e) => e.stopPropagation()}
+                  className="max-h-[85vh] w-full overflow-y-auto rounded-t-2xl border border-line bg-panel p-[var(--gap-4)] pb-[max(var(--gap-4),var(--safe-bottom))] text-sm shadow-[var(--shadow-sheet)] md:max-w-lg md:rounded-2xl"
+                >
+                  <div className="mb-[var(--gap-3)] flex items-center justify-between">
+                    <span className="font-medium text-ink">Graph</span>
+                    <button onClick={() => setGSettings(false)} className="rounded-lg border border-line px-[var(--gap-3)] py-1 text-dim">Done</button>
+                  </div>
+                  <div className="grid gap-[var(--gap-2)]">
+                    <span className="text-xs uppercase tracking-wide text-dim">Filters</span>
+                    <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-0 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
+                    <div className="flex gap-[var(--gap-2)]">
+                      <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-2)]">
+                        <option value="">All folders</option>
+                        {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}
+                      </select>
+                      <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-2)]">
+                        <option value="">All tags</option>
+                        {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
+                      </select>
+                    </div>
+                    <button onClick={() => setOrphans(!orphans)} className={`h-[var(--ctl-2)] rounded-lg border border-line px-[var(--gap-3)] ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
+                  </div>
+                  {/* The local graph: how many links out from the open note to draw. At the size this app
+                      allows, the whole picture is a hairball, and the useful question is "what is around this
+                      note". 0 keeps the whole notebook. */}
+                  <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
+                    <span className="text-xs uppercase tracking-wide text-dim">Local graph</span>
+                    <label className="flex h-[var(--ctl-2)] items-center gap-[var(--gap-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)] text-dim">
+                      <span>Depth</span>
+                      <input type="range" min={0} max={3} step={1} value={gDepth} onChange={(e) => setGDepth(Number(e.target.value))} aria-label="Graph depth" className="min-w-0 flex-1" />
+                      <span className="w-7 text-center tabular-nums text-ink">{gDepth === 0 ? "All" : gDepth}</span>
+                    </label>
+                  </div>
+                  <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
+                    <span className="text-xs uppercase tracking-wide text-dim">Display</span>
                 {([
                   ["Repel", "repel", 400, 6000, 100],
                   ["Link distance", "link", 40, 200, 5],
@@ -2360,6 +2381,8 @@ export default function App() {
                   <span className="w-12 shrink-0 text-end tabular-nums text-ink">{prefs.graph.labelZoom}%</span>
                 </label>
                 <p className="text-xs text-dim">Labels stop being drawn when the picture is zoomed out past that percentage, once the graph is large enough to be a hairball. The forces take effect the next time the layout moves: tap Fit or drag a note. The layout choice is the same: switch it, then tap Fit to watch the other one build the picture.</p>
+                  </div>
+                </div>
               </div>
             )}
             {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
