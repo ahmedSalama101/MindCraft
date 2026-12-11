@@ -109,6 +109,18 @@ export default function Graph({
     repaint.current?.();
   }, [activeId]);
 
+  // The two callbacks are read inside listeners that outlive the render that made them, so they live in
+  // refs. A parent that passes a fresh arrow each render (App does, for the hidden-link tap) used to tear
+  // the whole graph down and build it again on every one of its renders: the drift offsets were cleared
+  // and re-applied each time, which measured as a 2.2px sawtooth at about 10Hz on the live build, and as
+  // the canvas repainting twenty times a second for a picture that was not moving.
+  const openRef = useRef(onOpen);
+  const hiddenEdgeRef = useRef(onHiddenEdge);
+  useEffect(() => {
+    openRef.current = onOpen;
+    hiddenEdgeRef.current = onHiddenEdge;
+  }, [onOpen, onHiddenEdge]);
+
   useEffect(() => {
     const canvas = ref.current!;
     const ctx = canvas.getContext("2d")!;
@@ -449,10 +461,10 @@ export default function Graph({
       if (panning) {
         panning = false;
         // A tap that landed on a hidden link and did not turn into a pan: that is the link's own press.
-        if (!moved && edgeDown) onHiddenEdge?.(edgeDown.a.id, edgeDown.b.id);
+        if (!moved && edgeDown) hiddenEdgeRef.current?.(edgeDown.a.id, edgeDown.b.id);
         return;
       }
-      if (drag && !moved) onOpen(drag.id);
+      if (drag && !moved) openRef.current(drag.id);
       // Let go where the finger left it: no force went into it while it was held, and what is left of its
       // velocity goes too, so it does not shoot off the moment it is released.
       if (drag) {
@@ -504,7 +516,7 @@ export default function Graph({
       canvas.removeEventListener("pointercancel", onUp);
       canvas.removeEventListener("wheel", onWheel);
     };
-  }, [model, labelled, onOpen, full, applyView, notes, folderHues, hiddenEdges, onHiddenEdge]);
+  }, [model, labelled, full, applyView, notes, folderHues, hiddenEdges]);
 
   const zoomBy = (factor: number) => applyView(zoomAt(viewRef.current, factor, { x: 0, y: 0 }));
 
