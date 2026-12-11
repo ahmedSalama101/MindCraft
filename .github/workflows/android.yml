@@ -1,0 +1,89 @@
+name: Android APK
+
+# Builds the native shell into a debug APK and hands it back as an artifact, which is how the app gets
+# onto a phone without a store, an account or a fee. The browser build is untouched: ci.yml still builds
+# and tests the web app exactly as before, and this job builds the same export with an empty base path
+# because the shell serves the bundle from its own root.
+
+on:
+  push:
+    # The shell lives on feat/native-shell until Main lets it land, so that is the branch this runs for now.
+    # One line to restore to [main] on the day it merges - and until then a push to main does not start an APK
+    # build for an android/ project main does not have yet.
+    branches: [feat/native-shell]
+  pull_request:
+    paths:
+      - "android/**"
+      - "capacitor.config.ts"
+      - "next.config.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - "app/**"
+      - "components/**"
+      - "lib/**"
+      - "public/**"
+      - "scripts/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Capacitor 9 requires Node 24 or newer. The web build does not, and ci.yml keeps its own version.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      # The Android project this repository carries is AGP 9 with Gradle 9.8.2; JDK 21 runs it and
+      # leaves room above AGP's own JDK 17 minimum.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      # android/variables.gradle compiles and targets SDK 37, so that is the platform the runner needs.
+      - name: Install the SDK the project compiles against
+        run: sdkmanager --install "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+
+      - run: npm ci
+
+      # An empty base path: GitHub Pages needs /MindCraft, a shell serving from its own origin does not,
+      # and a leftover prefix is a white screen. scripts/csp.mjs runs inside this and injects the CSP meta.
+      - name: Build the web export for the shell
+        run: npm run build
+        env:
+          NEXT_PUBLIC_BASE_PATH: ""
+
+      - name: Copy the bundle into the native project
+        run: npx cap sync android
+
+      - name: Assemble the debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        working-directory: android
+
+      - name: Report what was built
+        run: ls -la android/app/build/outputs/apk/debug/
+
+      # The debug APK is signed with the debug keystore, so it installs on a phone with no Play account
+      # and no fee. That is the whole distribution story for now; a store build is a separate decision.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mindcraft-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
