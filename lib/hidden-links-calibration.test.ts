@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { EMBEDDING_PROVIDERS, embed, quantize, embeddingProvider, type EmbeddingProvider } from "./embedding-providers";
-import { HIDDEN_MEASURED } from "./hidden-links";
+import { HIDDEN_MEASURED, hiddenLine } from "./hidden-links";
 import type { Note } from "./notes";
 import { noteInputs } from "./semantic";
 import { vectorNorm } from "./semantic";
@@ -258,4 +258,23 @@ providerSuite("hidden links: where the line falls on a hosted provider (optional
       expect(score).toBeLessThanOrEqual(1);
     }
   }, 120_000);
+});
+
+describe("the line above the graph", () => {
+  it("says the count when there are pairs", () => {
+    expect(hiddenLine(3, "")).toContain("3 pairs");
+    expect(hiddenLine(1, "")).toContain("1 pair.");
+  });
+
+  it("says none were found rather than nothing at all", () => {
+    // The empty line was the dead end: "nothing found" and "not working" looked the same.
+    const line = hiddenLine(0, "");
+    expect(line).toContain("none found");
+    expect(line).toContain("will appear here");
+  });
+
+  it("prefers the reason when there is one", () => {
+    expect(hiddenLine(0, "The index is still loading.")).toBe("The index is still loading.");
+    expect(hiddenLine(5, "Hidden links have not been calibrated for x y, so they are off.")).toContain("calibrated");
+  });
 });

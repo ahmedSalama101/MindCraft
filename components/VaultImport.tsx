@@ -23,7 +23,11 @@ export type VaultImportProps = {
   folderPicker: boolean;
 };
 
-type Phase = { kind: "idle" } | { kind: "running"; progress: ImportProgress } | { kind: "done"; result: VaultResult } | { kind: "error"; message: string };
+type Phase =
+  | { kind: "idle"; note?: string }
+  | { kind: "running"; progress: ImportProgress }
+  | { kind: "done"; result: VaultResult }
+  | { kind: "error"; message: string };
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -43,7 +47,8 @@ export default function VaultImport({ onClose, onZip, onFolder, onUndo, folderPi
     setPhase({ kind: "running", progress: { phase: "files", done: 0, total: 0 } });
     try {
       const result = await start(signal.signal, (progress) => setPhase({ kind: "running", progress }));
-      setPhase(result.cancelled ? { kind: "idle" } : { kind: "done", result });
+      // A stop is not an error, and it is not silence either: what was written, and what was not.
+      setPhase(result.cancelled ? { kind: "idle", note: "Stopped. Nothing was imported, and nothing on this device was changed." } : { kind: "done", result });
     } catch (err) {
       setPhase({ kind: "error", message: err instanceof Error ? err.message : "The import stopped before it finished." });
     } finally {
@@ -67,6 +72,7 @@ export default function VaultImport({ onClose, onZip, onFolder, onUndo, folderPi
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-6" data-testid="vault-sheet" data-phase={phase.kind}>
         {phase.kind === "idle" && (
           <div className="space-y-3 text-sm">
+            {phase.note ? <p className="rounded-lg bg-panel px-3 py-2 text-dim" data-testid="vault-stopped">{phase.note}</p> : null}
             <p className="text-dim">
               Your notes, folders and attached pictures come in as they are. The pictures use whatever room this
               device has to spare, and anything that does not fit is named when the import finishes. Nothing already in this notebook is
