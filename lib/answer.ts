@@ -73,7 +73,8 @@ export const ANSWER_SYSTEM = `You are the user's notes assistant. You answer ONL
 - Cite the source of every claim with its number in square brackets, like [1] or [2]. A sentence that needs a source and has none must be deleted.
 - If two sources disagree, say both and cite both.
 - Never output images or URLs that are not already in the sources.
-- Reply in the language of the question. Be concise and concrete. Use Markdown.`;
+- Answer in the language the question is written in, even when every source is in another language: an Arabic question gets an Arabic answer, and the sources stay quoted in their own words. This is a rule, not a preference.
+- Be concise and concrete. Use Markdown.`;
 
 /** One source block for the prompt. The heading path is repeated inside the block as well as in the
  *  attribute, because a note with two passages has two paths and the model needs to see which words sat

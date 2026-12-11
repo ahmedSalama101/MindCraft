@@ -4,6 +4,8 @@ import { AIConfig, AIError, Msg, aiProvider, complete, featureOn, hasKey, type A
 import { WRITE_SYSTEM, parseWritten, takenLine, writeTarget, type WriteTarget, isStockRefusal} from "@/lib/ai-write";
 import { Note, activeNotes, findByTitle, norm, uniqueTitle } from "@/lib/notes";
 import { SearchIndex, addToIndex, buildIndexInSlices, noteBlock, removeFromIndex, rankWith } from "@/lib/retrieval";
+import { bridgeNote, languageOf, needsBridge, notebookScripts, scriptOf } from "@/lib/lang";
+import { bridgeQuery } from "@/lib/query-bridge";
 import {
   ANSWER_SYSTEM,
   ANSWER_LIMITS,
@@ -50,6 +52,11 @@ type Turn =
       /** A question that matched nothing: the turn is the two ways forward, not an answer. */
       empty?: string;
       checkedMeaning?: boolean;
+      /** The languages the search actually looked in, when the question had to be bridged to reach the notes. */
+      searchedIn?: string;
+      /** Set when a bridged search is what found the notes, so the person is told their words were searched in
+       *  another language rather than left to wonder how an English note answered an Arabic question. */
+      bridged?: string;
       /** This answer was made over the 3 latest notes because the person asked for that. */
       fallback?: boolean;
       error?: boolean;
@@ -164,7 +171,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
     return index;
   };
 
-  const send = async (plan: ReturnType<typeof planAnswer>, fallback = false) => {
+  const send = async (plan: ReturnType<typeof planAnswer>, fallback = false, bridged?: string) => {
     const history: Msg[] = turns
       .flatMap((t): Msg[] => {
         if (t.role === "user") return t.content.trim() ? [{ role: "user", content: t.content }] : [];
@@ -184,6 +191,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
         chars: plan.chars,
         unsourced: !check.grounded,
         fallback,
+        bridged,
       }]);
     } catch (e) {
       setTurns((t) => [...t, { role: "assistant", content: e instanceof AIError ? e.message : "Something went wrong.", error: true }]);
@@ -200,6 +208,30 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
     const boostId = activeId || undefined;
     const ranked = rankWith(index, q, { boostId, limit: ANSWER_LIMITS.maxNotes });
     let plan = planFromRanked(ranked, q);
+    let bridged: { from: ReturnType<typeof scriptOf>; to: ReturnType<typeof scriptOf> } | null = null;
+    /** The language the bridge searched in, whether or not it found anything: the empty state has to be able
+     *  to say that both languages were looked at, or "nothing matched" reads as "the search is broken". */
+    let bridgedTo: ReturnType<typeof scriptOf> | null = null;
+    // The word search cannot match "ميزانية" to "budget". When it finds nothing and the question is in a
+    // script the notebook does not use, one cheap call asks for the same words in the notebook's language and
+    // the search runs again. Only when the first pass came back empty: a question the notes already answer in
+    // its own words never pays for this.
+    const scripts = notebookScripts(everyNote);
+    if (plan.sources.length === 0 && hasKey(cfg) && needsBridge(q, scripts)) {
+      const from = scriptOf(q);
+      const to = scripts.find((sc) => sc !== from && languageOf(sc)) ?? scripts.find((sc) => languageOf(sc));
+      if (to) {
+        const bridgeCtl = new AbortController();
+        ctl.current = bridgeCtl;
+        try {
+          const terms = await bridgeQuery(cfg, q, to, bridgeCtl.signal);
+          if (terms.length) bridgedTo = to;
+          const again = terms.length ? rankWith(index, terms.join(" "), { boostId, limit: ANSWER_LIMITS.maxNotes }) : [];
+          if (again.length) { plan = planFromRanked(again, q); bridged = { from, to }; }
+        } catch { /* No bridge: the empty state below still says what was searched. */ }
+        if (bridgeCtl.signal.aborted) { setBusy(false); return; }
+      }
+    }
     const checkedMeaning = !!lookupSemantic && !lexicalAnswerStrong(index, q, ranked);
     if (checkedMeaning) {
       const search = new AbortController();
@@ -214,11 +246,15 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
     if (plan.sources.length === 0) {
       // Nothing matched, so nothing is sent. The two ways forward are offered instead of a fallback nobody
       // asked for: the panel does not quietly decide that the 3 newest notes are about the question.
-      setTurns((t) => [...t, { role: "assistant", content: "", empty: q, checkedMeaning }]);
+      setTurns((t) => [...t, {
+        role: "assistant", content: "", empty: q, checkedMeaning,
+        // What the search actually looked in, so "nothing matched" is not the same screen as "search is broken".
+        searchedIn: [scriptOf(q), ...(bridgedTo ? [bridgedTo] : [])].map((sc) => languageOf(sc)).filter(Boolean).join(" and ") || "the words of your question",
+      }]);
       setBusy(false);
       return;
     }
-    await send(plan);
+    await send(plan, false, bridged ? bridgeNote(bridged.from, bridged.to) : undefined);
   };
 
   /** The explicit fallback: the person chose it, so the sources row says so. */
@@ -399,7 +435,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
                 {/* An empty answer says what it looked for and what it did not look at. "Not in your notes" is a
                     judgement only the answer model can make, and it makes it from the notes it was sent; when
                     nothing was sent, the honest sentence is about the search, not about his notebook. */}
-                <p className="mb-1">I searched this space for notes matching the words in your question and found none, so nothing was sent to the model.</p>
+                <p className="mb-1">I searched this space in {t.searchedIn} for notes matching your question and found none, so nothing was sent to the model.</p>
                 {t.checkedMeaning ? (
                   <p className="mb-2 text-dim">I also searched by meaning, in case the note says it in different words, and that found nothing either.</p>
                 ) : (
@@ -416,6 +452,9 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
             ) : (
               <div key={i} className={`me-6 rounded-2xl rounded-es-sm px-3 py-2 ${t.error ? "bg-red-950 text-red-300" : "bg-panel"}`}>
                 {t.error ? <div className="text-sm">{t.content}</div> : <div className="prose-md text-[15px]" dir="auto" onClick={followWikiLink} dangerouslySetInnerHTML={{ __html: renderMarkdown(t.content, notes) }} />}
+                {!t.error && t.bridged && (
+                  <p className="mt-2 text-[11px] text-dim" data-testid="bridged-line">{t.bridged}</p>
+                )}
                 {!t.error && t.unsourced && (
                   <p className="mt-2 rounded-lg bg-line px-2 py-1.5 text-[11px] text-dim">This answer cites no source above, so it is not grounded in your notes. Check it before you rely on it.</p>
                 )}

@@ -33,7 +33,7 @@ test("with no matching note, the panel says what it searched and offers a next s
 
   const empty = page.getByTestId("ask-empty");
   await expect(empty).toBeVisible({ timeout: 15_000 });
-  await expect(empty).toContainText("searched this space for notes matching the words in your question");
+  await expect(empty).toContainText("searched this space in English for notes matching your question");
   await expect(empty).toContainText("nothing was sent to the model");
   // The meaning index is not built in this browser, and the empty answer says so instead of leaving him to guess.
   await expect(empty).toContainText("Meaning search is off for this space");
