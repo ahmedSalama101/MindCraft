@@ -1,6 +1,7 @@
 import { Note } from "./notes";
 import { maskNonProse } from "./links";
 import { parseFrontmatter } from "./frontmatter";
+import { naturalCompare } from "./natural";
 
 /** Tags are written inline in a note: #work, #ideas/read, #مشاريع. Code is ignored so a # in a code
  *  block, a code span or an HTML comment is never a tag.
@@ -52,7 +53,9 @@ export function noteTags(n: Note): string[] {
 export function tagCounts(notes: Note[]): { tag: string; count: number }[] {
   const c = new Map<string, number>();
   for (const n of notes) for (const t of noteTags(n)) c.set(t, (c.get(t) ?? 0) + 1);
-  return [...c.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  // Most-used first, and names compared the way a person reads them: `tag2` before `tag10`, and the same
+  // order the tag-filtered list uses, so the row and the list cannot disagree.
+  return [...c.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || naturalCompare(a.tag, b.tag));
 }
 
 export const hasTag = (n: Note, tag: string) => noteTags(n).includes(tag.trim().toLowerCase().replace(/^#/, ""));
