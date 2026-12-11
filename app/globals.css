@@ -667,3 +667,11 @@ html[data-motion="on"] .motion-menu[data-state="open"] { opacity: 1; transform: 
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent 100%);
   mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent 100%);
 }
+
+/* The test copy's own line: it must be readable without competing with the app, and it must not be mistaken
+   for part of the interface. One row, dim, above everything, on the Pages build only. */
+.test-copy-banner {
+  background: rgb(var(--sunken));
+  color: rgb(var(--dim));
+  border-bottom: 1px solid rgb(var(--line));
+}

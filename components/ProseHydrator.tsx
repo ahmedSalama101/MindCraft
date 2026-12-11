@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { hydrateAttachments } from "@/lib/attach-hydrate";
 import { hydrateMath } from "@/lib/math-hydrate";
 import { hydrateHighlight } from "@/lib/highlight-hydrate";
 import { hydrateMermaid } from "@/lib/mermaid-hydrate";
@@ -22,6 +23,7 @@ export default function ProseHydrator() {
       if (cancelled) return;
       idle(() => {
         if (cancelled) return;
+        hydrateAttachments(document.body);
         void hydrateMath(document.body);
         void hydrateHighlight(document.body);
         void hydrateMermaid(document.body);

@@ -82,6 +82,10 @@ const previewOf = (n: Note) => {
   // "--- year: --- aragraph one", which is neither the note nor a useful summary of it.
   const body = parseFrontmatter(n.content)?.body ?? n.content;
   const text = body
+    // A reference to an attached file is not the note's words: an id in a list row is an internal detail
+    // leaking into the only line a person reads. It is dropped whole, picture and link alike.
+    .replace(/!?\[[^\]\n]*\]\(\s*attach:[^)\s]+\s*\)/g, " ")
+    .replace(/attach:[A-Za-z0-9_-]+/g, " ")
     .replace(/^#{1,6}\s.*$/gm, "")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/[*_`>#[\]]/g, "")
@@ -101,6 +105,7 @@ import HotkeySettings from "./HotkeySettings";
 import VaultImport from "./VaultImport";
 import { folderReader, importVault, zipReader, type ImportProgress, type VaultReader, type VaultResult } from "@/lib/vault-import";
 import { stageVault } from "@/lib/vault-stage";
+import { testCopyNotice } from "@/lib/build-info";
 import RescueSection from "./RescueSection";
 import SpaceMenu from "./SpaceMenu";
 import BookmarkDialog, { type BookmarkDraft } from "./BookmarkDialog";
@@ -2695,10 +2700,19 @@ export default function App() {
             onToggleFavourite={() => { const out = session.run(toggleFavourite({ noteId: active.id, at: Date.now() })); if (!out.ok) setToast(out.reason); }}
             cfg={cfg} onSetup={() => { setAiSetup(true); setTab("ai"); }} onEnableAI={enableFeature} onCreateNote={(t, c) => create(t, "", c)} onOpenTitle={openTitle} onOpen={openNote} onConfirm={ask} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
-          <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
+          <div className="m-auto flex flex-col items-center gap-3 p-8 text-center text-dim">
+            <p>Select a note, or create one.</p>
+            <button onClick={() => create()} className="rounded-lg bg-accent px-4 py-2.5 font-medium text-black" data-testid="empty-new-note">New note</button>
+          </div>
         )}
       </main>
       </div>
+      {testCopyNotice(process.env.NEXT_PUBLIC_BASE_PATH) && (
+        <div className="test-copy-banner px-4 py-2 text-center text-xs" role="status" data-testid="test-copy-banner">
+          {testCopyNotice(process.env.NEXT_PUBLIC_BASE_PATH)!.line}{" "}
+          <a href={testCopyNotice(process.env.NEXT_PUBLIC_BASE_PATH)!.href} target="_blank" rel="noreferrer" className="underline">Open the main app</a>
+        </div>
+      )}
       {vaultOpen && (
         <VaultImport
           onClose={() => setVaultOpen(false)}
