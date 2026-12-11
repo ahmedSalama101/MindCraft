@@ -213,12 +213,26 @@ export default function Graph({
     const DRIFT_FPS = 20;
     let drifting = false;
 
+    /** A stable phase for one note's drift, so a node keeps its place in the cycle across rebuilds. */
+    function driftPhase(id: string): number {
+      let h = 2166136261;
+      for (let i = 0; i < id.length; i += 1) {
+        h ^= id.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return ((h >>> 0) % 4096) / 4096 * Math.PI * 2;
+    }
+
     function draw() {
       if (drifting) {
         const t = (performance.now() / DRIFT_PERIOD_MS) * Math.PI * 2;
         for (let i = 0; i < nodes.length; i += 1) {
-          nodes[i].ox = Math.sin(t + i * 1.7) * DRIFT_AMPLITUDE;
-          nodes[i].oy = Math.cos(t * 0.83 + i * 1.7) * DRIFT_AMPLITUDE;
+          // The phase comes from the note's id, not its place in the array: the array is rebuilt whenever
+          // the note list changes, and an index-keyed phase made every node jump to its neighbour's
+          // position in the cycle - 14px in one frame on the live build.
+          const phase = driftPhase(nodes[i].id);
+          nodes[i].ox = Math.sin(t + phase) * DRIFT_AMPLITUDE;
+          nodes[i].oy = Math.cos(t * 0.83 + phase) * DRIFT_AMPLITUDE;
         }
       }
       const c = palette();
