@@ -1,6 +1,10 @@
-# 30. The lists draw a window, not the notebook
+# ADR-0036: The lists draw a window, not the notebook
 
 Date: 2026-12-11
+
+> Renumbered from 0030 on 2026-12-11: the sync contract (ADR-0030) landed first and references to
+> `ADR-0030` mean that record. Nothing referred to this one by number, so the number moved instead
+> of the references.
 
 ## Status
 

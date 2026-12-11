@@ -50,6 +50,7 @@ Status vocabulary:
 | 0033 | Fine-grained scopes for tokens, agents and MCP clients | accepted | `0033-fine-grained-scopes.md` |
 | 0034 | Job execution: in-process claim loop or a worker process | reserved | Named in `MASTER_ARCHITECTURE.md` section 7 |
 | 0035 | A2A trust: which peers, and what they may do unattended | reserved | Named in `A2A_INTEGRATION.md` section 5 |
+| 0036 | The lists draw a window, not the notebook | accepted | `0036-virtualised-lists.md` |
 
 Numbers 0015 and 0016 are unused. They were reserved for records that were never written and never
 referenced; leaving the gap is cheaper than renumbering accepted records that other files cite.
