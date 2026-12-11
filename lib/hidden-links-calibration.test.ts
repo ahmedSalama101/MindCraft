@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { quantize } from "./embedding-providers";
+import { EMBEDDING_PROVIDERS, embed, quantize, embeddingProvider, type EmbeddingProvider } from "./embedding-providers";
 import { HIDDEN_MEASURED } from "./hidden-links";
 import type { Note } from "./notes";
 import { noteInputs } from "./semantic";
@@ -187,4 +187,75 @@ suite("hidden links: where the line actually falls (optional)", () => {
     const missed = measured.filter((m) => m.want && m.score < measuredMin).length;
     expect(missed).toBeLessThanOrEqual(1);
   });
+});
+
+/** The same fixture through a hosted provider, with the app's own request.
+ *
+ *  The local model above is measured by a Python harness; a provider is measured by the code the app itself
+ *  uses to embed a note - `embed()` with the note's title, the same batch size and the same quantization - so
+ *  the numbers belong to the exact input the index holds, not to a second implementation of it.
+ *
+ *  None of his notes are sent: the fixture is the synthetic pairs above. Run it with the provider and the key
+ *  in the environment, never on the command line where it would land in a shell history:
+ *
+ *    MINDCRAFT_EVAL_PROVIDER=gemini MINDCRAFT_EVAL_KEY=... npx vitest run lib/hidden-links-calibration.test.ts
+ */
+const provider = process.env.MINDCRAFT_EVAL_PROVIDER;
+const providerKey = process.env.MINDCRAFT_EVAL_KEY;
+const providerSuite = provider && providerKey && embeddingProvider(provider) ? describe : describe.skip;
+
+providerSuite("hidden links: where the line falls on a hosted provider (optional)", () => {
+  it("measures the same fixture through the provider the app is set to", async () => {
+    const spec = EMBEDDING_PROVIDERS[provider as EmbeddingProvider];
+    const config = { provider: provider as EmbeddingProvider, model: spec.model, apiKey: providerKey! };
+    const pairs = [...POSITIVE.map((p) => ({ pair: p, want: true })), ...NEGATIVE.map((p) => ({ pair: p, want: false }))];
+    const notes: Fixture[] = pairs.flatMap(({ pair }) => pair);
+    const inputs = notes.map((n) => noteInputs(n as unknown as Note));
+    const texts = inputs.flatMap((list) => list.map(({ text }) => text));
+    const titles = notes.flatMap((n, i) => inputs[i].map(() => n.title));
+
+    const vectors: Int8Array[] = [];
+    const controller = new AbortController();
+    for (let at = 0; at < texts.length; at += spec.batch) {
+      vectors.push(...await embed(config, texts.slice(at, at + spec.batch), "document", controller.signal, titles.slice(at, at + spec.batch)));
+    }
+    expect(vectors.length).toBe(texts.length);
+
+    let next = 0;
+    const pooledById = new Map<string, Float32Array>();
+    notes.forEach((n, i) => {
+      const own = inputs[i].map(() => vectors[next++]);
+      pooledById.set(n.id, pooled(own));
+    });
+    const measured = pairs.map(({ pair, want }) => ({
+      want, a: pair[0].id, b: pair[1].id,
+      score: cosine(pooledById.get(pair[0].id)!, pooledById.get(pair[1].id)!),
+    }));
+    const positives = measured.filter((m) => m.want).map((m) => m.score).sort((x, y) => x - y);
+    const negatives = measured.filter((m) => !m.want).map((m) => m.score).sort((x, y) => x - y);
+
+    console.log(`\nprovider ${provider} ${spec.model}`);
+    console.log(`pooled  positives: ${positives.map((s) => s.toFixed(3)).join(" ")}`);
+    console.log(`pooled  negatives: ${negatives.map((s) => s.toFixed(3)).join(" ")}`);
+    console.log(`lowest positive ${positives[0].toFixed(3)}  highest negative ${negatives[negatives.length - 1].toFixed(3)}`);
+    for (const row of [...measured].sort((x, y) => y.score - x.score)) {
+      console.log(`${row.want ? "want" : "not "} ${row.score.toFixed(3)}  ${row.a} / ${row.b}`);
+    }
+    const candidates = [...new Set(measured.map((m) => Number(m.score.toFixed(3))))].sort((x, y) => x - y);
+    for (const t of candidates) {
+      const wrong = measured.filter((m) => !m.want && m.score >= t).length;
+      const missed = measured.filter((m) => m.want && m.score < t).length;
+      if (wrong <= 1) console.log(`min ${t}: ${wrong} wrong link(s), ${missed} missed`);
+    }
+    console.log(`row to add: HIDDEN_MEASURED["${spec.model}"] = <the min with 0 wrong links and the fewest missed>`);
+
+    // A measurement, not a verdict: it has to have produced numbers for both sides to be worth reading.
+    expect(positives.length).toBe(POSITIVE.length);
+    expect(negatives.length).toBe(NEGATIVE.length);
+    for (const score of measured.map((m) => m.score)) {
+      expect(Number.isFinite(score)).toBe(true);
+      expect(score).toBeGreaterThan(-1);
+      expect(score).toBeLessThanOrEqual(1);
+    }
+  }, 120_000);
 });
