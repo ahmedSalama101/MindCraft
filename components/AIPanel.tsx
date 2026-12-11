@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AIConfig, AIError, Msg, aiProvider, complete, featureOn, hasKey, type AIFeature } from "@/lib/ai";
-import { WRITE_SYSTEM, parseWritten, takenLine, writeTarget, type WriteTarget } from "@/lib/ai-write";
+import { WRITE_SYSTEM, parseWritten, takenLine, writeTarget, type WriteTarget, isStockRefusal} from "@/lib/ai-write";
 import { Note, activeNotes, findByTitle, norm, uniqueTitle } from "@/lib/notes";
 import { SearchIndex, addToIndex, buildIndexInSlices, noteBlock, removeFromIndex, rankWith } from "@/lib/retrieval";
 import {
@@ -257,11 +257,20 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
    *  creates a new note - there is no path here that edits or overwrites a note that exists. */
   const writeAsNote = async (at: number, question: string, answer: string) => {
     if (busy || !writeOn) return;
+    // The answer itself has to be worth a note. A refusal is not a finding, and a note made of one is a note
+    // in his space that says nothing - the live app saved exactly that, titled after his question.
+    if (isStockRefusal(answer)) { setWriteErr({ at, text: "There is nothing in this answer to make a note from." }); return; }
     setBusy(true); setWriteErr(null); setWriting(at); setWritten(null);
     ctl.current = new AbortController();
     try {
       const r = await complete(cfg, WRITE_SYSTEM, [{ role: "user", content: `QUESTION: ${question}\n\nANSWER:\n${answer}` }], ctl.current.signal);
       const parsed = parseWritten(r, question);
+      // Whatever path produced it, a note whose whole body is a stock sentence is not a note.
+      if (isStockRefusal(parsed.body.replace(/^#\s+.+$/m, ""))) {
+        setWriteErr({ at, text: "The assistant came back with nothing to save, so no note was written." });
+        setWriting(null); setBusy(false);
+        return;
+      }
       const target = writeTarget(notes, parsed.title);
       setWritten({ ...target, at, body: parsed.body });
     } catch (e) {
@@ -411,7 +420,13 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
                     )}
                   </div>
                 )}
-                {!t.error && (writeOn ? (
+                {!t.error && (writeOn ? (t.unsourced || isStockRefusal(t.content) ? (
+                  <p className="mt-2 text-[11px] text-dim" data-testid="write-not-offered">
+                    {isStockRefusal(t.content)
+                      ? "There is nothing in this answer to make a note from."
+                      : "This answer is not grounded in your notes, so there is no note to make from it."}
+                  </p>
+                ) : (
                   <div className="mt-2">
                     <button
                       onClick={() => void writeAsNote(i, questionBefore(i), t.content)}
@@ -436,7 +451,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
                       </div>
                     )}
                   </div>
-                ) : (
+                )) : (
                   <div className="mt-2 text-[11px] text-dim">
                     Writing notes is off. <button onClick={() => onEnableAI("write")} className="text-accent">Turn it on</button>
                   </div>

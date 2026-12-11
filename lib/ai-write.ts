@@ -18,6 +18,36 @@ export const WRITE_SYSTEM = `You write one Markdown note for the user, from the 
 - Keep every [[wiki link]] and #tag exactly as it was written. Do not add facts that are not in the material.
 - Reply with the note only.`;
 
+/** The sentences the assistant uses to say it has nothing: a refusal, not a finding.
+ *
+ *  A note built out of one of these is worse than no note. It looks like content in his space, it is titled
+ *  after his question, and opening it later tells him nothing - the live app made exactly that note from the
+ *  answer "Not in your notes". Both ends use this: the answer does not offer to write one, and the write path
+ *  refuses one however it arrived. */
+const REFUSALS: readonly RegExp[] = [
+  /^not in your notes$/,
+  /^(?:i )?(?:could not|couldn't|cannot|can't|did not|didn't) find (?:that|this|it|anything|any information|any mention|nothing)/,
+  /^(?:i )?(?:do not|don't) (?:have|see|know) (?:that|this|it|anything)/,
+  /^(?:there is|there's|i found) nothing (?:in|about)/,
+  /^your notes (?:do not|don't|did not|didn't) (?:contain|mention|say|have)/,
+  /^(?:the|your) (?:sources|notes) (?:do not|don't) (?:contain|mention|say)/,
+];
+
+/** True when the whole answer is one of those sentences rather than a finding. */
+export function isStockRefusal(text: string): boolean {
+  // Markdown emphasis, quotes, headings and stray punctuation are how a one-line refusal arrives; the words
+  // underneath are what matter.
+  const plain = text
+    .replace(/[*_`>#]/g, " ")
+    .replace(/[\u2018\u2019\u201c\u201d"']/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!]+$/, "")
+    .toLowerCase();
+  if (!plain) return true;
+  return REFUSALS.some((re) => re.test(plain));
+}
+
 /** The note the model wrote. The H1 it started with is the title, and it stays in the body as well, which is
  *  how every other note in this app begins; a reply with no H1 takes the title it was given. */
 export function parseWritten(raw: string, fallbackTitle: string): { title: string; body: string } {
