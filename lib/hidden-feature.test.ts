@@ -15,7 +15,9 @@ describe("the hidden-links switch", () => {
   it("draws nothing for a model whose threshold was never measured, and says why", () => {
     const unmeasured = hiddenCalibration({ provider: "openai", model: "text-embedding-3-small", indexed: 0, dims: 0, providerLabel: "OpenAI" } as never);
     expect(unmeasured.ok).toBe(false);
-    if (!unmeasured.ok) expect(unmeasured.reason).toContain("not been calibrated");
+    if (!unmeasured.ok) expect(unmeasured.reason).toContain("not been measured");
+    // A number measured on this device is what turns it on, for a model the app has no shipped row for.
+    expect(hiddenCalibration({ provider: "openai", model: "text-embedding-3-small" } as never, { "openai:text-embedding-3-small": 0.71 })).toEqual({ ok: true, min: 0.71 });
     expect(hiddenCalibration(null).ok).toBe(false);
   });
 });

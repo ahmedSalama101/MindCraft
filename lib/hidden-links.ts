@@ -38,6 +38,8 @@ export type HiddenOptions = {
   min?: number;
   /** A cap on the whole picture, so a large space cannot ask the canvas for tens of thousands of lines. */
   maxPairs?: number;
+  /** Thresholds measured on this device, by this person, for the models they actually use. */
+  measured?: Record<string, number>;
 };
 
 export const HIDDEN_DEFAULTS = { topK: 3, maxPairs: 600 };
@@ -70,11 +72,13 @@ export function hiddenLine(pairs: number, reason: string): string {
 
 /** Whether this space's vectors can carry links at all, and the line to draw them at when they can. The reason
  *  is written for a person: it is what the surface says instead of drawing edges. */
-export function hiddenCalibration(meta: SemanticMeta | null): HiddenCalibration {
+export function hiddenCalibration(meta: SemanticMeta | null, measured: Record<string, number> = {}): HiddenCalibration {
   if (!meta) return { ok: false, reason: "Hidden links need an index before anything can be measured." };
-  const min = HIDDEN_MEASURED[meta.model];
+  // A number measured on this device comes first: it was measured on the vectors this space actually holds.
+  const own = measured[`${meta.provider}:${meta.model}`];
+  const min = own ?? HIDDEN_MEASURED[meta.model];
   if (min === undefined) {
-    return { ok: false, reason: `Hidden links have not been calibrated for ${meta.provider} ${meta.model}, so they are off.` };
+    return { ok: false, reason: `Hidden links have not been measured for ${meta.provider} ${meta.model} yet.` };
   }
   return { ok: true, min };
 }
@@ -147,7 +151,7 @@ function bestChunk(snapshot: SemanticSnapshot, id: string, other: Float32Array):
 export function hiddenPairs(snapshot: SemanticSnapshot, notes: Note[], options: HiddenOptions = {}): HiddenPair[] {
   // Refusing is the whole point of the calibration: a threshold belongs to the model it was measured on, so a
   // provider with no measurement gets no links rather than another model's number.
-  const calibration = hiddenCalibration(snapshot.meta);
+  const calibration = hiddenCalibration(snapshot.meta, options.measured);
   if (!calibration.ok) return [];
   const { topK, maxPairs } = { ...HIDDEN_DEFAULTS, ...options };
   const min = options.min ?? calibration.min;

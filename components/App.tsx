@@ -5,6 +5,9 @@ import Editor from "./Editor";
 import Graph from "./Graph";
 import HiddenLinkModal from "./HiddenLinkModal";
 import { HIDDEN_OFF_LINE, hiddenCalibration, hiddenLine, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
+import { readMeasured, writeMeasured, measuredKey } from "@/lib/hidden-measured";
+import { calibrateHidden, CALIBRATION_PAIRS } from "@/lib/hidden-calibrate";
+import { embeddingConfigOf } from "@/lib/embedding-providers";
 import { featureOn } from "@/lib/ai";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
@@ -1049,14 +1052,37 @@ export default function App() {
   // The links meaning implies. Nothing is computed and no vector is read until the switch is on, and a space
   // whose index was never calibrated for its own model draws nothing rather than borrowing a threshold.
   const hiddenOn = featureOn(cfg, "hidden");
+  // Thresholds measured on this device, by this person, for the models they actually use.
+  const [measured, setMeasured] = useState<Record<string, number>>(() => readMeasured());
+  const [calibrating, setCalibrating] = useState<null | { state: "running" | "done" | "failed"; note?: string }>(null);
   const hidden = useMemo(() => {
-    if (!hiddenOn) return { pairs: [] as HiddenPair[], reason: "" };
+    if (!hiddenOn) return { pairs: [] as HiddenPair[], reason: "", calibratable: false };
     const snapshot = semantic.snapshot;
-    const calibration = hiddenCalibration(snapshot?.meta ?? null);
-    if (!calibration.ok) return { pairs: [] as HiddenPair[], reason: calibration.reason };
-    if (!snapshot) return { pairs: [] as HiddenPair[], reason: "The index is still loading." };
-    return { pairs: hiddenPairs(snapshot, live), reason: "" };
-  }, [hiddenOn, semantic.snapshot, live]);
+    const meta = snapshot?.meta ?? null;
+    const calibration = hiddenCalibration(meta, measured);
+    if (!calibration.ok) return { pairs: [] as HiddenPair[], reason: calibration.reason, calibratable: !!meta && !!embeddingConfigOf(cfg) };
+    if (!snapshot) return { pairs: [] as HiddenPair[], reason: "The index is still loading.", calibratable: false };
+    return { pairs: hiddenPairs(snapshot, live, { min: calibration.min, measured }), reason: "", calibratable: false };
+  }, [hiddenOn, semantic.snapshot, live, measured, cfg]);
+  /** Measures the line for the model this space was indexed with, on the person's own key, once. */
+  const runCalibration = async () => {
+    const snapshot = semantic.snapshot;
+    const meta = snapshot?.meta;
+    const config = embeddingConfigOf(cfg);
+    if (!meta || !config) return;
+    const ctl = new AbortController();
+    setCalibrating({ state: "running" });
+    try {
+      const result = await calibrateHidden(config, ctl.signal);
+      if (!result) { setCalibrating({ state: "failed", note: "The provider returned nothing to measure." }); return; }
+      setMeasured(writeMeasured(measuredKey(meta.provider, meta.model), result.min));
+      setCalibrating({ state: "done", note: result.overlap > 0
+        ? `Measured at ${result.min}, but ${result.overlap} pair(s) landed on the wrong side of the line, so these links are weaker than they look.`
+        : `Measured at ${result.min} for ${meta.model}.` });
+    } catch (e) {
+      setCalibrating({ state: "failed", note: e instanceof Error ? e.message : "The measurement could not finish." });
+    }
+  };
   const [hiddenOpen, setHiddenOpen] = useState<HiddenPair | null>(null);
   const semanticQuery = useRef<AbortController | null>(null);
   const [semanticResults, setSemanticResults] = useState<{ query: string; approval: string | undefined; hits: SemanticHit[]; status: string } | null>(null);
@@ -2671,7 +2697,27 @@ export default function App() {
             {/* The line is always drawn while the graph is open: switched off used to mean nothing on
                 screen, which reads as a feature that does not exist. The switch is offered in place. */}
             <div dir="auto" className="px-4 pb-1 text-xs text-dim" data-testid="hidden-line">
-              {hiddenOn ? hiddenLine(hidden.pairs.length, hidden.reason) : (
+              {hiddenOn ? (
+                <>
+                  {hiddenLine(hidden.pairs.length, hidden.reason)}
+                  {hidden.calibratable && calibrating?.state !== "done" && (
+                    <div className="mt-1" data-testid="hidden-calibrate">
+                      {calibrating?.state === "running" ? (
+                        <span>Measuring… {CALIBRATION_PAIRS} pairs on your key, once.</span>
+                      ) : (
+                        <>
+                          <button onClick={() => void runCalibration()} className="text-accent underline" data-testid="hidden-calibrate-run">Measure it now</button>
+                          <span> — it measures the line on your own key with {CALIBRATION_PAIRS} short requests to your provider, once, and turns the links on with the number it measured.</span>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {/* The number it measured stays on screen after the lines come back: an unmeasured threshold
+                      and a measured one must not look the same. */}
+                  {calibrating?.state === "done" && <div className="mt-1 text-ink" data-testid="hidden-calibrate-result">{calibrating.note}</div>}
+                  {calibrating?.state === "failed" && <div className="mt-1 text-red-400" data-testid="hidden-calibrate-result">{calibrating.note}</div>}
+                </>
+              ) : (
                 <>
                   {HIDDEN_OFF_LINE}{" "}
                   <button onClick={() => enableFeature("hidden")} className="text-accent underline" data-testid="hidden-turn-on">Turn them on</button>
