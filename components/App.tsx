@@ -1708,6 +1708,10 @@ export default function App() {
     if (refused) throw new Error(refused);
     const reader = await openReader();
     const fileIds: string[] = [];
+    // The device's own numbers, read now: the import's budget is whatever is left minus a headroom, so the
+    // app never picks a size for a phone it cannot see. A browser that will not say falls back inside
+    // lib/vault-import.ts, and the sheet says which path ran.
+    const storage = await navigator.storage?.estimate?.().then((e) => ({ quota: e.quota, usage: e.usage })).catch(() => null) ?? null;
     const result = await importVault(reader, workspace.current.notes, {
       storeFile: async (blob, name, type) => {
         const id = crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 20) : Math.random().toString(36).slice(2, 14) + Date.now().toString(36);
@@ -1723,6 +1727,7 @@ export default function App() {
       },
       onProgress,
       signal,
+      storage,
     });
     if (result.cancelled || result.notes === 0) return result;
     vaultFiles.current = fileIds;

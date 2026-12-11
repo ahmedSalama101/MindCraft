@@ -14,11 +14,60 @@
  *  can check them without a zip, a store or a DOM.
  */
 import { NOTE_CONTENT_LIMIT, norm, uid, uniqueTitle, type Note } from "./notes";
-import { MAX_ATTACHMENT_BYTES } from "./attachments";
+
 import { scanLinks } from "./links";
 import { readZipDirectory, readZipEntry, ZipError, type ZipEntry } from "./zip";
 
 /** One file in the vault, as the plan sees it. */
+/** How much room an import may use, decided at the moment it runs.
+ *
+ *  There is no number of megabytes this app knows better than the device does: a phone's storage is the
+ *  device's own business, and a fixed cap either refuses pictures that would have fitted or fills the disk.
+ *  So the budget comes from `navigator.storage.estimate()` - what the browser says is left, minus a headroom
+ *  the app and the browser keep for themselves - and the import takes whatever fits inside it. Anything that
+ *  does not fit is named in the result sheet with its own size, next to the room that was actually there.
+ *
+ *  When the browser will not say (an older WebView, a denied estimate), the fallback is a fixed 2 GB, which
+ *  is generous for a notebook and small enough that a runaway archive cannot fill a phone. Which path ran is
+ *  reported, so nobody has to guess which rule applied.
+ */
+export const VAULT_FALLBACK_BUDGET = 2 * 1024 * 1024 * 1024;
+/** The least room kept for the notes, the autosave and the browser itself. */
+export const VAULT_MIN_HEADROOM = 200 * 1024 * 1024;
+/** And a share of the quota, because a device with a large quota also has large things on it. */
+export const VAULT_HEADROOM_SHARE = 0.05;
+
+const MB = 1_048_576;
+
+export type VaultBudget = {
+  /** `quota`: the browser said how much room there is. `fallback`: it would not say. */
+  source: "quota" | "fallback";
+  /** What the browser said was left, when it said. */
+  availableBytes?: number;
+  headroomBytes: number;
+  /** What the files of this import may use in total. */
+  budgetBytes: number;
+};
+
+export function vaultBudget(storage?: { quota?: number; usage?: number } | null): VaultBudget {
+  const quota = storage?.quota;
+  const usage = storage?.usage;
+  if (typeof quota === "number" && Number.isFinite(quota) && quota > 0 && typeof usage === "number" && Number.isFinite(usage) && usage >= 0) {
+    const available = Math.max(0, quota - usage);
+    const headroom = Math.max(VAULT_MIN_HEADROOM, Math.round(quota * VAULT_HEADROOM_SHARE));
+    return { source: "quota", availableBytes: available, headroomBytes: headroom, budgetBytes: Math.max(0, available - headroom) };
+  }
+  return { source: "fallback", headroomBytes: 0, budgetBytes: VAULT_FALLBACK_BUDGET };
+}
+
+/** A size as a person reads it: "820 MB", "1.6 GB". */
+export function sizeLabel(bytes: number): string {
+  if (bytes <= 0) return "0 KB";
+  if (bytes >= 1024 * MB) return `${(bytes / (1024 * MB)).toFixed(1)} GB`;
+  if (bytes >= MB) return `${Math.round(bytes / MB).toLocaleString()} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024)).toLocaleString()} KB`;
+}
+
 export type VaultEntry = { path: string; size: number; mtime?: number };
 
 export type VaultNotePlan = { path: string; title: string; folder: string; mtime?: number; size: number };
@@ -219,6 +268,8 @@ export type ImportHooks = {
   onProgress?: (p: ImportProgress) => void;
   signal?: AbortSignal;
   now?: () => number;
+  /** What the browser says about the device's storage, read at the moment the import runs. */
+  storage?: { quota?: number; usage?: number } | null;
 };
 
 export type VaultResult = {
@@ -240,6 +291,8 @@ export type VaultResult = {
   attachedRefs: number;
   elapsedMs: number;
   cancelled: boolean;
+  /** The room this import had, and where that number came from. */
+  budget: VaultBudget;
 };
 
 /** Runs the import: files first, then the notes that point at them, then one commit.
@@ -250,12 +303,18 @@ export type VaultResult = {
 export async function importVault(reader: VaultReader, existing: Note[], hooks: ImportHooks): Promise<VaultResult> {
   const started = (hooks.now ?? Date.now)();
   const plan = planVault(reader.entries);
+  const budget = vaultBudget(hooks.storage);
   const result: VaultResult = {
     notes: 0, folders: 0, files: 0, canvas: plan.canvas, hidden: plan.hidden, renamed: [], skippedFiles: [],
-    skippedNotes: [], missing: [], unresolved: [], attachedRefs: 0, elapsedMs: 0, cancelled: false,
+    skippedNotes: [], missing: [], unresolved: [], attachedRefs: 0, elapsedMs: 0, cancelled: false, budget,
   };
   const files = new Map<string, string>();
   const stop = () => hooks.signal?.aborted === true;
+
+  // What the files may use, decided from the device's own numbers. The import takes what fits and names what
+  // does not, so a full phone ends with the notes and the pictures that fitted rather than a half-written
+  // notebook and no room left to do anything about it.
+  let used = 0;
 
   // Files: one at a time, so the phone holds one file's bytes and no more.
   const ordered = [...plan.files].sort((a, b) => a.size - b.size);
@@ -266,19 +325,22 @@ export async function importVault(reader: VaultReader, existing: Note[], hooks: 
     }
     const f = ordered[i];
     hooks.onProgress?.({ phase: "files", done: i, total: ordered.length, current: f.name });
-    if (f.size > MAX_ATTACHMENT_BYTES) {
-      result.skippedFiles.push({ path: f.path, reason: `larger than ${MAX_ATTACHMENT_BYTES / 1_048_576} MB` });
+    // Smallest first, so the room that is left buys as many files as it can rather than being spent on the
+    // first large one in the archive.
+    if (f.size > budget.budgetBytes - used) {
+      result.skippedFiles.push({ path: f.path, reason: `needs ${sizeLabel(f.size)}, and ${sizeLabel(Math.max(0, budget.budgetBytes - used))} of room was left for files` });
       continue;
     }
     try {
       const blob = await reader.read(f.path);
-      if (blob.size > MAX_ATTACHMENT_BYTES) {
-        result.skippedFiles.push({ path: f.path, reason: `larger than ${MAX_ATTACHMENT_BYTES / 1_048_576} MB` });
+      if (blob.size > budget.budgetBytes - used) {
+        result.skippedFiles.push({ path: f.path, reason: `needs ${sizeLabel(blob.size)}, and ${sizeLabel(Math.max(0, budget.budgetBytes - used))} of room was left for files` });
         continue;
       }
       const stored = await hooks.storeFile(blob, f.name, mimeFor(f.name));
       files.set(norm(f.name), stored.id);
       files.set(norm(f.path), stored.id);
+      used += blob.size;
       result.files += 1;
     } catch (err) {
       result.skippedFiles.push({ path: f.path, reason: err instanceof Error ? err.message : "could not be read" });

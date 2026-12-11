@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Note } from "./notes";
-import { cleanVaultFolder, foldersOf, importVault, mimeFor, planVault, rewriteNote, folderReader, type VaultReader } from "./vault-import";
+import { cleanVaultFolder, foldersOf, importVault, mimeFor, planVault, rewriteNote, folderReader, sizeLabel, vaultBudget, VAULT_FALLBACK_BUDGET, type VaultReader } from "./vault-import";
 import { clearStagedVaults, peekVault, stageVault } from "./vault-stage";
 import { createRegistry, undoLast } from "./commands/registry";
 import { createHistory, record } from "./commands/history";
@@ -109,6 +109,42 @@ describe("a note's references are pointed at the stored files", () => {
   });
 });
 
+describe("the room an import may use comes from the device", () => {
+  it("is what is left, minus a headroom the app and the browser keep", () => {
+    const b = vaultBudget({ quota: 8 * 1024 * 1024 * 1024, usage: 3 * 1024 * 1024 * 1024 });
+    expect(b.source).toBe("quota");
+    expect(b.availableBytes).toBe(5 * 1024 * 1024 * 1024);
+    // 5% of the quota, which is more than the 200 MB floor here
+    expect(b.headroomBytes).toBe(Math.round(8 * 1024 * 1024 * 1024 * 0.05));
+    expect(b.budgetBytes).toBe(b.availableBytes! - b.headroomBytes);
+  });
+
+  it("keeps at least 200 MB for the notebook on a small device", () => {
+    const b = vaultBudget({ quota: 600 * 1024 * 1024, usage: 100 * 1024 * 1024 });
+    expect(b.headroomBytes).toBe(200 * 1024 * 1024);
+    expect(b.budgetBytes).toBe(300 * 1024 * 1024);
+  });
+
+  it("never goes below nothing when the device is already full", () => {
+    expect(vaultBudget({ quota: 1024 * 1024 * 1024, usage: 1024 * 1024 * 1024 }).budgetBytes).toBe(0);
+  });
+
+  it("falls back to a fixed budget when the browser will not say, and says so", () => {
+    for (const s of [null, undefined, {}, { quota: 0, usage: 0 }, { quota: Number.NaN, usage: 1 }]) {
+      const b = vaultBudget(s as never);
+      expect(b.source).toBe("fallback");
+      expect(b.budgetBytes).toBe(VAULT_FALLBACK_BUDGET);
+    }
+  });
+
+  it("writes a size the way a person reads it", () => {
+    expect(sizeLabel(820 * 1024 * 1024)).toBe("820 MB");
+    expect(sizeLabel(1.6 * 1024 * 1024 * 1024)).toBe("1.6 GB");
+    expect(sizeLabel(20 * 1024)).toBe("20 KB");
+    expect(sizeLabel(0)).toBe("0 KB");
+  });
+});
+
 describe("importing a vault", () => {
   const reader: VaultReader = {
     entries: [
@@ -155,12 +191,49 @@ describe("importing a vault", () => {
     expect(existing[0].title).toBe("One");
   });
 
-  it("names a file too large to store instead of filling the device", async () => {
-    const big: VaultReader = { entries: [{ path: "video.mp4", size: 40 * 1024 * 1024 }], read: async () => new Blob(["x"]) };
+  it("takes a phone photo far past the attach button's own limit, because the budget allows it", async () => {
+    const photo: VaultReader = { entries: [{ path: "photo.jpg", size: 40 * 1024 * 1024 }], read: async () => new Blob([new Uint8Array(40 * 1024 * 1024)]) };
     const storeFile = vi.fn(async () => ({ id: "f1" }));
-    const result = await importVault(big, [], { storeFile, commit: () => true });
-    expect(storeFile).not.toHaveBeenCalled();
-    expect(result.skippedFiles[0].reason).toContain("10 MB");
+    const result = await importVault(photo, [], { storeFile, commit: () => true, storage: { quota: 4 * 1024 * 1024 * 1024, usage: 1024 * 1024 * 1024 } });
+    expect(storeFile).toHaveBeenCalledTimes(1);
+    expect(result.files).toBe(1);
+    expect(result.skippedFiles).toEqual([]);
+    expect(result.budget.source).toBe("quota");
+  });
+
+  it("names a file that does not fit in the room that is left, with its size and the room", async () => {
+    const one: VaultReader = { entries: [{ path: "lecture.mp4", size: 300 * 1024 * 1024 }], read: async () => new Blob(["x"]) };
+    const storeFile = vi.fn(async () => ({ id: "f1" }));
+    // 700 MB free on a 1 GB quota: 200 MB of headroom, so 500 MB for files - the 300 MB file fits here.
+    const fits = await importVault(one, [], { storeFile, commit: () => true, storage: { quota: 1024 * 1024 * 1024, usage: 324 * 1024 * 1024 } });
+    expect(fits.files).toBe(1);
+    // 400 MB free: 200 MB headroom leaves 200 MB, and a 300 MB file does not fit.
+    const notFits = await importVault(one, [], { storeFile, commit: () => true, storage: { quota: 1024 * 1024 * 1024, usage: 624 * 1024 * 1024 } });
+    expect(notFits.files).toBe(0);
+    expect(notFits.skippedFiles[0].reason).toContain("300 MB");
+    expect(notFits.skippedFiles[0].reason).toContain("200 MB");
+    // and the notes still came in, so the notebook is not half imported for nothing
+    expect(notFits.budget.source).toBe("quota");
+  });
+
+  it("spends the room it has on the smallest files first", async () => {
+    const room: VaultReader = {
+      entries: [
+        { path: "big.png", size: 90 * 1024 * 1024 },
+        { path: "small.png", size: 5 * 1024 * 1024 },
+      ],
+      read: async () => new Blob([new Uint8Array(5 * 1024 * 1024)]),
+    };
+    const stored: string[] = [];
+    // 200 MB of headroom on a 1 GB quota with 280 MB used: 720 MB free, 520 MB for files. Both fit, so the
+    // order is what this checks: the small one is read and stored first.
+    const result = await importVault(room, [], {
+      storeFile: async (_blob, name) => { stored.push(name); return { id: `id-${name}` }; },
+      commit: () => true,
+      storage: { quota: 1024 * 1024 * 1024, usage: 280 * 1024 * 1024 },
+    });
+    expect(result.files).toBe(2);
+    expect(stored).toEqual(["small.png", "big.png"]);
   });
 
   it("reports a file that could not be read and still brings the notes in", async () => {

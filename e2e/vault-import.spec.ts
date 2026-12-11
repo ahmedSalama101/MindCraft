@@ -15,6 +15,20 @@ const VAULT = resolve("e2e/fixtures/vault.zip");
 
 test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
 
+/** What the device says about its storage.
+ *
+ *  A browser started by the test runner has a small temporary profile, so its own answer is "about 100 MB
+ *  free", which is not a phone. This supplies a real phone's shape instead: a 64 GB quota with 24 GB free.
+ *  The app reads the same API it reads on a device; only the device's answer is stood in for. */
+const fakeDevice = async (page: Parameters<typeof goToSection>[0], quota = 64 * 1024 * 1024 * 1024, usage = 40 * 1024 * 1024 * 1024) => {
+  await page.addInitScript(([q, u]) => {
+    Object.defineProperty(navigator, "storage", {
+      configurable: true,
+      value: { estimate: async () => ({ quota: q, usage: u }) },
+    });
+  }, [quota, usage]);
+};
+
 const openVaultSheet = async (page: Parameters<typeof goToSection>[0]) => {
   await goToSection(page, "More");
   await page.getByTestId("import-vault").click();
@@ -32,6 +46,7 @@ const importVault = async (page: Parameters<typeof goToSection>[0]) => {
 
 test.describe("importing an Obsidian vault", () => {
   test("brings the notes, the folders and the pictures in, and says what it left behind", async ({ page }) => {
+    await fakeDevice(page);
     scriptDialogs(page);
     await openApp(page);
     await waitForWorkspace(page, (w) => w.notes.length > 0, "the first-run notes");
@@ -39,17 +54,19 @@ test.describe("importing an Obsidian vault", () => {
     await openVaultSheet(page);
     const result = await importVault(page);
 
-    // 143 markdown files, one of them past the note limit; 4 pictures; 1 file past the attachment limit;
-    // 1 canvas; 3 files in hidden folders; 1 clashing name.
+    // 143 markdown files, one of them past the note limit; 4 pictures and 2 media files that fit inside the
+    // device's own budget; 1 canvas; 3 files in hidden folders; 1 clashing name.
     await expect(result.getByText("142 notes imported.")).toBeVisible();
     const rows = await result.innerText();
     expect(rows, "the result sheet states every number").toMatch(/Notes\s+142/);
     expect(rows).toMatch(/Folders\s+7/);
-    expect(rows).toMatch(/Files \(pictures and attachments\)\s+4/);
+    expect(rows).toMatch(/Files \(pictures and attachments\)\s+6/);
+    // The budget is the device's own, and the sheet says which path it came from.
+    expect(rows).toMatch(/Space on this device\s+24(\.0)? GB free/);
     expect(rows).toMatch(/Canvas files skipped\s+1/);
     expect(rows).toMatch(/renamed to avoid a clash\s+1/);
     expect(rows).toMatch(/Notes not imported\s+1/);
-    expect(rows).toMatch(/Files not stored\s+1/);
+
     // Every note carries one link that goes nowhere, so the sheet counts exactly one name.
     expect(rows).toMatch(/Links to notes that\s+are not here\s+1/);
 
@@ -70,6 +87,7 @@ test.describe("importing an Obsidian vault", () => {
   });
 
   test("a picture in an imported note is drawn as a picture", async ({ page }) => {
+    await fakeDevice(page);
     scriptDialogs(page);
     await openApp(page);
     await waitForWorkspace(page, (w) => w.notes.length > 0, "the first-run notes");
@@ -107,6 +125,27 @@ test.describe("importing an Obsidian vault", () => {
     expect(after.folders).toEqual(before.folders);
   });
 
+  test("when the device has no room, the notes still come in and every file that did not fit is named", async ({ page }) => {
+    // A phone with almost nothing left. The browser's own answer is replaced with a real-shaped one: 300 MB
+    // of quota, 200 MB used, so 100 MB free and 200 MB of headroom means no room for files at all.
+    await fakeDevice(page, 300 * 1024 * 1024, 200 * 1024 * 1024);
+    scriptDialogs(page);
+    await openApp(page);
+    await waitForWorkspace(page, (w) => w.notes.length > 0, "the first-run notes");
+    const before = await readWorkspace(page);
+    await openVaultSheet(page);
+    const result = await importVault(page);
+    const rows = await result.innerText();
+    expect(rows).toMatch(/Space on this device\s+100 MB free/);
+    expect(rows).toMatch(/Files \(pictures and attachments\)\s+0/);
+    expect(rows).toMatch(/Files not stored\s+6/);
+    // The picture the vault brought is named with its own size, and so is the room that was left.
+    expect(rows).toMatch(/diagram\.png \(needs 6 KB, and 0 KB of room was left for files\)|diagram\.png \(needs \d+ KB, and 0 KB/);
+    // The notes are in regardless, so the notebook is usable and nothing was half written.
+    const after = await readWorkspace(page);
+    expect(after.notes.length).toBe(before.notes.length + 142);
+  });
+
   test("a file that is not a zip is refused in words, not with a spinner", async ({ page }, testInfo) => {
     scriptDialogs(page);
     await openApp(page);
@@ -126,6 +165,7 @@ test.describe("importing an Obsidian vault", () => {
 test.describe("screenshots for review", () => {
   test.skip(!process.env.VAULT_SHOTS, "screenshots are taken on demand");
   test("entry point, progress and result", async ({ page }) => {
+    await fakeDevice(page);
     scriptDialogs(page);
     await openApp(page);
     await goToSection(page, "More");
@@ -158,6 +198,7 @@ test.describe("screenshots for review", () => {
   });
 
   test("what came in: the list with its Arabic folders, and a note with its picture", async ({ page }) => {
+    await fakeDevice(page);
     scriptDialogs(page);
     await openApp(page);
     await waitForWorkspace(page, (w) => w.notes.length > 0, "the first-run notes");

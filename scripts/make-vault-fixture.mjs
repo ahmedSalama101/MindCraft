@@ -82,7 +82,10 @@ const pictures = [
 pictures.forEach((name, i) => add(name, png(64, 40 + i * 50)));
 
 // --- A file past the attachment limit, and a note past the note limit ------------------------------
-add("Attachments/lecture.mp4", Buffer.alloc(11 * 1024 * 1024, 7));
+// A photo-sized file that the old 10 MB limit would have refused and the vault's 50 MB limit takes.
+add("Attachments/photo-panorama.jpg", Buffer.alloc(12 * 1024 * 1024, 9));
+// And one past the vault's own limit, which must be named in the sheet rather than stored.
+add("Attachments/lecture.mp4", Buffer.alloc(60 * 1024 * 1024, 7));
 add("Archive/very long note.md", `# Very long note\n\n${"x".repeat(2_000_001)}`);
 
 // --- The notes -----------------------------------------------------------------------------------

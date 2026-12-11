@@ -8,7 +8,7 @@
  *  and pictures whose file was too large to store.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { ImportProgress, VaultResult } from "@/lib/vault-import";
+import { sizeLabel, type ImportProgress, type VaultResult } from "@/lib/vault-import";
 import BackButton from "./BackButton";
 
 export type VaultImportProps = {
@@ -68,7 +68,8 @@ export default function VaultImport({ onClose, onZip, onFolder, onUndo, folderPi
         {phase.kind === "idle" && (
           <div className="space-y-3 text-sm">
             <p className="text-dim">
-              Your notes, folders and attached pictures come in as they are. Nothing already in this notebook is
+              Your notes, folders and attached pictures come in as they are. The pictures use whatever room this
+              device has to spare, and anything that does not fit is named when the import finishes. Nothing already in this notebook is
               changed: a note whose name is taken gets a number after it, and you are told how many.
             </p>
             <button onClick={() => zipRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line" data-testid="vault-choose-zip">
@@ -166,6 +167,21 @@ function ResultSheet({ result, onUndo, onDone }: { result: VaultResult; onUndo: 
         <Row label="Notes" value={result.notes.toLocaleString()} />
         <Row label="Folders" value={result.folders.toLocaleString()} />
         <Row label="Files (pictures and attachments)" value={result.files.toLocaleString()} />
+        {/* The room, and where the number came from: a person who finds a picture missing should be able to
+            see that the device was the reason, not a limit this app invented. */}
+        {result.budget.source === "quota" ? (
+          <Row
+            label="Space on this device"
+            value={`${sizeLabel(result.budget.availableBytes ?? 0)} free`}
+            note={`The files could use ${sizeLabel(result.budget.budgetBytes)}, keeping ${sizeLabel(result.budget.headroomBytes)} free for your notes and the browser.`}
+          />
+        ) : (
+          <Row
+            label="Space on this device"
+            value={`${sizeLabel(result.budget.budgetBytes)} limit`}
+            note="This browser did not report how much room is free, so the import used a fixed limit for the files."
+          />
+        )}
         {result.attachedRefs > 0 && <Row label="References pointed at those files" value={result.attachedRefs.toLocaleString()} />}
         {result.renamed.length > 0 && <Row label="Notes renamed to avoid a clash" value={result.renamed.length.toLocaleString()} note={renamed(result.renamed)} />}
         <Row label="Canvas files skipped" value={result.canvas.toLocaleString()} />
