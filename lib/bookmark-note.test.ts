@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOOKMARK_CONTENT_LIMIT, BOOKMARK_TRUNCATED, BOOKMARK_UNREAD, bookmarkBody, pageText } from "./bookmark-note";
+import { BOOKMARK_CONTENT_LIMIT, BOOKMARK_TRUNCATED, BOOKMARK_UNREAD, bookmarkBody, pageText, picturesUnsaved } from "./bookmark-note";
 import { duplicateBookmark, firstLink } from "./bookmark-url";
 import { BOOKMARKS_FOLDER } from "./favourites";
 import type { Note } from "./notes";
@@ -31,6 +31,18 @@ describe("a bookmark's body", () => {
     expect(firstLink(bookmarkBody(url, { title: null, content: "Beans." }))).toBe(url);
   });
 
+  it("says how many pictures were not kept, above the page", () => {
+    const body = bookmarkBody(URL, { title: "Brewing", content: "Text." }, { unsavedPictures: 2 });
+    expect(body).toBe(`${URL}\n\n${picturesUnsaved(2)}\n\nText.`);
+    // One picture is one picture, not "1 pictures".
+    expect(picturesUnsaved(1)).toContain("1 picture on this page");
+    expect(picturesUnsaved(1)).toContain("see it");
+  });
+
+  it("says nothing about pictures when every one of them was kept", () => {
+    expect(bookmarkBody(URL, { title: "Brewing", content: "Text." }, { unsavedPictures: 0 })).toBe(`${URL}\n\nText.`);
+  });
+
   it("says so when the page could not be read, and is still a bookmark", () => {
     const body = bookmarkBody(URL, null);
     expect(body).toBe(`${URL}\n\n${BOOKMARK_UNREAD}`);
@@ -56,6 +68,16 @@ describe("the page's text inside the note", () => {
   it("drops pictures, which the reader never loads", () => {
     expect(pageText("[![Image 1](https://img.example/a.png)](https://example.com/a)\n\nThe beans.", "Brewing")).toBe("The beans.");
     expect(pageText("Text.\n\n![Image 2](https://img.example/b.png)\n\nMore.", null)).toBe("Text.\n\nMore.");
+  });
+
+  it("keeps a picture whose bytes the clip stored on the device", () => {
+    // What a clip keeps is `![alt](attach:<id>)`, drawn from the local store with no network at all, so it
+    // must survive the pass that removes remote pictures.
+    expect(pageText("Text.\n\n![the grinder](attach:abc123)\n\nMore.", null)).toBe("Text.\n\n![the grinder](attach:abc123)\n\nMore.");
+  });
+
+  it("keeps a video's link, because a note cannot hold a video and the link still plays", () => {
+    expect(pageText("Watch:\n\n[The talk](https://videos.example.com/talk.mp4)", null)).toBe("Watch:\n\n[The talk](https://videos.example.com/talk.mp4)");
   });
 
   it("keeps a citation's number and drops the link the renderer cannot read", () => {

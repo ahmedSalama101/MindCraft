@@ -26,6 +26,11 @@ export const BOOKMARK_CONTENT_LIMIT = 60_000;
  *  that was saved empty. */
 export const BOOKMARK_UNREAD = "> This page could not be read. Open the link to read it.";
 
+/** What a clip says when it could not keep every picture: one line, before the page, naming the number and
+ *  the way to see them. A note that quietly lost half its pictures reads as a page that had none. */
+export const picturesUnsaved = (count: number) =>
+  `> ${count} picture${count === 1 ? "" : "s"} on this page could not be saved for reading offline. Open the link to see ${count === 1 ? "it" : "them"}.`;
+
 /** What a page that is longer than a note holds ends with. */
 export const BOOKMARK_TRUNCATED = "> The page was longer than a note holds, so this is the beginning of it. Open the link to read the rest.";
 
@@ -36,7 +41,10 @@ const CITATION = /\[\[([^\]\n]{1,20})\]\]\((?:[^()\s]|\([^()]*\))*\)/g;
 /** A picture, alone or wrapped in a link (a thumbnail in an article usually is). The link goes first, so
  *  removing a picture does not leave an empty `[](…)` behind. */
 const LINKED_IMAGE = /\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/g;
-const IMAGE = /!\[[^\]]*\]\([^)]*\)/g;
+/** A picture whose bytes are not on the device. A picture the clip kept is `![alt](attach:<id>)`, which the
+ *  renderer draws from the local store, so it must survive this pass: the `(?!attach:)` is the difference
+ *  between a clipped page with its photographs and one with none. */
+const IMAGE = /!\[[^\]]*\]\((?!attach:)[^)]*\)/g;
 /** A line that held nothing but a link around a picture. */
 const PICTURE_LINE = /^[ \t]*\[\]\([^)]*\)[ \t]*$/gm;
 
@@ -80,7 +88,11 @@ export function pageText(raw: string, title?: string | null): string {
 
 /** The body a bookmark keeps for a link and the page read from it, or for a page that could not be read.
  *  Either way the link is the first line, so the note is a bookmark before and after the page arrives. */
-export function bookmarkBody(url: string, page: PageRead | null): string {
+export function bookmarkBody(url: string, page: PageRead | null, extra: { unsavedPictures?: number } = {}): string {
   const text = page?.content ? pageText(page.content, page.title) : "";
-  return text ? `${url}\n\n${text}` : `${url}\n\n${BOOKMARK_UNREAD}`;
+  if (!text) return `${url}\n\n${BOOKMARK_UNREAD}`;
+  // The line about pictures goes above the page: a person opening the note should learn what is missing
+  // before they read, not after they scroll past the gap.
+  const unsaved = extra.unsavedPictures && extra.unsavedPictures > 0 ? `${picturesUnsaved(extra.unsavedPictures)}\n\n` : "";
+  return `${url}\n\n${unsaved}${text}`;
 }

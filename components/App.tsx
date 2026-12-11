@@ -61,7 +61,7 @@ import { LIST_SORTS, readListSort, readListSortOnServer, sortNotes, subscribeLis
 import ColourPalette from "./ColourPalette";
 import { chosenColour, chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
-import { bookmarkBody } from "@/lib/bookmark-note";
+import { clippedBody } from "@/lib/clip";
 import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
 import { reconcile } from "@/lib/merge-notes";
 import { toggleFavourite } from "@/lib/commands/note-commands";
@@ -848,7 +848,7 @@ export default function App() {
     setToast(`Added “${title}”.`);
     // The command makes a title unique, so the baseline is what the note is actually called now.
     const baseline = workspace.current.notes.find((note) => note.id === id)?.title ?? title;
-    void draft.page.then((page) => {
+    void draft.page.then(async (page) => {
       // Gone, or in the Trash: a write into it would put a note the person threw away back in front of them.
       const arrived = workspace.current.notes.find((note) => note.id === id);
       if (!arrived || arrived.deletedAt !== undefined) return;
@@ -859,8 +859,13 @@ export default function App() {
       // The body is the link alone only until something writes in it, and that something is the person: a
       // body that has moved on is theirs, and the page does not overwrite it.
       if (!current || current.content !== draft.url) return;
-      const body = bookmarkBody(draft.url, page);
-      if (body !== current.content) session.run(textEdit({ noteId: id, content: body }));
+      // The pictures are fetched and stored here, so the body is written once, complete: a note that is
+      // written text-first and pictures-later would show its pictures arriving one at a time, and a note
+      // whose pictures arrived after a person started typing would have to overwrite what they wrote.
+      const body = await clippedBody(draft.url, page);
+      const still = workspace.current.notes.find((note) => note.id === id);
+      if (!still || still.deletedAt !== undefined || still.content !== draft.url) return;
+      if (body !== still.content) session.run(textEdit({ noteId: id, content: body }));
     });
   };
   const patch = (id: string, p: Partial<Note>) => {

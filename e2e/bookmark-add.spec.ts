@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { goToSection, noteRow, openApp, readWorkspace, waitForWorkspace } from "./helpers";
+import { goToSection, noteRow, openApp, readWorkspace, setMode, waitForWorkspace } from "./helpers";
 
 /**
  * Adding a bookmark from inside the app: the dialog, the three ways in, the page title it reads, and the
@@ -298,4 +298,98 @@ test("an Arabic page is stored as it was written and reads from the right", asyn
   expect(side).not.toBeNull();
   expect(side!.fromRight).toBeLessThan(side!.fromLeft);
   await shot(page, "10-arabic");
+});
+
+/** A 96×96 gradient, 594 bytes: over the tracking-pixel floor the clip applies, small enough to keep here
+ *  rather than in a fixture file whose absence would look like a passing test. */
+const PICTURE_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgEAIAAAA9ajwsAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRP///////wlY99wAAAHbSURBVHja7d2xTQNREATQ2wMRUAC04f5IHNKIyb8LsENyd0PC0cNOsEJ6rwRrtTN7J9u1bdt2Pm/Q8rxf63Z8+SBoDtDTdb//XnwQ9AfIBqKtXr9ffj7efRAkEWYDEUWYDkT/CtvvOhDBBqqbCMMVxlCELc+BsIGY7EAGiGQDiTCiM94GIttABoj+AC3PgUgjTAdChDE1QCKMJMI8ByKNMB0IEcZMhC0PEok2UIkwRBiTJdoA0T/jbSCyDuRVBsEALRGGCGPyCrOBSDqQ50CIMOYiTIkmusKc8UQdSIQRdSARhjOewQHyzVSCCCsRhghj8Ix3hZFFmA5EVKJtIIIBUqJJIsyrDKIN5FUG2RUmwshKtAEi6kBeZZB0IBGGCGMuwvxONNEVZgMRdSADRBhhBoioROtAuMIYirASYdhADJ7xngORbCCvMog6kAgj20AiDCWaqQgzQERXmOdApBGmAyHCmLvCDBD9AfIciHAD6UD0O5CfdyG+wgwQQQcSYWRnvAhDhDGiHqfPejt8ELQjzF9ekkSYb6YSdiCvMggjzACRbCAdiOiMF2FEAyTC6Heg5VUGIgwRxj894321mWgDlR9XIIowG4jkCtOBcIUx2IE8B6KtjuNifGj7A9bHJ8ygdxqwAAAAAElFTkSuQmCC";
+
+/** The proxy the clip fetches pictures through (lib/clip-pictures.ts). */
+const PROXY = "https://images.weserv.nl/**";
+
+test("a clipped page keeps its pictures, and the note draws them from the device", async ({ page }) => {
+  await steady(page);
+  await withANoteOpen(page);
+  await stubReader(page, "How to brew coffee", { content: "Grind the beans.\n\n![the grinder](/img/grinder.png)\n\nPour the water." });
+
+  const asked: { url: string; cookie?: string; referer?: string }[] = [];
+  await page.route(PROXY, async (route) => {
+    const request = route.request();
+    asked.push({ url: request.url(), cookie: request.headers()["cookie"], referer: request.headers()["referer"] });
+    await route.fulfill({
+      status: 200,
+      headers: { "access-control-allow-origin": "*" },
+      contentType: "image/png",
+      body: Buffer.from(PICTURE_BASE64, "base64"),
+    });
+  });
+
+  await openFromPlus(page);
+  await linkField(page).fill("https://example.com/brew");
+  await page.getByRole("button", { name: "Add bookmark", exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+
+  // The picture is on the device, and the note points at that copy rather than at the web.
+  await waitForWorkspace(
+    page,
+    (w) => (w.notes.find((n) => n.title === "How to brew coffee")?.content ?? "").includes("attach:"),
+    "the picture stored on the device",
+  );
+  const body = (await readWorkspace(page)).notes.find((n) => n.title === "How to brew coffee")!.content;
+  expect(body).toContain("![the grinder](attach:");
+  expect(body).toContain("Grind the beans.");
+  expect(body).toContain("Pour the water.");
+  // Nothing says a picture was lost, because none was.
+  expect(body).not.toContain("could not be saved");
+
+  // Asked once, through the proxy, for the address resolved against the page, carrying nothing about the
+  // person reading it.
+  expect(asked).toHaveLength(1);
+  expect(asked[0].url).toContain("url=example.com%2Fimg%2Fgrinder.png");
+  expect(asked[0].cookie).toBeUndefined();
+  expect(asked[0].referer).toBeUndefined();
+
+  // And the note shows it. The picture is a blob from the local store, so opening the note asks the network
+  // for nothing: the request count is still one.
+  // The row in the Bookmarks list is the way in: adding a bookmark leaves the app on that tab, and the row
+  // is the bookmark itself rather than a note row in the tree.
+  await page.locator("aside").getByText("How to brew coffee", { exact: true }).first().click();
+  // Read mode is the mode that draws a note. The live editor shows an attachment as a link, which is what it
+  // does for a pasted picture too, and is not something this change moves.
+  await setMode(page, "read");
+  const picture = page.locator('img[src^="blob:"]').first();
+  await expect(picture).toBeVisible();
+  await expect(picture).toHaveAttribute("src", /^blob:/);
+  expect(asked).toHaveLength(1);
+  await shot(page, "11-clip-with-picture");
+});
+
+test("a picture that cannot be fetched leaves a link and one line saying so, not a broken picture", async ({ page }) => {
+  await steady(page);
+  await withANoteOpen(page);
+  await stubReader(page, "How to brew coffee", { content: "Grind the beans.\n\n![the grinder](/img/grinder.png)" });
+  await page.route(PROXY, async (route) => {
+    await route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, contentType: "text/plain", body: "no" });
+  });
+
+  await openFromPlus(page);
+  await linkField(page).fill("https://example.com/brew");
+  await page.getByRole("button", { name: "Add bookmark", exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+
+  await waitForWorkspace(
+    page,
+    (w) => (w.notes.find((n) => n.title === "How to brew coffee")?.content ?? "").includes("could not be saved"),
+    "the note saying the picture was not kept",
+  );
+  const body = (await readWorkspace(page)).notes.find((n) => n.title === "How to brew coffee")!.content;
+  expect(body).toContain("1 picture on this page could not be saved for reading offline");
+  expect(body).toContain("Grind the beans.");
+  expect(body).not.toContain("attach:");
+  expect(body).not.toContain("/img/grinder.png");
+
+  await page.locator("aside").getByText("How to brew coffee", { exact: true }).first().click();
+  await expect(page.getByText("could not be saved for reading offline")).toBeVisible();
+  await expect(page.locator('img[src^="blob:"]')).toHaveCount(0);
 });
