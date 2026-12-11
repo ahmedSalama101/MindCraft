@@ -4,7 +4,7 @@ import { createHistory, record } from "./history";
 import { createRegistry, redoLast, undoLast } from "./registry";
 import { isDeleted } from "@/lib/notes";
 import {
-  appendCapture, appendToNote, createFolder, createNote, deleteNote, duplicateNote, favouriteNote, fromTemplate, insertText,
+  appendCapture, appendToNote, createFolder, createNote, deleteNote, duplicateNote, favouriteNote, fromTemplate, insertText, vaultImport,
   moveNote, noteCommands, prefixLine, renameNote, replaceAcrossNotes, replaceAllInNote, replaceInNote, restoreFromTrash,
   textEdit, toggleFavourite, wrapSelection,
 } from "./note-commands";
@@ -548,6 +548,9 @@ describe("every registered command", () => {
     { name: "note.restore", call: restoreFromTrash({ noteId: "a1", at: 100 }), exact: false },
     { name: "note.append", call: appendToNote({ noteId: "a1", text: "\n![](attach:file0001)\n", at: 100 }) },
     { name: "note.favourite", call: toggleFavourite({ noteId: "a1", at: 100 }) },
+    // Its notes wait in lib/vault-stage.ts, so a round trip needs a staged vault rather than a call with a
+    // token in it. That round trip lives with the import: lib/vault-import.test.ts.
+    { name: "vault.import", call: vaultImport({ token: "staged", at: 100 }), exact: false },
   ];
 
   for (const { name, call, exact = true } of cases) {
@@ -570,7 +573,7 @@ describe("every registered command", () => {
     });
   }
 
-  it("registers exactly the seventeen commands that exist today", () => {
+  it("registers exactly the eighteen commands that exist today", () => {
     expect(registry.list().map((c) => c.id).sort()).toEqual(cases.map((c) => c.name).sort());
   });
 

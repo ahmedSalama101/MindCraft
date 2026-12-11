@@ -6,6 +6,7 @@ import { findAll } from "@/lib/editor/find";
 import { replaceAll as replaceAllText, replaceMatch as replaceMatchText } from "@/lib/editor/replace";
 import { regexMatches, replaceRegexMatchAt, replaceWithRegex } from "@/lib/editor/regex";
 import { changedIds } from "./diff";
+import { peekVault } from "@/lib/vault-stage";
 import type { Args, CommandCall, CommandDef, NotesState } from "./types";
 
 /** The commands for the user actions that exist on main today, minus the four that PR #23 rewrites
@@ -576,13 +577,43 @@ export function noteCommands<S extends NotesState>(deps: NoteCommandDeps): Comma
       // at the top of the list, which is not where it was.
       affected: (_state, args) => [str(args, "noteId")],
     },
+
+    {
+      id: "vault.import",
+      label: "Import an Obsidian vault",
+      // The notes wait in lib/vault-stage.ts, keyed by the token: a thousand notes do not belong in a
+      // command's arguments, and the undo record is built from the notes themselves, not from this call.
+      args: { token: "string", fileIds: "text?", at: "number" },
+      precheck(state, args) {
+        const staged = peekVault(str(args, "token"));
+        if (!staged) return "That import is no longer in memory, so nothing was imported. Import the vault again.";
+        if (staged.notes.length === 0) return "There was nothing in that vault to import.";
+        // A note id that is already here would mean the same import ran twice. Refusing is the honest
+        // answer: the second copy would carry the same ids and the undo record would be ambiguous.
+        if (staged.notes.some((n) => state.notes.some((x) => x.id === n.id))) return "Those notes are already in this notebook.";
+        return null;
+      },
+      apply(state, args) {
+        const staged = peekVault(str(args, "token"));
+        if (!staged) return state;
+        const folders = [...state.folders];
+        for (const f of staged.folders) if (!folders.includes(f)) folders.push(f);
+        return { ...state, notes: [...staged.notes, ...state.notes], folders };
+      },
+      // Every note it adds, so the registry's snapshot can take the whole import back in one step.
+      affected: (_state, args) => peekVault(str(args, "token"))?.notes.map((n) => n.id) ?? [],
+    },
   ];
 }
 
 /* Typed call builders. A shortcut, a palette entry or a component builds one of these, so the argument
  * names are checked where they are written instead of at the dispatcher. */
-export const createNote = (a: { id: string; title: string; folder?: string; content?: string; at?: number }): CommandCall =>
+export const createNote = (a: { id: string; title: string; folder?: string; content?: string; writtenBy?: "ai"; at?: number }): CommandCall =>
   ({ id: "note.create", args: { ...a } });
+/** One call for a whole vault: the notes are staged, and `fileIds` is what the import stored, so undoing
+ *  the import can take those bytes with it. */
+export const vaultImport = (a: { token: string; fileIds?: string; at?: number }): CommandCall =>
+  ({ id: "vault.import", args: { ...a } });
 export const duplicateNote = (a: { noteId: string; id: string; at?: number }): CommandCall =>
   ({ id: "note.duplicate", args: { ...a } });
 export const textEdit = (a: { noteId: string; content: string; at?: number; updated?: number }): CommandCall =>
