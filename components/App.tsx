@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import Editor from "./Editor";
 import Graph from "./Graph";
 import HiddenLinkModal from "./HiddenLinkModal";
-import { hiddenCalibration, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
+import { hiddenCalibration, hiddenLine, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
 import { featureOn } from "@/lib/ai";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
@@ -1538,6 +1538,9 @@ export default function App() {
           return;
         }
         if (cut) setToast(`"${f.name}" is ${text.length.toLocaleString()} characters and a note holds ${NOTE_CONTENT_LIMIT.toLocaleString()}, so the note was imported with the end cut off.`);
+        // A plain .md import used to finish in silence: the row appeared and nothing said the file had been
+        // taken. The row is the evidence, and this is the word that goes with it.
+        else setToast(`Imported “${f.name}” as a note.`);
         return;
       }
       if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }
@@ -2532,8 +2535,8 @@ export default function App() {
             )}
             {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
             <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
-            {hiddenOn && hidden.reason && (
-              <div dir="auto" className="px-4 pb-1 text-xs text-dim">{hidden.reason}</div>
+            {hiddenOn && (
+              <div dir="auto" className="px-4 pb-1 text-xs text-dim" data-testid="hidden-line">{hiddenLine(hidden.pairs.length, hidden.reason)}</div>
             )}
             <div className="min-h-0 flex-1">
               <Graph
