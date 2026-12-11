@@ -12,6 +12,7 @@ import {
   forgetLayout,
   labelledNodes,
   labelsThatFit,
+  LABEL_BAND,
   layoutKey,
   localGraph,
   reheat,
@@ -271,6 +272,20 @@ describe("which nodes get a label", () => {
     expect(labelled.size).toBeLessThanOrEqual(11);
   });
 
+  it("fits the dots and their labels, not just the centres", () => {
+    const nodes = [
+      { id: "a", title: "a", x: -200, y: -100, vx: 0, vy: 0, deg: 1 },
+      { id: "b", title: "b", x: 200, y: 100, vx: 0, vy: 0, deg: 1 },
+    ];
+    const view = fitView(nodes, 390, 600, 0);
+    // The right-hand dot sits at x = 200 * zoom from the centre, and its label and radius have to be inside
+    // the half-width, which is 195.
+    const rightEdge = 200 * view.zoom + LABEL_BAND;
+    expect(rightEdge, "the right-hand note and its label are inside the frame").toBeLessThanOrEqual(195 + 1);
+    const bottomEdge = 100 * view.zoom + LABEL_BAND;
+    expect(bottomEdge, "and so is the bottom one").toBeLessThanOrEqual(300 + 1);
+  });
+
   it("drops a label that would land on another label", () => {
     const fits = labelsThatFit(
       [
@@ -446,7 +461,10 @@ describe("the view", () => {
       expect(Math.abs(p.x)).toBeLessThanOrEqual(200);
       expect(Math.abs(p.y)).toBeLessThanOrEqual(150);
     }
-    // It is the biggest view that still fits: the wider axis sets the scale, so it comes out near the edge.
-    expect(Math.max(...screens.map((p) => Math.abs(p.x)))).toBeGreaterThan(180);
+    // It is the biggest view that still fits: the wider axis sets the scale, and the dot and its label have
+    // their own room inside the edge, so the last node lands a band short of it rather than on it.
+    const furthest = Math.max(...screens.map((p) => Math.abs(p.x)));
+    expect(furthest).toBeGreaterThan(140);
+    expect(furthest).toBeLessThanOrEqual(200 - 20 - LABEL_BAND + 1);
   });
 });

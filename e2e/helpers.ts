@@ -510,7 +510,10 @@ export async function seedNote(page: Page, title: string, content: string): Prom
     { dbName: DB_NAME, recordKey, title, content },
   );
   await reloadApp(page);
-  await expect(noteRow(page, title)).toBeVisible();
+  // The row, not the store: a seeded note that the app did not read back is not seeded. It is waited for in
+  // the store rather than on screen because the list is virtualised - on a short window the last of twenty
+  // rows is not drawn at all, and a row that is off-screen is not a note that failed to save.
+  await waitForWorkspace(page, (workspace) => workspace.notes.some((note) => note.title === title), `the seeded note "${title}"`);
 }
 
 export async function openNote(page: Page, title: string): Promise<Locator> {

@@ -14,6 +14,8 @@ test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch
 const HUB_LINKS = 60;
 
 test("a hub does not push notes off the picture", async ({ page }) => {
+  // Twenty notes, each seeded through the real app and a reload: this is setup cost, not what is measured.
+  test.setTimeout(120_000);
   scriptDialogs(page);
   await openApp(page);
   await waitForWorkspace(page, (w) => w.notes.length > 0, "the first-run notes");

@@ -511,6 +511,9 @@ export function clampPan(view: GraphView, nodes: readonly GraphNode[], width: nu
   return { zoom: view.zoom, panX: view.panX + dx, panY: view.panY + dy };
 }
 
+/** How much room a node needs around its centre on screen: the biggest dot, and the label under it. */
+export const LABEL_BAND = 34;
+
 export function fitView(nodes: readonly GraphNode[], width: number, height: number, padding = 40): GraphView {
   if (!nodes.length || width <= 0 || height <= 0) return { ...VIEW_DEFAULTS };
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -520,9 +523,14 @@ export function fitView(nodes: readonly GraphNode[], width: number, height: numb
     if (n.y < minY) minY = n.y;
     if (n.y > maxY) maxY = n.y;
   }
-  const spanX = Math.max(1, maxX - minX) + padding * 2;
-  const spanY = Math.max(1, maxY - minY) + padding * 2;
-  const zoom = clamp(Math.min(width / spanX, height / spanY), FIT_ZOOM_MIN, ZOOM_MAX);
+  // A node is not a point: its dot has a radius and its label hangs under it. Fitting the centres alone put the
+  // right-hand note's name off the edge of the screen on his phone, which is what Fit looked like it was for.
+  // Both the padding and that band are screen pixels, so they come off the room before the scale is solved.
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  const roomX = Math.max(1, width - 2 * (padding + LABEL_BAND));
+  const roomY = Math.max(1, height - 2 * (padding + LABEL_BAND));
+  const zoom = clamp(Math.min(roomX / spanX, roomY / spanY), FIT_ZOOM_MIN, ZOOM_MAX);
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
   return { zoom, panX: -cx * zoom, panY: -cy * zoom };
