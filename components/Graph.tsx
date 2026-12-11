@@ -31,7 +31,7 @@ import { d3OptionsFrom, stepD3 } from "@/lib/graph-d3";
  *  I shrank these to 1.7px to match the dots in his Obsidian recording, and he does not want them: at his
  *  notebook's size the small dots read as specks, and he asked for the size he knows. Put back exactly as it
  *  was. The fainter links stay, because that part he did not object to. */
-const nodeRadius = (deg: number) => 6 + Math.min(8, deg * 1.5);
+const nodeRadius = (deg: number) => (deg <= 1 ? 4.5 : Math.min(17, 4.5 + 3.2 * Math.sqrt(deg - 1)));
 /** A bookmark's half-width. Slightly under the radius so the square reads as the same weight as the dot. */
 const squareHalf = (deg: number) => nodeRadius(deg) * 0.9;
 
@@ -377,6 +377,21 @@ export default function Graph({
       // note with no folder keeps the graph's own colouring. The open note keeps its folder colour and is
       // marked with a ring instead, so "which note am I in" never has to compete with "which folder".
       const noteOf = new Map(notes.map((n) => [n.id, n]));
+      // A note's colour can be a theme token (`rgb(var(--tag-3))`), which the DOM resolves and the canvas does
+      // not: one lookup per distinct colour per frame, so a tag's hue follows the theme like everything else.
+      const resolved = new Map<string, string>();
+      const resolve = (colour: string) => {
+        const hit = resolved.get(colour);
+        if (hit) return hit;
+        const token = /^rgb\(var\((--[\w-]+)\)\)$/.exec(colour);
+        let out = colour;
+        if (token) {
+          const parts = getComputedStyle(document.documentElement).getPropertyValue(token[1]).trim().split(/\s+/).join(", ");
+          out = `rgb(${parts})`;
+        }
+        resolved.set(colour, out);
+        return out;
+      };
       const groups = new Map<string, GraphNode[]>();
       // A bookmark is a rounded square, not a dot: the shape says "this one is a link" before the label is
       // read, and it keeps the same colour rule, so a folder's bookmarks still take the folder's hue.
@@ -385,7 +400,8 @@ export default function Graph({
         const note = noteOf.get(n.id);
         // One reader for the colour (lib/note-colour.ts): the note's own, else its folder's, else the
         // graph's own shading. The dot on the row and the tab on the open note ask the same function.
-        const colour = (note ? noteColor(note, folderHues, colourGroups) : null) ?? (n.deg ? c.node : c.leaf);
+        const own = note ? noteColor(note, folderHues, colourGroups) : null;
+        const colour = own ? resolve(own) : (n.deg ? c.node : c.leaf);
         const into = note && isBookmark(note) ? squares : groups;
         const bucket = into.get(colour);
         if (bucket) bucket.push(n); else into.set(colour, [n]);

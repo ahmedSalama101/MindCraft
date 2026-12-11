@@ -27,6 +27,14 @@
   --on-accent: 255 255 255;   /* 5.17:1 on the fill */
   --accent-ink: 83 119 255; /* #5377FF  the hue as text, 5.04:1 on --bg */
   --accent-2: 169 155 199;
+  /* Six muted hues a note's tag can take, so colour carries meaning instead of decorating. Chosen to sit
+     between 5:1 and 8:1 on this canvas and to stay apart from each other. */
+  --tag-1: 143 163 188;
+  --tag-2: 188 165 120;
+  --tag-3: 133 168 140;
+  --tag-4: 190 141 131;
+  --tag-5: 128 160 186;
+  --tag-6: 165 150 190;
   /* The AI mark's field: one gradient, three stops, raised in dark so the low corner does not sink
      into the panel. */
   --ai-field-1: #4e77ff;
@@ -118,6 +126,13 @@
   --ai-glow-reach: 54%;
   --on-accent-2: 19 21 26;
   --accent-2-ink: 107 92 140;
+  /* The same six hues, darkened for paper: each sits between 5:1 and 7:1 on this background. */
+  --tag-1: 74 96 122;
+  --tag-2: 122 96 52;
+  --tag-3: 70 104 78;
+  --tag-4: 128 74 64;
+  --tag-5: 62 96 122;
+  --tag-6: 100 84 130;
   --danger: 179 38 30;
   --success: 47 107 58;
   --warning: 138 90 0;

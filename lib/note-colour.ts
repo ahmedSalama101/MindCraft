@@ -102,7 +102,12 @@ export function noteColor(note: Note, folderHues: Record<string, number> | undef
   if (own !== null) return `hsl(${own} 62% 52%)`;
   const grouped = groupHue(note, groups);
   if (grouped !== null) return `hsl(${grouped} 62% 52%)`;
-  return note.folder ? folderColor(note.folder, folderHues) : null;
+  const inFolder = note.folder ? folderColor(note.folder, folderHues) : null;
+  if (inFolder) return inFolder;
+  // No colour of its own, no rule and no folder: the tag decides, so a hundred unfiled notes are not one
+  // lavender blob. A note with no tag either keeps the graph's own base colour.
+  const tag = noteTags(note)[0];
+  return tag ? `rgb(var(${tagColourVar(tag)}))` : null;
 }
 
 /** The hue the palette should show as chosen: the note's own, or the one it inherits from its folder. */
@@ -118,4 +123,21 @@ export function chosenHue(note: Note, folderHues: Record<string, number> | undef
 export function withNoteColour(content: string, hue: number | null): string {
   if (hue === null) return removeField(content, NOTE_COLOUR_KEY);
   return setField(content, { key: NOTE_COLOUR_KEY, type: "number", values: [String(Math.round(hue))] });
+}
+
+/** The six muted hues a tag can take, by name, so one reader answers "what colour is this" for the graph, the
+ *  list dot and the note's edge tab at once. The values live in the theme's tokens (--tag-1..6), which is what
+ *  makes them muted and legible in both themes instead of six colours picked for one background. */
+export const TAG_COLOUR_VARS = ["--tag-1", "--tag-2", "--tag-3", "--tag-4", "--tag-5", "--tag-6"] as const;
+
+/** Which of them a tag gets: a stable hash of the tag's own text, so the same tag is the same colour on every
+ *  device and in every space, and renaming a tag is the only thing that changes it. */
+export function tagColourVar(tag: string): string {
+  const key = tag.trim().toLowerCase().replace(/^#/, "");
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return TAG_COLOUR_VARS[(h >>> 0) % TAG_COLOUR_VARS.length];
 }
