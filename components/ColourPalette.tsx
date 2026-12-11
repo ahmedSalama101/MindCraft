@@ -12,10 +12,13 @@
 import { PRESETS, parseColour } from "@/lib/palette";
 import { ColourPicker } from "./ui/colour-picker";
 
-export default function ColourPalette({ value, onPick, clearLabel }: {
+export default function ColourPalette({ value, onPick, clearLabel, onDone }: {
   value: number | string | null;
   onPick: (value: number | string | null) => void;
   clearLabel: string;
+  /** Called when a choice is finished. A preset is finished when it is tapped; the custom picker when its
+   *  panel closes, because its colour changes on every move of the wheel. */
+  onDone?: () => void;
 }) {
   const stored = parseColour(value);
   const current = stored?.kind === "hex" ? stored.hex : stored ? `hsl(${stored.hue} 62% 52%)` : null;
@@ -28,7 +31,7 @@ export default function ColourPalette({ value, onPick, clearLabel }: {
           <button
             key={preset}
             aria-label={`Colour ${preset}`}
-            onClick={() => onPick(preset)}
+            onClick={() => { onPick(preset); onDone?.(); }}
             className={`h-6 w-6 rounded-full ${String(current).toLowerCase() === preset.toLowerCase() ? "ring-2 ring-ink ring-offset-2 ring-offset-[rgb(var(--panel))]" : ""}`}
             style={{ background: preset }}
           />
@@ -39,10 +42,11 @@ export default function ColourPalette({ value, onPick, clearLabel }: {
           value={chosen && current ? toHex(current) : "#8FA9C7"}
           chosen={!!chosen}
           onChange={onPick}
+          onClose={onDone}
         />
       </div>
       <button
-        onClick={() => onPick(null)}
+        onClick={() => { onPick(null); onDone?.(); }}
         className="mt-2 w-full rounded-md px-2 py-1.5 text-start text-xs text-dim active:bg-[rgb(var(--sunken))]"
       >{clearLabel}</button>
     </>

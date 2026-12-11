@@ -29,6 +29,7 @@ export function ColourPicker({
   value,
   onChange,
   chosen,
+  onClose,
   label = "Pick any colour",
   testId = "colour-custom",
 }: {
@@ -38,6 +39,9 @@ export function ColourPicker({
   onChange: (hex: string) => void;
   /** True when the colour in use came from here rather than from a preset. */
   chosen: boolean;
+  /** Called when the panel closes. The wheel reports a colour on every move, so the surface around it must
+   *  wait for this before it closes itself: otherwise the first pixel of a drag dismisses the picker. */
+  onClose?: () => void;
   label?: string;
   testId?: string;
 }) {
@@ -53,7 +57,7 @@ export function ColourPicker({
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={(next) => { setOpen(next); if (!next) onClose?.(); }}>
       <PopoverTrigger asChild>
         <button
           type="button"

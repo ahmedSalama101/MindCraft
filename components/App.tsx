@@ -165,7 +165,7 @@ function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number 
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} aria-hidden="true" />
           <div className="absolute end-0 top-8 z-30 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
-            <ColourPalette value={hue} clearLabel="Default from name" onPick={(v) => { onPick(v); setOpen(false); }} />
+            <ColourPalette value={hue} clearLabel="Default from name" onPick={onPick} onDone={() => setOpen(false)} />
           </div>
         </>
       )}
@@ -2297,7 +2297,8 @@ export default function App() {
               <ColourPalette
                 value={chosenColour(n, prefs.folderHues)}
                 clearLabel={n.folder ? "Use the folder's colour" : "No colour"}
-                onPick={(value) => { patch(n.id, { content: withNoteColour(n.content, value) }); setColourFor(null); }}
+                onPick={(value) => patch(n.id, { content: withNoteColour(n.content, value) })}
+                onDone={() => setColourFor(null)}
               />
             </div>
           </>
