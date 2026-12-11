@@ -83,6 +83,9 @@ export type Settings = {
     /** The zoom percentage below which labels stop being drawn: at 45 a small graph labels everything and a
      *  large one only its hubs. */
     labelZoom: number;
+    /** Which colour a node takes: the note's own (then its folder's when it has none), its folder, or its first
+     *  tag. His choice, with note colour as the default - tag colour is an option, not the way the graph is. */
+    colourBy: "note" | "folder" | "tag";
     /** Colour groups, in the order they are tried. The first match decides; a colour set on a note by hand
      *  still wins over all of them. Empty by default, so a graph is coloured exactly as it was until someone
      *  writes a rule. */
@@ -123,6 +126,7 @@ export const DEFAULT_SETTINGS: Settings = {
     forces: { repel: 1800, link: 90, centre: 0.004 },
     arrows: false,
     labelZoom: 45,
+    colourBy: "note",
     groups: [],
     solver: "ours",
   },
@@ -391,6 +395,9 @@ export function validateSettings(raw: unknown): ValidatedSettings {
         },
         arrows: boolean(graphRaw.arrows, "graph.arrows", defaults.graph.arrows, problems),
         labelZoom: number(graphRaw.labelZoom, "graph.labelZoom", defaults.graph.labelZoom, 20, 100, problems),
+        // A colour source that is not one of the three is not a colour source: the default is used and the
+        // record says so, rather than the graph silently drawing notes in a colour nobody chose.
+        colourBy: graphRaw.colourBy === "folder" || graphRaw.colourBy === "tag" ? graphRaw.colourBy : defaults.graph.colourBy,
         groups,
         solver,
       },

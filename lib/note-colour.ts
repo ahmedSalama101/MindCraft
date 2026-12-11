@@ -97,17 +97,30 @@ export function groupHue(note: Note, groups: readonly ColourGroup[] | undefined)
 
 /** The colour a note is drawn in: its own if it has one, then the first colour group that matches, then its
  *  folder's, and null when none of those apply, so a caller can fall back to its own palette. */
-export function noteColor(note: Note, folderHues: Record<string, number> | undefined, groups?: readonly ColourGroup[]): string | null {
+export type ColourBy = "note" | "folder" | "tag";
+
+export function noteColor(
+  note: Note,
+  folderHues: Record<string, number> | undefined,
+  groups?: readonly ColourGroup[],
+  by: ColourBy = "note",
+): string | null {
   const own = noteHue(note);
-  if (own !== null) return `hsl(${own} 62% 52%)`;
-  const grouped = groupHue(note, groups);
-  if (grouped !== null) return `hsl(${grouped} 62% 52%)`;
   const inFolder = note.folder ? folderColor(note.folder, folderHues) : null;
-  if (inFolder) return inFolder;
-  // No colour of its own, no rule and no folder: the tag decides, so a hundred unfiled notes are not one
-  // lavender blob. A note with no tag either keeps the graph's own base colour.
   const tag = noteTags(note)[0];
-  return tag ? `rgb(var(${tagColourVar(tag)}))` : null;
+  const tagColour = tag ? `rgb(var(${tagColourVar(tag)}))` : null;
+  if (by === "folder") return groupColour(note, groups) ?? inFolder;
+  if (by === "tag") return groupColour(note, groups) ?? tagColour;
+  // Note colour, the default: the note's own, then a rule he wrote, then the folder it sits in. A colour set on
+  // the note by hand still beats every rule, which is the rule the rest of the app follows.
+  if (own !== null) return `hsl(${own} 62% 52%)`;
+  return groupColour(note, groups) ?? inFolder;
+}
+
+/** A rule's colour, as a CSS colour, or null when no rule matches. */
+function groupColour(note: Note, groups: readonly ColourGroup[] | undefined): string | null {
+  const grouped = groupHue(note, groups);
+  return grouped === null ? null : `hsl(${grouped} 62% 52%)`;
 }
 
 /** The hue the palette should show as chosen: the note's own, or the one it inherits from its folder. */

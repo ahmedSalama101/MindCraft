@@ -81,6 +81,7 @@ export default function Graph({
   options,
   arrows,
   labelZoom,
+  colourBy,
 }: {
   notes: Note[];
   activeId: string | null;
@@ -106,6 +107,8 @@ export default function Graph({
   arrows?: boolean;
   /** The zoom percentage below which labels stop being drawn. */
   labelZoom?: number;
+  /** Which colour a node takes: the note's own, its folder's, or its first tag's. */
+  colourBy?: "note" | "folder" | "tag";
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   /** Read inside the draw and pointer handlers, so a change of active note is a repaint and not a rebuild. */
@@ -400,7 +403,7 @@ export default function Graph({
         const note = noteOf.get(n.id);
         // One reader for the colour (lib/note-colour.ts): the note's own, else its folder's, else the
         // graph's own shading. The dot on the row and the tab on the open note ask the same function.
-        const own = note ? noteColor(note, folderHues, colourGroups) : null;
+        const own = note ? noteColor(note, folderHues, colourGroups, colourBy) : null;
         const colour = own ? resolve(own) : (n.deg ? c.node : c.leaf);
         const into = note && isBookmark(note) ? squares : groups;
         const bucket = into.get(colour);

@@ -2614,6 +2614,31 @@ export default function App() {
                   {/* Colour groups: a rule list, tried in order, first match wins. A colour set on a note by
                       hand still beats every rule, so a group can never overwrite a decision he made himself. */}
                   <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
+                    <span className="text-xs uppercase tracking-wide text-dim">Colour</span>
+                    {/* What a node's colour comes from. Three sources, one choice, and the default named in the
+                        copy so nobody has to infer it from which button looks pressed. */}
+                    <div className="flex gap-1 rounded-lg border border-line bg-panel p-1" role="radiogroup" aria-label="Node colour comes from">
+                      {([["note", "Note"], ["folder", "Folder"], ["tag", "Tag"]] as const).map(([value, label]) => (
+                        <button
+                          key={value}
+                          role="radio"
+                          aria-checked={prefs.graph.colourBy === value}
+                          onClick={() => { const next = { ...prefs.graph, colourBy: value }; setGraph(next); void commitGraph(next); }}
+                          className={`h-[var(--ctl-2)] flex-1 rounded-md text-sm ${prefs.graph.colourBy === value ? "bg-line text-ink" : "text-dim"}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-xs text-dim">
+                      {prefs.graph.colourBy === "note"
+                        ? "A note's own colour, and the folder's when the note has none. This is the default."
+                        : prefs.graph.colourBy === "folder"
+                          ? "The folder's colour for every note in it, whatever colour a note carries itself."
+                          : "The colour of a note's first tag, from six muted hues, so a tag looks the same everywhere."}
+                    </p>
+                  </div>
+                  <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
                     <span className="text-xs uppercase tracking-wide text-dim">Colour groups</span>
                     {prefs.graph.groups.length === 0 && (
                       <p className="text-xs text-dim">A rule colours the notes that match it: a tag, or a folder and everything under it. Tried top to bottom, and a colour you set on a note yourself always wins.</p>
@@ -2737,6 +2762,7 @@ export default function App() {
                 options={graphOptions}
                 arrows={prefs.graph.arrows}
                 labelZoom={prefs.graph.labelZoom}
+                colourBy={prefs.graph.colourBy}
               />
             </div>
             {hiddenOpen && (

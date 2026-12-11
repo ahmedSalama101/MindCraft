@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ColourGroup, chosenHue, groupMatches, migrateWelcomeColour, noteColor, noteHue, noteHueFrom, withNoteColour } from "./note-colour";
+import { type ColourGroup, chosenHue, groupMatches, migrateWelcomeColour, noteColor, noteHue, noteHueFrom, tagColourVar, withNoteColour } from "./note-colour";
 import type { Note } from "./notes";
 
 const note = (content: string, folder = ""): Note => ({ id: "n1", title: "n1", folder, content, created: 0, updated: 0 });
@@ -94,5 +94,32 @@ describe("colour groups", () => {
   it("matches a tag however it is written, and ignores an empty rule", () => {
     expect(groupMatches(note("#Work"), { kind: "tag", value: " #work ", hue: 1 })).toBe(true);
     expect(groupMatches(note("#work"), { kind: "tag", value: "  ", hue: 1 })).toBe(false);
+  });
+});
+
+describe("where a node's colour comes from", () => {
+  const note = (content: string, folder = "") => ({ id: "n", title: "n", folder, content, created: 1, updated: 1 });
+  const hues = { Projects: 200 };
+
+  it("defaults to the note's own colour, then its folder", () => {
+    expect(noteColor(note("---\ncolor: 10\n---\n\nbody"), hues)).toContain("hsl(10");
+    expect(noteColor(note("# body", "Projects"), hues)).toContain("hsl(200");
+    expect(noteColor(note("# body"), hues)).toBeNull();
+  });
+
+  it("takes the folder's colour for every note in it when that is the choice", () => {
+    expect(noteColor(note("---\ncolor: 10\n---\n\nbody", "Projects"), hues, [], "folder")).toContain("hsl(200");
+  });
+
+  it("takes the first tag's colour only when that is the choice", () => {
+    const tagged = note("# body #finance");
+    expect(noteColor(tagged, hues, [], "note"), "a tag is not the default").toBeNull();
+    expect(noteColor(tagged, hues, [], "tag")).toContain("var(--tag-");
+  });
+
+  it("gives the same tag the same colour every time, and different tags a chance of a different one", () => {
+    expect(noteColor(note("# body #finance"), hues, [], "tag")).toBe(noteColor(note("# body #finance"), hues, [], "tag"));
+    const seen = new Set(["finance", "research", "meeting", "project", "idea", "travel"].map((t) => tagColourVar(t)));
+    expect(seen.size, "six tags spread across the six hues").toBeGreaterThan(3);
   });
 });
