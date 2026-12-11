@@ -153,3 +153,92 @@ async function collect(stream: ReadableStream<Uint8Array>): Promise<Blob> {
 export async function readZipText(file: Blob, entry: ZipEntry): Promise<string> {
   return (await readZipEntry(file, entry)).text();
 }
+
+/* ---------------------------------------------------------------- writing */
+
+/** A file to write into an archive. Stored, not deflated: the notes are text and the browser's own
+ *  `CompressionStream` exists, but a stored archive is read by every tool including this app's own reader, and
+ *  an export whose bytes cannot be read back is worse than a larger file. */
+export type ZipFile = { path: string; bytes: Uint8Array<ArrayBuffer> };
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+/** The CRC-32 the zip index records, which is how a reader knows the entry survived. */
+export function crc32(bytes: Uint8Array<ArrayBuffer>): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** A .zip of the given files, in the order given, stored uncompressed.
+ *
+ *  This is the writer for the export that mirrors the importer: a note is a file, a folder is a directory, and
+ *  the archive is something Files, Obsidian and this app can all open. */
+export function writeZip(files: readonly ZipFile[], now = new Date()): Blob {
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  const central: Uint8Array<ArrayBuffer>[] = [];
+  let offset = 0;
+  // The index stores DOS local time, so a note keeps the day it was exported on.
+  const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const dosClock = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2);
+  for (const file of files) {
+    const name = encoder.encode(file.path);
+    const crc = crc32(file.bytes);
+    const local = new Uint8Array(30 + name.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, LOCAL, true);
+    lv.setUint16(4, 20, true);          // version needed
+    lv.setUint16(6, 0x0800, true);      // UTF-8 names, no encryption
+    lv.setUint16(8, 0, true);           // stored
+    lv.setUint16(10, dosClock, true);
+    lv.setUint16(12, dosDate, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, file.bytes.length, true);
+    lv.setUint32(22, file.bytes.length, true);
+    lv.setUint16(26, name.length, true);
+    lv.setUint16(28, 0, true);
+    local.set(name, 30);
+    chunks.push(local, file.bytes);
+
+    const head = new Uint8Array(46 + name.length);
+    const cv = new DataView(head.buffer);
+    cv.setUint32(0, CDIR, true);
+    cv.setUint16(4, 20, true);          // version made by
+    cv.setUint16(6, 20, true);          // version needed
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, dosClock, true);
+    cv.setUint16(14, dosDate, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, file.bytes.length, true);
+    cv.setUint32(24, file.bytes.length, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint16(30, 0, true);          // extra
+    cv.setUint16(32, 0, true);          // comment
+    cv.setUint16(34, 0, true);          // disk
+    cv.setUint16(36, 0, true);          // internal attrs
+    cv.setUint32(38, 0, true);          // external attrs
+    cv.setUint32(42, offset, true);
+    head.set(name, 46);
+    central.push(head);
+    offset += local.length + file.bytes.length;
+  }
+  const centralSize = central.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, EOCD, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  return new Blob([...chunks, ...central, end], { type: "application/zip" });
+}
