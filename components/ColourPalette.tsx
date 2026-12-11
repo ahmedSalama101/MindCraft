@@ -10,7 +10,14 @@
  *  so a note keeps the colour it already had.
  */
 import { PRESETS, parseColour } from "@/lib/palette";
-import { ColourPicker } from "./ui/colour-picker";
+import dynamic from "next/dynamic";
+
+/** The picker is loaded when the colour sheet opens, not with the app: it brings a colour wheel and a popover
+ *  with it, and a person who never picks a custom colour should not pay for them on the first screen. */
+const ColourPicker = dynamic(() => import("./ui/colour-picker").then((m) => m.ColourPicker), {
+  ssr: false,
+  loading: () => <span aria-hidden="true" className="h-6 w-6 rounded-full border border-line" />,
+});
 
 export default function ColourPalette({ value, onPick, clearLabel, onDone }: {
   value: number | string | null;
