@@ -40,7 +40,7 @@ const switchFor = (page: Page, name: string) => page.getByRole("switch", { name,
 const storedNote = (page: Page, title: string) => async () =>
   (await readWorkspace(page)).notes.some((note) => note.title === title && note.deletedAt === undefined);
 
-test("every new feature is off, and its screen is not offered until it is turned on", async ({ page }) => {
+test("every new feature is off, and says so until it is turned on", async ({ page }) => {
   await withAI(page);
   await seedNote(page, "Groceries", "# Groceries\n\n- [ ] buy milk\n");
 
@@ -51,8 +51,17 @@ test("every new feature is off, and its screen is not offered until it is turned
     await expect(switchFor(page, name), name).toHaveAttribute("aria-checked", "false");
   }
   await expect(page.getByText("Off until you turn it on").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Duplicates", exact: true })).toHaveCount(0);
+  // The tab is still drawn - a surface that hides itself looks like a surface that was never built - and it
+  // opens on a screen that says it is off and offers the switch. What must not happen is a Review tab that
+  // looks ready and sends note text the person never agreed to send.
+  for (const name of ["Review", "Duplicates"]) {
+    const tab = page.getByRole("button", { name, exact: true });
+    await expect(tab, `${name} is drawn`).toHaveCount(1);
+    await tab.click();
+    await expect(page.getByTestId("ai-off-panel")).toContainText(`${name === "Review" ? "Weekly review" : "Find duplicates"} is off`);
+    await expect(page.getByTestId("ai-off-turn-on")).toBeVisible();
+    await page.getByRole("button", { name: "Setup", exact: true }).click();
+  }
 });
 
 test("the weekly review is written from the week's notes and saved as a new note", async ({ page }) => {

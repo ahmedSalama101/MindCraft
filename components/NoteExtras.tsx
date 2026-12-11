@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { AIError, complete, hasKey, type AIConfig } from "@/lib/ai";
+import { AIError, hasKey, type AIConfig } from "@/lib/ai";
+import { completeFor } from "@/lib/ai-models";
 import { providerName, sentLine } from "@/lib/answer";
 import { parseTagSuggestions, tagRequest, tagsLine, TAG_SYSTEM } from "@/lib/auto-tags";
 import { seenOf, type AssistSeen } from "@/lib/assist";
@@ -47,7 +48,7 @@ export function TagSuggest({ note, cfg, onSetup, onTags, onNotice }: Base & {
     setBusy(true); setErr(""); setNames(null);
     try {
       const request = tagRequest(note);
-      const reply = await complete(cfg, TAG_SYSTEM, [{ role: "user", content: request }]);
+      const { text: reply } = await completeFor("tags", cfg, TAG_SYSTEM, [{ role: "user", content: request }]);
       const suggestions = parseTagSuggestions(reply, noteTags(note));
       setNames(suggestions);
       setPicked(new Set(suggestions));
@@ -122,7 +123,7 @@ export function TranslateNote({ note, notes, cfg, onSetup, createNote, onNotice 
     setBusy(true); setErr(""); setOut(null);
     try {
       const request = translationRequest(note, target);
-      const text = await complete(cfg, translationSystem(target), [{ role: "user", content: request }]);
+      const { text } = await completeFor("translate", cfg, translationSystem(target), [{ role: "user", content: request }]);
       setOut({ text: text.replace(/^```(?:markdown|md)?\n|\n```$/g, ""), chars: request.length });
     } catch (e) {
       setErr(e instanceof AIError ? e.message : "Something went wrong.");

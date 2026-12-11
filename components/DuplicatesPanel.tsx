@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { AIError, complete, hasKey, type AIConfig } from "@/lib/ai";
+import { AIError, hasKey, type AIConfig } from "@/lib/ai";
+import { completeFor } from "@/lib/ai-models";
 import { approxTokens, providerName, sentLine } from "@/lib/answer";
 import { DUPLICATE_LIMITS, MERGE_SYSTEM, findDuplicates, mergeRequest, similarityPercent, titleOf, type DuplicatePair } from "@/lib/duplicates";
 import { renderMarkdown } from "@/lib/markdown";
@@ -59,7 +60,7 @@ export default function DuplicatesPanel({ notes, cfg, onSetup, createNote, onTra
     setBusy(true); setProposing(`${pair.a.id}:${pair.b.id}`); setErr(""); setSaved(null); setMerge(null);
     try {
       const request = mergeRequest(pair.a, pair.b);
-      const text = await complete(cfg, MERGE_SYSTEM, [{ role: "user", content: request }]);
+      const { text } = await completeFor("duplicates", cfg, MERGE_SYSTEM, [{ role: "user", content: request }]);
       setMerge({ pair, text: text.replace(/^```(?:markdown|md)?\n|\n```$/g, ""), chars: request.length });
     } catch (e) {
       setErr(e instanceof AIError ? e.message : "Something went wrong.");

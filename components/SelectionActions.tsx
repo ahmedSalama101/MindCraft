@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { AIConfig, AIError, complete, featureOn, hasKey } from "@/lib/ai";
+import { AIConfig, AIError, featureOn, hasKey } from "@/lib/ai";
+import { completeFor } from "@/lib/ai-models";
 import { SELECTION_ACTIONS, selectionMessages, selectionProblem, selectionSystem, type SelectionAction } from "@/lib/selection-actions";
 
 /** The editor acting on the words a person has selected.
@@ -32,7 +33,7 @@ export default function SelectionActions({ text, cfg, onSetup, onReplace, onClos
     setErr("");
     setOut(null);
     try {
-      const result = await complete(cfg, selectionSystem(action), selectionMessages(action, text));
+      const { text: result } = await completeFor("selection", cfg, selectionSystem(action), selectionMessages(action, text));
       if (!result.trim()) setErr("The AI sent back nothing for this selection.");
       else setOut({ action, text: result.trim() });
     } catch (e) {

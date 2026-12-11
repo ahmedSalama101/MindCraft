@@ -224,9 +224,11 @@ const tokenLabel = (chars: number) => {
  *
  *  The provider is named here and not only in settings on purpose. A person reading an answer should be
  *  able to see, in the same breath, that part of a note left the device and which company received it. */
-export function sentLine(sourceCount: number, chars: number, provider: string): string {
+export function sentLine(sourceCount: number, chars: number, provider: string, model?: string): string {
   const notes = sourceCount === 1 ? "1 note" : `${sourceCount} notes`;
-  return `Sent ${notes}, ~${tokenLabel(chars)} tokens, to ${provider}`;
+  // The model, not just the company: which model answered is the thing a person needs to know when an answer
+  // reads worse than the last one, and it is what the per-feature model table changes.
+  return `Sent ${notes}, ~${tokenLabel(chars)} tokens, to ${provider}${model ? ` (${model})` : ""}`;
 }
 
 /** Whether a source still says what it said when the answer was made.

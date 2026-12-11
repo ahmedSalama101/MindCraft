@@ -518,6 +518,34 @@ export async function seedNote(page: Page, title: string, content: string): Prom
   await waitForWorkspace(page, (workspace) => workspace.notes.some((note) => note.title === title), `the seeded note "${title}"`, 30_000);
 }
 
+/** The AI settings record, written the way the app writes it: the `ai` document in the docs store. */
+export async function seedAIConfig(page: Page, config: Record<string, unknown>): Promise<void> {
+  await page.evaluate(
+    async ({ dbName, config }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(dbName);
+        request.onupgradeneeded = () => {
+          const opened = request.result;
+          if (!opened.objectStoreNames.contains("docs")) opened.createObjectStore("docs", { keyPath: "key" });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction("docs", "readwrite");
+          tx.objectStore("docs").put({ key: "ai", value: config });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    },
+    { dbName: DB_NAME, config },
+  );
+}
+
 export async function openNote(page: Page, title: string): Promise<Locator> {
   await noteRow(page, title).first().click();
   await setMode(page, "edit");

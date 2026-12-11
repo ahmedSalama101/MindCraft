@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
-import { AIError, complete, hasKey, type AIConfig } from "@/lib/ai";
+import { AIError, hasKey, type AIConfig } from "@/lib/ai";
+import { completeFor } from "@/lib/ai-models";
 import { sentLine } from "@/lib/answer";
 import { formatDay } from "@/lib/dates";
 import { renderMarkdown } from "@/lib/markdown";
@@ -37,7 +38,7 @@ export default function WeeklyReview({ notes, cfg, onSetup, createNote, onNotice
     if (busy || !keyed || !plan.prompt) return;
     setBusy(true); setErr(""); setOut(null);
     try {
-      const text = await complete(cfg, REVIEW_SYSTEM, [{ role: "user", content: plan.prompt }]);
+      const { text } = await completeFor("weekly", cfg, REVIEW_SYSTEM, [{ role: "user", content: plan.prompt }]);
       setOut({ text, chars: plan.chars, notes: plan.sources.length });
     } catch (e) {
       setErr(e instanceof AIError ? e.message : "Something went wrong.");

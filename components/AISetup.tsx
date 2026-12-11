@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { AI_PROVIDERS, AI_FEATURES, AIError, OFF_BY_DEFAULT, aiProvider, chooseAIProvider, complete, emptyConfig, featureOn, hasKey, saveAIFeatures, saveConfig, type AIConfig, type AIFeature, type AIProvider } from "@/lib/ai";
 import { EMBEDDING_PROVIDERS, embeddingProvider } from "@/lib/embedding-providers";
+import { AI_ROLES, FEATURE_ROLE, modelFor, type AIRole } from "@/lib/ai-models";
 import { describeStorageError } from "@/lib/store";
 
 const field = "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm";
@@ -46,6 +47,27 @@ export default function AISetup({ cfg, onChange, semantic, indexing }: { cfg: AI
     } catch (err) { setStatus({ ok: false, text: describeStorageError(err) }); }
     finally { setBusy(false); }
   };
+  /** The features that share a role, in AI settings' own order. */
+  const featuresOfRole = (role: AIRole) => (Object.keys(FEATURE_ROLE) as AIFeature[]).filter((f) => FEATURE_ROLE[f] === role);
+  /** What a role will send right now, and whether every feature in it agrees. */
+  const roleModel = (role: AIRole) => {
+    const choices = featuresOfRole(role).map((f) => modelFor(f, draft));
+    const models = [...new Set(choices.map((c) => c.model))];
+    return { model: models.length === 1 ? models[0] : "", mixed: models.length > 1, source: choices[0]?.source ?? "not set" };
+  };
+  /** A model named for one role: written to every feature in it, because the role is the job. An empty value
+   *  clears the overrides and hands the role back to the chat model. */
+  const setRoleModel = async (role: AIRole, value: string) => {
+    const models = { ...draft.models };
+    for (const f of featuresOfRole(role)) {
+      if (value.trim()) models[f] = value.trim();
+      else delete models[f];
+    }
+    const next = { ...draft, models };
+    setDraft(next);
+    await save(next, value.trim() ? `${AI_ROLES[role].label}: ${value.trim()}.` : `${AI_ROLES[role].label} goes back to your chat model.`);
+  };
+
   const remove = async () => {
     const empty = { ...cfg, apiKey: emptyConfig().apiKey, remember: true };
     if (await save(empty, "Shared key removed from this device.")) setDraft(empty);
@@ -70,7 +92,7 @@ export default function AISetup({ cfg, onChange, semantic, indexing }: { cfg: AI
         </label>
         <label className="block text-sm">Chat model
           <input value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} disabled={busy || indexing} autoCapitalize="off" spellCheck={false} className={`${field} mt-1`} placeholder="Model ID from your provider" />
-          <span className="mt-1 block text-xs text-dim">Used by Ask, Draft and note actions. Semantic search uses the embedding model below.</span>
+          <span className="mt-1 block text-xs text-dim">Your default model: every job below uses it unless you name a different one. Semantic search uses the embedding model below.</span>
         </label>
         {selected === "together" && <label className="block text-sm">Dedicated Together embedding endpoint
           <input value={draft.togetherEndpoint ?? ""} onChange={(e) => setDraft({ ...draft, togetherEndpoint: e.target.value })} disabled={busy || indexing} placeholder="your-project/endpoint-name" autoCapitalize="off" spellCheck={false} className={`${field} mt-1`} />
@@ -86,6 +108,37 @@ export default function AISetup({ cfg, onChange, semantic, indexing }: { cfg: AI
           <p>{status.text}</p>
           {status.fix && <button onClick={() => { setDraft({ ...draft, model: status.fix! }); setStatus(null); }} className={`mt-2 ${button}`}>Use {status.fix}</button>}
         </div>}
+      </div>
+      <div className="space-y-2">
+        <h3 className="text-sm font-semibold">Which model does what</h3>
+        <p className="text-xs text-dim">Each row is a job, not a button: features that ask the same thing of a model share a model. Leave a row empty to use your chat model.</p>
+        {(Object.keys(AI_ROLES) as AIRole[]).map((role) => {
+          const { model, mixed, source } = roleModel(role);
+          const features = featuresOfRole(role);
+          return (
+            <div key={role} className="rounded-lg bg-panel px-3 py-2 text-sm" data-testid={`ai-role-${role}`}>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-medium">{AI_ROLES[role].label}</span>
+                <span className="text-xs text-dim" data-testid={`ai-role-model-${role}`}>{mixed ? "different models" : model || "not set"}</span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-dim">{AI_ROLES[role].why}</p>
+              <p className="mt-1 text-xs text-dim">{features.map((f) => AI_FEATURES[f]).join(" · ")}{!mixed && model ? ` · ${source}` : ""}</p>
+              {role !== "embed" && (
+                <input
+                  key={`${role}-${model}`}
+                  defaultValue={mixed ? "" : (draft.models?.[features[0]] ?? "")}
+                  onBlur={(e) => { const v = e.target.value; if (v.trim() !== (draft.models?.[features[0]] ?? "").trim()) void setRoleModel(role, v); }}
+                  disabled={busy || indexing}
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  placeholder={`Model for this job (now: ${model || "not set"})`}
+                  aria-label={`Model for ${AI_ROLES[role].label}`}
+                  className={`${field} mt-2 text-xs`}
+                />
+              )}
+            </div>
+          );
+        })}
       </div>
       <div className="space-y-2">
         <h3 className="text-sm font-semibold">AI features</h3>

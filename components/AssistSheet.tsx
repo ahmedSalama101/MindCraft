@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
-import { AIConfig, AIError, complete, featureOn, hasKey, type AIFeature } from "@/lib/ai";
+import { AIConfig, AIError, featureOn, hasKey, type AIFeature } from "@/lib/ai";
+import { completeFor } from "@/lib/ai-models";
 import { Note } from "@/lib/notes";
 import { related } from "@/lib/retrieval";
 import { renderMarkdown } from "@/lib/markdown";
@@ -58,7 +59,7 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
     if (!note.content.trim()) { setErr("This note is empty."); return; }
     setBusy(kind); setErr(""); setOut(null);
     try {
-      const t = await complete(cfg, kind === "sum" ? SUM : TASKS, [{ role: "user", content: `${note.title}\n\n${note.content.slice(0, 12000)}` }]);
+      const { text: t } = await completeFor(kind === "sum" ? "summarize" : "tasks", cfg, kind === "sum" ? SUM : TASKS, [{ role: "user", content: `${note.title}\n\n${note.content.slice(0, 12000)}` }]);
       if (kind === "tasks" && t.trim() === "NO_TASKS") setErr("No tasks found in this note.");
       else setOut({ kind, text: t, seen: seenOf(note) });
     } catch (e) { setErr(e instanceof AIError ? e.message : "Something went wrong."); }

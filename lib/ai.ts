@@ -9,7 +9,10 @@ export const AI_FEATURES = {
 } as const;
 export type AIFeature = keyof typeof AI_FEATURES;
 export type AIConfig = { provider: Provider; apiKey: string; baseUrl: string; model: string; remember: boolean;
-  features?: Partial<Record<AIFeature, boolean>>; togetherEndpoint?: string };
+  features?: Partial<Record<AIFeature, boolean>>; togetherEndpoint?: string;
+  /** A model named for one feature, which wins over the chat model. Empty or absent means "use the chat
+   *  model", which is what every install has today. lib/ai-models.ts is the only reader. */
+  models?: Partial<Record<AIFeature, string>> };
 /** The features that send note text for a purpose the person has not asked for before: a review of the week,
  *  tags, a merge of two notes, a translation. They are off until the switch in AI settings says otherwise,
  *  in this device's own record. The older features keep their old reading - on unless turned off - because
@@ -81,7 +84,12 @@ function parseConfig(raw: unknown, remembered: boolean): AIConfig {
     const raw = j.features as Record<string, unknown>;
     for (const k of Object.keys(AI_FEATURES) as AIFeature[]) if (typeof raw[k] === "boolean") features[k] = raw[k];
   }
-  return { features, togetherEndpoint: str(j.togetherEndpoint, ""), provider, apiKey: str(j.apiKey, ""), baseUrl: str(j.baseUrl, DEFAULTS[provider].baseUrl), model: provider === "gemini" ? currentModel(model) : model, remember: remembered };
+  const models: AIConfig["models"] = {};
+  if (j.models && typeof j.models === "object") {
+    const raw = j.models as Record<string, unknown>;
+    for (const k of Object.keys(AI_FEATURES) as AIFeature[]) if (typeof raw[k] === "string" && raw[k].trim()) models[k] = raw[k].trim().slice(0, 200);
+  }
+  return { features, models, togetherEndpoint: str(j.togetherEndpoint, ""), provider, apiKey: str(j.apiKey, ""), baseUrl: str(j.baseUrl, DEFAULTS[provider].baseUrl), model: provider === "gemini" ? currentModel(model) : model, remember: remembered };
 }
 
 /** A key kept for this session only lives in sessionStorage; a remembered key lives in IndexedDB
@@ -112,7 +120,7 @@ export async function saveAIFeatures(features: AIConfig["features"]): Promise<vo
 }
 
 export async function saveConfig(c: AIConfig): Promise<void> {
-  const data = { provider: c.provider, apiKey: c.apiKey, baseUrl: c.baseUrl, model: c.model, features: c.features, togetherEndpoint: c.togetherEndpoint };
+  const data = { provider: c.provider, apiKey: c.apiKey, baseUrl: c.baseUrl, model: c.model, features: c.features, models: c.models, togetherEndpoint: c.togetherEndpoint };
   if (c.remember) {
     await writeDoc(AI_DOC_KEY, data);
     try {
@@ -163,12 +171,15 @@ async function readError(res: Response): Promise<AIError> {
 }
 
 /** Sends the conversation to the configured provider straight from the browser. No MindCraft server is involved. */
-export async function complete(cfg: AIConfig, system: string, messages: Msg[], signal?: AbortSignal): Promise<string> {
+export async function complete(cfg: AIConfig, system: string, messages: Msg[], signal?: AbortSignal, model?: string): Promise<string> {
+  // The model is the resolver's decision (lib/ai-models.ts), passed in; `cfg.model` is the fallback for the
+  // connection test, which has no feature of its own.
+  const chosen = (model ?? cfg.model).trim();
   if (!hasKey(cfg)) throw new AIError("No API key set. Add one in AI settings.");
   let u: URL;
   try { u = new URL(cfg.baseUrl.trim()); } catch { throw new AIError("The base URL is not valid."); }
   if (u.protocol !== "https:") throw new AIError("Only https:// endpoints are allowed, so your key is never sent in plain text.");
-  if (!cfg.model.trim()) throw new AIError("Choose a chat model in AI settings first.");
+  if (!chosen) throw new AIError("Choose a chat model in AI settings first.");
   if (!aiProvider(cfg) || !ALLOWED_HOSTS.includes(u.hostname)) throw new AIError(`${u.hostname} is not on the allowed list. Allowed: ${ALLOWED_HOSTS.join(", ")}. The app's security policy blocks other hosts so a bug can never send your key somewhere else.`);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 90_000);
@@ -177,7 +188,7 @@ export async function complete(cfg: AIConfig, system: string, messages: Msg[], s
     let res: Response;
     const base = cfg.baseUrl.trim().replace(/\/+$/, "");
     if (cfg.provider === "gemini") {
-      res = await fetch(`${base}/models/${encodeURIComponent(cfg.model.trim())}:generateContent`, {
+      res = await fetch(`${base}/models/${encodeURIComponent(chosen)}:generateContent`, {
         method: "POST", signal: ctl.signal, redirect: "error", credentials: "omit",
         headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.apiKey.trim() },
         body: JSON.stringify({
@@ -194,7 +205,7 @@ export async function complete(cfg: AIConfig, system: string, messages: Msg[], s
     res = await fetch(`${base}/chat/completions`, {
       method: "POST", signal: ctl.signal, redirect: "error", credentials: "omit",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey.trim()}` },
-      body: JSON.stringify({ model: cfg.model.trim(), messages: [{ role: "system", content: system }, ...messages] }),
+      body: JSON.stringify({ model: chosen, messages: [{ role: "system", content: system }, ...messages] }),
     });
     if (!res.ok) throw await readError(res);
     const j = await res.json();

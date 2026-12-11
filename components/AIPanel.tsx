@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AIConfig, AIError, Msg, aiProvider, complete, featureOn, hasKey, type AIFeature } from "@/lib/ai";
+import { completeFor } from "@/lib/ai-models";
 import { WRITE_SYSTEM, parseWritten, takenLine, writeTarget, type WriteTarget, isStockRefusal} from "@/lib/ai-write";
 import { Note, activeNotes, findByTitle, norm, uniqueTitle } from "@/lib/notes";
 import { SearchIndex, addToIndex, buildIndexInSlices, noteBlock, removeFromIndex, rankWith } from "@/lib/retrieval";
@@ -45,6 +46,8 @@ type Turn =
       sources?: Source[];
       /** Who received the request. Named in the line under the answer, not only in settings. */
       provider?: string;
+      /** The model that answered, which a per-feature override can make different from the chat model. */
+      model?: string;
       /** Characters of note text that were sent. */
       chars?: number;
       /** The answer cited no source that exists, so it is shown and marked, never silently trusted. */
@@ -181,13 +184,14 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
       .slice(-4);
     ctl.current = new AbortController();
     try {
-      const a = await complete(cfg, ANSWER_SYSTEM, [...history, { role: "user", content: plan.prompt }], ctl.current.signal);
+      const { text: a, choice } = await completeFor("ask", cfg, ANSWER_SYSTEM, [...history, { role: "user", content: plan.prompt }], ctl.current.signal);
       const check = validateCitations(a, plan.sources.length);
       setTurns((t) => [...t, {
         role: "assistant",
         content: check.text || a,
         sources: plan.sources,
         provider: providerName(cfg),
+        model: choice.model,
         chars: plan.chars,
         unsourced: !check.grounded,
         fallback,
@@ -272,7 +276,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
     const src = notes.filter((n) => picked.has(n.id));
     ctl.current = new AbortController();
     try {
-      const r = await complete(cfg, DRAFT_SYSTEM, [{ role: "user", content: `${src.map((n) => noteBlock(n, 3000)).join("\n\n")}\n\nTASK: ${prompt.trim()}` }], ctl.current.signal);
+      const { text: r } = await completeFor("draft", cfg, DRAFT_SYSTEM, [{ role: "user", content: `${src.map((n) => noteBlock(n, 3000)).join("\n\n")}\n\nTASK: ${prompt.trim()}` }], ctl.current.signal);
       setDraft(r.replace(/^```(?:markdown|md)?\n|\n```$/g, ""));
     } catch (e) { setDraftErr(e instanceof AIError ? e.message : "Something went wrong."); }
     setBusy(false);
@@ -299,7 +303,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
     setBusy(true); setWriteErr(null); setWriting(at); setWritten(null);
     ctl.current = new AbortController();
     try {
-      const r = await complete(cfg, WRITE_SYSTEM, [{ role: "user", content: `QUESTION: ${question}\n\nANSWER:\n${answer}` }], ctl.current.signal);
+      const { text: r } = await completeFor("write", cfg, WRITE_SYSTEM, [{ role: "user", content: `QUESTION: ${question}\n\nANSWER:\n${answer}` }], ctl.current.signal);
       const parsed = parseWritten(r, question);
       // Whatever path produced it, a note whose whole body is a stock sentence is not a note.
       if (isStockRefusal(parsed.body.replace(/^#\s+.+$/m, ""))) {
@@ -466,7 +470,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
                     </div>
                     <ul>{t.sources.map(sourceRow)}</ul>
                     {t.provider && t.chars !== undefined && (
-                      <div className="mt-1 text-[11px] text-dim" data-testid="sent-line">{sentLine(t.sources.length, t.chars, t.provider)}</div>
+                      <div className="mt-1 text-[11px] text-dim" data-testid="sent-line">{sentLine(t.sources.length, t.chars, t.provider, t.model)}</div>
                     )}
                   </div>
                 )}
