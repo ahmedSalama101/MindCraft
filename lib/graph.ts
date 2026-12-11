@@ -281,25 +281,43 @@ export function stepSimulation(
   return { maxSpeed, meanSpeed: counted ? total / counted : 0, scanned, applied };
 }
 
-/** Which nodes get a text label drawn. A label is the expensive part of a frame, and at 2,000 notes most
- *  of them are unreadable anyway: the layout is a hairball long before the text matters. So a small graph
- *  labels everything, and a large one labels the hubs (the nodes whose degree carries the structure), the
- *  node the person is looking at, and nothing else. */
-export const LABEL_ALL_UP_TO = 150;
-export const LABEL_DEGREE = 3;
-export const LABEL_LIMIT = 200;
-
-export function labelledNodes(nodes: readonly GraphNode[], activeId: string | null): Set<string> {
-  const out = new Set<string>();
-  if (nodes.length <= LABEL_ALL_UP_TO) {
-    for (const n of nodes) out.add(n.id);
-  } else {
-    const hubs = [...nodes].sort((a, b) => b.deg - a.deg).slice(0, LABEL_LIMIT);
-    for (const n of hubs) if (n.deg >= LABEL_DEGREE) out.add(n.id);
+/** The names a picture carries at one zoom: a few important ones when labels first appear, more as the person
+ *  zooms in, and everything once the notes are far enough apart to read.
+ *
+ *  Labelling every note as soon as the threshold is crossed is what made his graph "full of words for nothing
+ *  and completely unreadable": 58 notes meant 58 names. In the reference a name has to earn its place - the
+ *  hubs are named first and a leaf is named only when the zoom has opened the picture up - and the names fade
+ *  in rather than switching on.
+ */
+export function labelsAtZoom(
+  nodes: readonly GraphNode[],
+  zoom: number,
+  labelZoom: number,
+  activeId: string | null,
+): { ids: Set<string>; alpha: number } {
+  const ids = new Set<string>();
+  const level = labelZoom > 0 ? zoom / labelZoom : 1;
+  if (level < 1) return { ids, alpha: 0 };
+  // How important a note has to be to be named, and how many names the picture may hold at this zoom.
+  const minDegree = Math.max(1, Math.round(LABEL_DEGREE_AT / level));
+  const cap = Math.max(3, Math.round(LABEL_NAMES_AT * level * level));
+  const ranked = [...nodes].sort((a, b) => b.deg - a.deg);
+  for (const n of ranked) {
+    if (ids.size >= cap) break;
+    if (n.deg >= minDegree) ids.add(n.id);
   }
-  if (activeId) out.add(activeId);
-  return out;
+  // The note he is in is always named, whatever the crowd.
+  if (activeId && nodes.some((n) => n.id === activeId)) ids.add(activeId);
+  // Fade in over the first stretch above the threshold, so crossing it is not a switch being thrown.
+  const alpha = Math.max(0, Math.min(1, (level - 1) / LABEL_FADE));
+  return { ids, alpha };
 }
+
+/** The degree a note needs to be named where labels first appear, and the names a picture holds there. */
+export const LABEL_DEGREE_AT = 6;
+export const LABEL_NAMES_AT = 5;
+/** How far above the threshold the names take to reach full strength, as a multiple of it. */
+export const LABEL_FADE = 0.6;
 
 /** A label, where it would be drawn: the text's centre and the box it covers. */
 export type LabelCandidate = { id: string; x: number; y: number; w: number; h: number };

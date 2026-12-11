@@ -10,7 +10,7 @@ import {
   ringRadiusFor,
   fitView,
   forgetLayout,
-  labelledNodes,
+  labelsAtZoom,
   labelsThatFit,
   layoutKey,
   localGraph,
@@ -249,26 +249,42 @@ describe("the cost of a frame at 2000 notes", () => {
 });
 
 describe("which nodes get a label", () => {
-  it("labels every node while the graph is small enough to read", () => {
-    const model = ring(20);
-    expect(labelledNodes(model.nodes, null).size).toBe(20);
+  it("names nothing at all below the threshold", () => {
+    const { ids, alpha } = labelsAtZoom(ring(58).nodes, 0.3, 0.45, null);
+    expect(ids.size, "zoomed out, the picture is the shape").toBe(0);
+    expect(alpha).toBe(0);
   });
 
-  it("labels the hubs and the active note only, once the graph is large", () => {
-    const nodes = Array.from({ length: 2000 }, (_, i) => ({
-      id: `n${i}`,
-      title: `n${i}`,
-      x: 0,
-      y: 0,
-      vx: 0,
-      vy: 0,
-      deg: i < 10 ? 9 : 0,
+  it("names a few hubs where labels first appear, not every note", () => {
+    // 58 notes, one of which links to the rest: the picture he called "full of words for nothing".
+    const nodes = Array.from({ length: 58 }, (_, i) => ({
+      id: `n${i}`, title: `n${i}`, x: 0, y: 0, vx: 0, vy: 0, deg: i === 0 ? 30 : 1,
     }));
-    const labelled = labelledNodes(nodes, "n1999");
-    expect(labelled.has("n0"), "a hub keeps its label").toBe(true);
-    expect(labelled.has("n500"), "a leaf loses it").toBe(false);
-    expect(labelled.has("n1999"), "the note the person is looking at always keeps it").toBe(true);
-    expect(labelled.size).toBeLessThanOrEqual(11);
+    const { ids } = labelsAtZoom(nodes, 0.5, 0.45, null);
+    expect(ids.has("n0"), "the hub is named").toBe(true);
+    expect(ids.has("n1"), "a leaf is not, yet").toBe(false);
+    expect(ids.size).toBeLessThanOrEqual(3);
+  });
+
+  it("names more of them as the picture opens up, and everything when it is wide enough", () => {
+    const nodes = Array.from({ length: 58 }, (_, i) => ({
+      id: `n${i}`, title: `n${i}`, x: 0, y: 0, vx: 0, vy: 0, deg: i === 0 ? 30 : 1 + (i % 5),
+    }));
+    const near = labelsAtZoom(nodes, 0.6, 0.45, null).ids.size;
+    const mid = labelsAtZoom(nodes, 1.2, 0.45, null).ids.size;
+    const far = labelsAtZoom(nodes, 4, 0.45, null).ids.size;
+    expect(mid, "more names as it opens up").toBeGreaterThan(near);
+    expect(far, "and every note once they are far enough apart").toBe(58);
+  });
+
+  it("always names the note the person is in, and fades the rest in", () => {
+    const nodes = Array.from({ length: 58 }, (_, i) => ({
+      id: `n${i}`, title: `n${i}`, x: 0, y: 0, vx: 0, vy: 0, deg: i === 0 ? 30 : 1,
+    }));
+    const justAbove = labelsAtZoom(nodes, 0.46, 0.45, "n7");
+    expect(justAbove.ids.has("n7"), "the open note is named whatever the crowd").toBe(true);
+    expect(justAbove.alpha, "and the names are still faint this soon after the threshold").toBeLessThan(0.2);
+    expect(labelsAtZoom(nodes, 0.75, 0.45, null).alpha, "full strength a little above it").toBe(1);
   });
 
   it("drops a label that would land on another label", () => {

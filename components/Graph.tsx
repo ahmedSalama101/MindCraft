@@ -14,7 +14,7 @@ import {
   clampPan,
   fitView,
   type LabelCandidate,
-  labelledNodes,
+  labelsAtZoom,
   labelsThatFit,
   localGraph,
   reheat,
@@ -138,7 +138,8 @@ export default function Graph({
     return built;
   }, [notes]);
   const model = useMemo(() => localGraph(full, activeId, depth), [full, activeId, depth]);
-  const labelled = useMemo(() => labelledNodes(model.nodes, null), [model]);
+  // Which notes a picture names is decided per frame from the zoom (labelsAtZoom), so nothing here has to be
+  // memoised: the answer changes as the person zooms, not as the notes change.
   const local = depth > 0 && activeId !== null;
 
   const applyView = useCallback((next: GraphView) => {
@@ -171,7 +172,9 @@ export default function Graph({
     // same values the drawing does.
     const o: GraphOptions = { ...GRAPH_DEFAULTS, ...options };
     const showArrows = arrows ?? false;
-    const labelBelow = (labelZoom ?? 45) / 100;
+    // The setting is a percentage ("45%"), the view's zoom is a fraction (0.45). One conversion, here, and
+    // everything below this line compares fractions.
+    const labelBelow = labelZoom && labelZoom > 0 ? labelZoom / 100 : 0.45;
     const canvas = ref.current!;
     const ctx = canvas.getContext("2d")!;
     const dpr = window.devicePixelRatio || 1;
@@ -238,15 +241,26 @@ export default function Graph({
       themed = key;
       const cs = getComputedStyle(document.documentElement);
       const rgb = (name: string) => `rgb(${cs.getPropertyValue(name).trim().split(/\s+/).join(", ")})`;
+      const bg = rgb("--bg");
+      // The node fill is the one colour the graph paints as a large disc. On the light theme the accent-2 pastel
+      // is 2.25:1 against the paper and the dots nearly vanish; the system's own darker variant of the same hue
+      // is 5.21:1, so the light theme draws with that and the dark theme keeps the pastel.
+      const lightPaper = (() => {
+        const parts = bg.match(/\d+/g)?.slice(0, 3).map(Number) ?? [0, 0, 0];
+        return parts[0] * 0.299 + parts[1] * 0.587 + parts[2] * 0.114 > 140;
+      })();
       colours = {
         edge: rgb("--line-strong"),
         // A hidden link is a different kind of edge, not a themed one: one bright sky blue in both themes, so
         // it never reads as a link the person wrote and never disappears into the theme's lines.
         sky: "rgb(56, 189, 248)",
-        node: rgb("--accent-2"),
+        node: lightPaper ? rgb("--accent-2-ink") : rgb("--accent-2"),
         leaf: rgb("--dim"),
         active: rgb("--accent"),
-        label: rgb("--ink"),
+        // A name is a label on a picture, not body text: at 16:1 across fifty of them the graph is a screen of
+        // shouting words. The dim tone is 6.1:1 in the dark theme and 4.8:1 in the light one, which is legible
+        // and quiet, and it is the same tone the app uses for every other secondary line.
+        label: rgb("--dim"),
         bg: rgb("--bg"),
       };
       return colours;
@@ -376,10 +390,23 @@ export default function Graph({
         const bucket = into.get(colour);
         if (bucket) bucket.push(n); else into.set(colour, [n]);
       }
+      // Leaves first, at a lower strength, then the hubs at full: a picture of fifty equal discs is a block of
+      // colour, and the degree is what says which notes hold the structure.
       for (const [colour, group] of groups) {
         ctx.fillStyle = colour;
+        ctx.globalAlpha = 0.78;
         ctx.beginPath();
         for (const n of group) {
+          if (n.deg >= 3) continue;
+          const r = radiusAt(n.deg, v.zoom);
+          ctx.moveTo(px(n) + r, py(n));
+          ctx.arc(px(n), py(n), r, 0, Math.PI * 2);
+        }
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        for (const n of group) {
+          if (n.deg < 3) continue;
           const r = radiusAt(n.deg, v.zoom);
           ctx.moveTo(px(n) + r, py(n));
           ctx.arc(px(n), py(n), r, 0, Math.PI * 2);
@@ -436,13 +463,16 @@ export default function Graph({
         // label back on.
         if (pointerNode && nodes.includes(pointerNode)) drawLabel(pointerNode);
       } else {
-        // Above the threshold the labels are drawn where they fit. The open note and the hubs ask first, and a
-        // label that would land on another label or on a dot gives way instead of piling up.
+        // Above the threshold the names have to earn their place: the hubs first, more of them as the picture
+        // opens up, and none at all until the zoom has passed the threshold. Then each one is drawn where it
+        // fits, so a label never lands on another label or across a dot.
+        const named = labelsAtZoom(nodes, v.zoom, labelBelow, active);
         const order = [...nodes].sort((a, b) =>
           a.id === active ? -1 : b.id === active ? 1 : b.deg - a.deg);
+        ctx.globalAlpha = named.alpha;
         const candidates: LabelCandidate[] = [];
         for (const n of order) {
-          if (!labelled.has(n.id) && n.id !== active) continue;
+          if (!named.ids.has(n.id)) continue;
           const text = labelText(n);
           candidates.push({
             id: n.id,
@@ -453,7 +483,12 @@ export default function Graph({
           });
         }
         const fits = labelsThatFit(candidates, nodes.map((n) => ({ id: n.id, x: px(n), y: py(n), r: radiusAt(n.deg, v.zoom) })));
+        // The single most important name is drawn whatever is around it: the hub is what the picture is about,
+        // and a graph whose biggest note is anonymous reads as a picture with no anchor at all.
+        const anchor = order.find((n) => named.ids.has(n.id));
+        if (anchor) { drawLabel(anchor); fits.delete(anchor.id); }
         for (const n of order) if (fits.has(n.id)) drawLabel(n);
+        ctx.globalAlpha = 1;
       }
       ctx.lineWidth = 1;
     }
@@ -699,7 +734,7 @@ export default function Graph({
       canvas.removeEventListener("pointercancel", onUp);
       canvas.removeEventListener("wheel", onWheel);
     };
-  }, [model, labelled, full, applyView, notes, folderHues, colourGroups, hiddenEdges, options, arrows, labelZoom]);
+  }, [model, full, applyView, notes, folderHues, colourGroups, hiddenEdges, options, arrows, labelZoom]);
 
   useEffect(() => {
     pausedRef.current = paused;
