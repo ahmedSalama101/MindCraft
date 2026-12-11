@@ -521,8 +521,11 @@ export default function Graph({
     // rest). Restarting the simulation on each of those was the jump that survived every other fix: 26 of
     // 71 frames at rest moving more than a pixel, up to 11px. A rebuild now redraws the same positions.
     if (model.alpha === 0 || restoreLayout(model)) {
-      draw();
+      // Drift first, draw second: the offset is read off the clock inside draw(), so a draw taken while
+      // the drift is still off paints every node at zero offset and the next tick puts it back - one
+      // frame at the wrong position, which measured as the last 2px jump at rest.
       startDrift();
+      draw();
     } else start();
 
     return () => {
