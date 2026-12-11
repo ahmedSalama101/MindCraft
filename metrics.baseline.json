@@ -1,15 +1,5 @@
 {
   "css": {
-<<<<<<< HEAD
-    "raw": 68275,
-    "gzip": 14275,
-    "files": 2
-  },
-  "js": {
-    "raw": 1689018,
-    "gzip": 552865,
-    "files": 13
-=======
     "raw": 66601,
     "gzip": 14015,
     "files": 2
@@ -18,7 +8,6 @@
     "raw": 1710904,
     "gzip": 562809,
     "files": 14
->>>>>>> Add four AI note features: weekly review, suggested tags, duplicate merges and translation
   },
   "routes": {
     "/404": {
@@ -37,15 +26,9 @@
       "files": 7
     },
     "/": {
-<<<<<<< HEAD
-      "raw": 1685846,
-      "gzip": 551513,
-      "files": 12
-=======
       "raw": 1688196,
       "gzip": 553763,
       "files": 13
->>>>>>> Add four AI note features: weekly review, suggested tags, duplicate merges and translation
     },
     "/proto/codemirror/": {
       "raw": 1225483,
