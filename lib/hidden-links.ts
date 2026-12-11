@@ -46,7 +46,7 @@ export const HIDDEN_DEFAULTS = { topK: 3, maxPairs: 600 };
  *  lib/hidden-links-calibration.test.ts produced: E5, run locally. A provider with no row has no number, and
  *  this feature does not borrow one - a link drawn on a threshold nobody measured is an invented link, and an
  *  invented link costs more trust than a missing one. A row is added by measuring, never by assuming. */
-export const HIDDEN_MEASURED: Record<string, number> = { "offline-e5": 0.83 };
+export const HIDDEN_MEASURED: Record<string, number> = { "offline-e5": 0.83, "gemini-embedding-2": 0.8 };
 
 export type HiddenCalibration = { ok: true; min: number } | { ok: false; reason: string };
 
