@@ -23,6 +23,7 @@ import {
   zoomAt,
 } from "@/lib/graph";
 import { bowOf, controlWithBow, distanceToCurve } from "@/lib/graph-curve";
+import { readableOn } from "@/lib/palette";
 import { d3OptionsFrom, stepD3 } from "@/lib/graph-d3";
 
 /** A node's radius: the bigger a note's degree, the bigger its dot. */
@@ -89,7 +90,7 @@ export default function Graph({
    *  A node is not given a colour of its own: a note in a folder takes the folder's hue from
    *  `folderColor`, so changing a folder's colour changes its nodes at the same moment it changes its
    *  dot. A note with no folder keeps the graph's own colouring (leaf, hub, open). */
-  folderHues?: Record<string, number>;
+  folderHues?: Record<string, number | string>;
   /** Colour groups from the graph's settings, in order. The first one that matches a note decides its colour;
    *  a colour the note carries itself still wins. */
   colourGroups?: readonly ColourGroup[];
@@ -391,6 +392,13 @@ export default function Graph({
         if (token) {
           const parts = getComputedStyle(document.documentElement).getPropertyValue(token[1]).trim().split(/\s+/).join(", ");
           out = `rgb(${parts})`;
+        } else if (/^#[0-9a-f]{6}$/i.test(colour)) {
+          // A colour somebody chose can be anything, including something that disappears on this background.
+          // Only its lightness is moved, and only as far as legibility needs: their colour, at a weight this
+          // theme can carry. Never refused, never swapped for a near one.
+          const paper = (getComputedStyle(document.documentElement).getPropertyValue("--bg").trim().split(/\s+/).map(Number));
+          const onPaper = paper[0] * 0.299 + paper[1] * 0.587 + paper[2] * 0.114 > 140;
+          out = readableOn(colour, onPaper ? "#F1F0EC" : "#0C0D10", 3.2, !onPaper);
         }
         resolved.set(colour, out);
         return out;

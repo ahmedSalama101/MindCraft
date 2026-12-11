@@ -59,7 +59,7 @@ import { BOOKMARKS_FOLDER, favouritedNotes, isBookmark } from "@/lib/favourites"
 import { ConfirmDialog, type Confirm, type PendingConfirm } from "./ConfirmDialog";
 import { LIST_SORTS, readListSort, readListSortOnServer, sortNotes, subscribeListSort, writeListSort, type ListSort } from "@/lib/list-sort";
 import ColourPalette from "./ColourPalette";
-import { chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
+import { chosenColour, chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
 import { bookmarkBody } from "@/lib/bookmark-note";
 import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
@@ -150,7 +150,7 @@ type Tab = "notes" | "bookmarks" | "favourites" | "graph" | "ai" | "settings";
  *  what folders exist. Twelve hues, because the interface owns saturation and lightness and the person
  *  owns only the hue - which is what keeps a colour chosen in light mode readable in dark. */
 
-function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number; onPick: (h: number | null) => void }) {
+function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number | string; onPick: (value: number | string | null) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
@@ -165,7 +165,7 @@ function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number;
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} aria-hidden="true" />
           <div className="absolute end-0 top-8 z-30 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
-            <ColourPalette hue={hue} clearLabel="Default from name" onPick={(h) => { onPick(h); setOpen(false); }} />
+            <ColourPalette value={hue} clearLabel="Default from name" onPick={(v) => { onPick(v); setOpen(false); }} />
           </div>
         </>
       )}
@@ -1175,7 +1175,7 @@ export default function App() {
   /** A folder's colour, set from the folder's own row. Painted first and written after, like the theme:
    *  the dot, the tab and (later) every node in the graph change on the same frame, because they all read
    *  the one resolver. `null` removes the override and the name gives the colour again. */
-  const setFolderHue = async (folder: string, hue: number | null) => {
+  const setFolderHue = async (folder: string, hue: number | string | null) => {
     const next = { ...prefs.folderHues };
     if (hue === null) delete next[folder]; else next[folder] = hue;
     setPrefs({ ...prefs, folderHues: next });
@@ -1972,7 +1972,7 @@ export default function App() {
       <span className="flex shrink-0 items-center gap-[var(--gap-1)]">
         {row.folder && (
           <>
-            <FolderColorMenu folder={row.folder} hue={resolveFolderHue(row.folder, prefs.folderHues)} onPick={(h) => setFolderHue(row.folder!, h)} />
+            <FolderColorMenu folder={row.folder} hue={folderColor(row.folder, prefs.folderHues)} onPick={(value) => setFolderHue(row.folder!, value)} />
             <button aria-label={`New note in ${row.folder}`} onClick={() => create(undefined, row.folder)} className="flex h-[var(--ctl-1)] w-[var(--ctl-1)] items-center justify-center rounded-md text-sm text-dim active:bg-line max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]">+</button>
           </>
         )}
@@ -2290,9 +2290,9 @@ export default function App() {
             <div className="fixed inset-0 z-40" onClick={() => setColourFor(null)} aria-hidden="true" />
             <div role="dialog" aria-label={`Colour for ${n.title}`} className="motion-pop fixed z-50 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]" style={{ left: colourFor.x, top: colourFor.y }}>
               <ColourPalette
-                hue={chosenHue(n, prefs.folderHues)}
+                value={chosenColour(n, prefs.folderHues)}
                 clearLabel={n.folder ? "Use the folder's colour" : "No colour"}
-                onPick={(hue) => { patch(n.id, { content: withNoteColour(n.content, hue) }); setColourFor(null); }}
+                onPick={(value) => { patch(n.id, { content: withNoteColour(n.content, value) }); setColourFor(null); }}
               />
             </div>
           </>

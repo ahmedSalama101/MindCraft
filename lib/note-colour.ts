@@ -3,6 +3,7 @@ import { folderColor, resolveFolderHue } from "./folders";
 import { parseFrontmatter } from "./frontmatter";
 import { removeField, setField } from "./properties";
 import { noteTags } from "./tags";
+import { colourCss, parseColour, type StoredColour } from "./palette";
 
 /** A note's colour, in one place.
  *
@@ -29,15 +30,25 @@ const asHue = (raw: unknown): number | null => {
   return ((Math.round(n) % 360) + 360) % 360;
 };
 
-/** The hue a note carries of its own, or null when it has none. */
-export function noteHueFrom(content: string): number | null {
+/** The colour a note carries of its own, as stored: a hue from an older build, or a colour somebody chose. */
+export function noteColourFrom(content: string): StoredColour | null {
   const front = parseFrontmatter(content);
   if (!front) return null;
   const property = front.properties.find((p) => isColourKey(p.key));
-  return property ? asHue(property.values[0]) : null;
+  return property ? parseColour(property.values[0]) : null;
+}
+
+/** The hue a note carries of its own, or null when it has none. Kept for the places that ask about a hue
+ *  rather than a colour; a note with a chosen colour answers with the hue that colour is closest to. */
+export function noteHueFrom(content: string): number | null {
+  const own = noteColourFrom(content);
+  if (!own) return null;
+  if (own.kind === "hue") return own.hue;
+  return asHue(own.hex);
 }
 
 export const noteHue = (note: Note): number | null => noteHueFrom(note.content);
+export const noteColour = (note: Note): StoredColour | null => noteColourFrom(note.content);
 
 /** The seeded welcome note, with the colour property taken out of it.
  *
@@ -101,11 +112,11 @@ export type ColourBy = "note" | "folder" | "tag";
 
 export function noteColor(
   note: Note,
-  folderHues: Record<string, number> | undefined,
+  folderHues: Record<string, number | string> | undefined,
   groups?: readonly ColourGroup[],
   by: ColourBy = "note",
 ): string | null {
-  const own = noteHue(note);
+  const own = colourCss(noteColour(note));
   const inFolder = note.folder ? folderColor(note.folder, folderHues) : null;
   const tag = noteTags(note)[0];
   const tagColour = tag ? `rgb(var(${tagColourVar(tag)}))` : null;
@@ -113,7 +124,7 @@ export function noteColor(
   if (by === "tag") return groupColour(note, groups) ?? tagColour;
   // Note colour, the default: the note's own, then a rule he wrote, then the folder it sits in. A colour set on
   // the note by hand still beats every rule, which is the rule the rest of the app follows.
-  if (own !== null) return `hsl(${own} 62% 52%)`;
+  if (own) return own;
   return groupColour(note, groups) ?? inFolder;
 }
 
@@ -124,7 +135,14 @@ function groupColour(note: Note, groups: readonly ColourGroup[] | undefined): st
 }
 
 /** The hue the palette should show as chosen: the note's own, or the one it inherits from its folder. */
-export function chosenHue(note: Note, folderHues: Record<string, number> | undefined): number | null {
+/** The value the picker should show as chosen: the note's own colour, or the folder's hue it inherits. */
+export function chosenColour(note: Note, folderHues: Record<string, number | string> | undefined): number | string | null {
+  const own = noteColour(note);
+  if (own) return own.kind === "hue" ? own.hue : own.hex;
+  return note.folder ? resolveFolderHue(note.folder, folderHues) : null;
+}
+
+export function chosenHue(note: Note, folderHues: Record<string, number | string> | undefined): number | null {
   const own = noteHue(note);
   if (own !== null) return own;
   return note.folder ? resolveFolderHue(note.folder, folderHues) : null;
@@ -133,9 +151,13 @@ export function chosenHue(note: Note, folderHues: Record<string, number> | undef
 /** The note's text with its colour set to `hue`, or with the colour taken out when it is null. The block is
  *  written through the same property writer the panel uses, so a note with other properties keeps them and
  *  keeps their order. */
-export function withNoteColour(content: string, hue: number | null): string {
-  if (hue === null) return removeField(content, NOTE_COLOUR_KEY);
-  return setField(content, { key: NOTE_COLOUR_KEY, type: "number", values: [String(Math.round(hue))] });
+export function withNoteColour(content: string, value: number | string | null): string {
+  if (value === null) return removeField(content, NOTE_COLOUR_KEY);
+  // A hue stays a number, which is what an older build wrote and what a note's colour has always been; a colour
+  // somebody chose is written as its hex. Either way it is a value in the note's own frontmatter.
+  return typeof value === "number"
+    ? setField(content, { key: NOTE_COLOUR_KEY, type: "number", values: [String(Math.round(value))] })
+    : setField(content, { key: NOTE_COLOUR_KEY, type: "text", values: [value] });
 }
 
 /** The six muted hues a tag can take, by name, so one reader answers "what colour is this" for the graph, the

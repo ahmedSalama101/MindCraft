@@ -27,14 +27,22 @@ export function deriveFolderHue(name: string): number {
   return reserved ? (h + 48) % 360 : h;
 }
 
-/** The hue to paint a folder with: what the person set, or what its name gives it. */
-export function resolveFolderHue(name: string, stored: Record<string, number> | undefined): number {
+/** The hue to paint a folder with: what the person set, or what its name gives it. A folder given a colour of
+ *  its own from the picker has no single hue, so this answers with the one its name would have given it and the
+ *  colour itself comes from `folderColor`. */
+export function resolveFolderHue(name: string, stored: Record<string, number | string> | undefined): number {
   const set = stored?.[name];
   return typeof set === "number" && Number.isFinite(set) ? set : deriveFolderHue(name);
 }
 
+/** The colour somebody chose for a folder, when they chose one rather than a hue. */
+export function chosenFolderColour(name: string, stored: Record<string, number | string> | undefined): string | null {
+  const set = stored?.[name];
+  return typeof set === "string" && /^#[0-9a-f]{6}$/i.test(set) ? set : null;
+}
+
 /** The one colour string the three places share. Saturation and lightness are the interface's, so a hue
  *  picked anywhere in the wheel lands on a colour that reads on both themes. */
-export function folderColor(name: string, stored: Record<string, number> | undefined): string {
-  return `hsl(${resolveFolderHue(name, stored)} 62% 52%)`;
+export function folderColor(name: string, stored: Record<string, number | string> | undefined): string {
+  return chosenFolderColour(name, stored) ?? `hsl(${resolveFolderHue(name, stored)} 62% 52%)`;
 }
