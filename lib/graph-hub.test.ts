@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGraph, clampPan, fitView, forgetLayout, GRAPH_DEFAULTS, localGraph, stepSimulation, WORLD_LIMIT, type GraphModel, type GraphNode } from "./graph";
+import { buildGraph, clampView, fitView, KEEP_FRACTION, LABEL_BAND, zoomAt, forgetLayout, GRAPH_DEFAULTS, localGraph, stepSimulation, WORLD_LIMIT, type GraphModel, type GraphNode } from "./graph";
 import type { Note } from "./notes";
 
 /** A hub, and the notes hanging off it.
@@ -249,18 +249,73 @@ describe("what he asked for, at the degree that breaks and above it", () => {
     });
   }
 
+  /** What the canvas actually shows of the picture: where it lands, and how much of it is inside. */
+  const onScreen = (model: GraphModel, view: { zoom: number; panX: number; panY: number }, width = 390, height = 640) => {
+    const b = bounds(model);
+    const left = width / 2 + view.panX + b.minX * view.zoom - LABEL_BAND;
+    const right = width / 2 + view.panX + b.maxX * view.zoom + LABEL_BAND;
+    const top = height / 2 + view.panY + b.minY * view.zoom - LABEL_BAND;
+    const bottom = height / 2 + view.panY + b.maxY * view.zoom + LABEL_BAND;
+    return {
+      left, right, top, bottom,
+      fitsX: right - left <= width,
+      fitsY: bottom - top <= height,
+      shownX: Math.min(right, width) - Math.max(left, 0),
+      shownY: Math.min(bottom, height) - Math.max(top, 0),
+    };
+  };
+
   it("panning cannot leave the picture out of reach", () => {
     const model = settle(notebookWithHub(60, 40));
-    const far = clampPan({ zoom: 1, panX: 100_000, panY: 100_000 }, model.nodes, 390, 640);
-    // The content's centre lands inside the canvas, so there is always something on screen to drag back.
-    const b = bounds(model);
-    const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
-    const sx = 390 / 2 + far.panX + cx * far.zoom;
-    const sy = 640 / 2 + far.panY + cy * far.zoom;
-    expect(sx).toBeGreaterThanOrEqual(0);
-    expect(sx).toBeLessThanOrEqual(390 + 1e-6);
-    expect(sy).toBeGreaterThanOrEqual(-1e-6);
-    expect(sy).toBeLessThanOrEqual(640 + 1e-6);
+    const far = clampView({ zoom: 1, panX: 100_000, panY: 100_000 }, model.nodes, 390, 640);
+    const at = onScreen(model, far);
+    // A slice of the picture is on the canvas, so there is something on screen to drag back.
+    expect(at.shownX).toBeGreaterThanOrEqual(Math.min(390 * KEEP_FRACTION, at.right - at.left) - 1e-6);
+    expect(at.shownY).toBeGreaterThanOrEqual(Math.min(640 * KEEP_FRACTION, at.bottom - at.top) - 1e-6);
+  });
+
+  it("a zoom on an empty corner cannot leave a blank canvas", () => {
+    const model = settle(notebookWithHub(60, 40));
+    // Zooming in three times over a point far off the picture: before the clamp this leaves every note off
+    // the canvas and nothing on screen to grab. That is the report from his phone - zoom, drag, notes gone.
+    let view = { zoom: 1, panX: 0, panY: 0 };
+    for (let i = 0; i < 3; i++) view = zoomAt(view, 2, { x: 900, y: 900 });
+    expect(onScreen(model, view).shownX, "the unclamped zoom is what loses the picture").toBeLessThanOrEqual(0);
+    const at = onScreen(model, clampView(view, model.nodes, 390, 640));
+    expect(at.shownX).toBeGreaterThan(0);
+    expect(at.shownY).toBeGreaterThan(0);
+  });
+
+  it("no pan or zoom can leave the picture off the canvas, and the clamp is a fixed point", () => {
+    const model = settle(notebookWithHub(60, 40));
+    const zooms = [0.2, 0.35, 0.5, 0.8, 1, 1.6, 2.4, 3];
+    const pans = [-5000, -1200, -300, -40, 0, 40, 300, 1200, 5000];
+    for (const zoom of zooms) {
+      for (const panX of pans) {
+        for (const panY of pans) {
+          const view = clampView({ zoom, panX, panY }, model.nodes, 390, 640);
+          const at = onScreen(model, view);
+          // A picture that fits is shown whole; one that does not still shows a slice of itself.
+          if (at.fitsX) {
+            expect(at.left, `zoom ${zoom} pan ${panX}: the picture fits, so its left edge is on the canvas`).toBeGreaterThanOrEqual(-1e-6);
+            expect(at.right, `zoom ${zoom} pan ${panX}: the picture fits, so its right edge is on the canvas`).toBeLessThanOrEqual(390 + 1e-6);
+          } else {
+            expect(at.shownX, `zoom ${zoom} pan ${panX}: part of the picture is on the canvas`).toBeGreaterThan(0);
+          }
+          if (at.fitsY) {
+            expect(at.top).toBeGreaterThanOrEqual(-1e-6);
+            expect(at.bottom).toBeLessThanOrEqual(640 + 1e-6);
+          } else {
+            expect(at.shownY, `zoom ${zoom} pan ${panY}: part of the picture is on the canvas`).toBeGreaterThan(0);
+          }
+          // Clamping a clamped view changes nothing, so a gesture cannot creep the picture a pixel at a time.
+          const again = clampView(view, model.nodes, 390, 640);
+          expect(again.zoom).toBe(view.zoom);
+          expect(again.panX).toBeCloseTo(view.panX, 6);
+          expect(again.panY).toBeCloseTo(view.panY, 6);
+        }
+      }
+    }
   });
 
   it("a fit may go below the pinch floor, so a wide layout is still shown whole", () => {

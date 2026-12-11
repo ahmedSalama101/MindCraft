@@ -11,7 +11,7 @@ import {
   VIEW_DEFAULTS,
   buildGraph,
   cacheLayout,
-  clampPan,
+  clampView,
   fitView,
   type LabelCandidate,
   labelsAtZoom,
@@ -146,9 +146,14 @@ export default function Graph({
   // memoised: the answer changes as the person zooms, not as the notes change.
   const local = depth > 0 && activeId !== null;
 
+  /** Every view change goes through here, so the rule that keeps the picture on the canvas is applied once,
+   *  to all of them: a pan, a pinch, a wheel, the zoom buttons, a fit, and the fit a settle takes. The clamp
+   *  needs the nodes and the canvas size, which belong to the effect below, so it is reached through a ref. */
+  const clampRef = useRef<((view: GraphView) => GraphView) | null>(null);
   const applyView = useCallback((next: GraphView) => {
-    viewRef.current = next;
-    setZoomLabel(Math.round(next.zoom * 100));
+    const view = clampRef.current ? clampRef.current(next) : next;
+    viewRef.current = view;
+    setZoomLabel(Math.round(view.zoom * 100));
     repaint.current?.();
   }, []);
 
@@ -196,6 +201,8 @@ export default function Graph({
         return { ...p, ...bowOf({ x: p.a.x, y: p.a.y }, { x: p.b.x, y: p.b.y }, others) };
       });
 
+    clampRef.current = (view) => clampView(view, nodes, W, H);
+
     const resize = () => {
       const r = canvas.getBoundingClientRect();
       W = r.width; H = r.height;
@@ -204,6 +211,11 @@ export default function Graph({
     };
 
     let drag: GraphNode | null = null, moved = false, down = { x: 0, y: 0 };
+    /** Notes the person has dragged, held where they were let go. A drag is a decision about where a note
+     *  belongs, so the layout makes room around it rather than pulling it back to where it was: what he asked
+     *  for is that a note dragged stays where it lands. Held for this graph's lifetime - a different depth,
+     *  filter or Layout builds a new picture and starts fresh. */
+    const pinned = new Map<string, { x: number; y: number }>();
     /** The node the finger or the pointer is on, which is the only label drawn when zoomed out. */
     let pointerNode: GraphNode | null = null;
     /** The hidden link under the finger when the press began, if there was one. A node always wins: opening a
@@ -533,6 +545,13 @@ export default function Graph({
       }
       if (o.solver === "d3") stepD3(model, d3OptionsFrom(o), drag);
       else stepSimulation(model, o, drag);
+      // Held notes are put back after the step, so they still push the rest of the graph around without being
+      // moved by it. The node under the finger is the finger's.
+      for (const [id, at] of pinned) {
+        const n = nodeOf.get(id);
+        if (!n || n === drag) continue;
+        n.x = at.x; n.y = at.y; n.vx = 0; n.vy = 0;
+      }
       draw();
       drawn++;
       // The heat decides when the picture has settled, the way d3-force decides it: alpha fades by a fixed
@@ -668,7 +687,7 @@ export default function Graph({
       if (panning) {
         const v = viewRef.current;
         touched = true;
-        viewRef.current = clampPan({ ...v, panX: v.panX + (p.x - down.x), panY: v.panY + (p.y - down.y) }, nodes, W, H);
+        applyView({ ...v, panX: v.panX + (p.x - down.x), panY: v.panY + (p.y - down.y) });
         down = p;
         draw();
         return;
@@ -702,6 +721,7 @@ export default function Graph({
       if (drag) {
         drag.vx = 0;
         drag.vy = 0;
+        if (moved) pinned.set(drag.id, { x: drag.x, y: drag.y });
       }
       drag = null;
       pointerNode = null;

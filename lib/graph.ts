@@ -507,10 +507,25 @@ export function zoomAt(view: GraphView, factor: number, at: { x: number; y: numb
 
 /** The view that fits every node in the canvas, with a margin so a node's circle and label are not cut
  *  off at the edge. */
-/** Keeps the picture where a hand can bring it back: the content's own centre is not allowed to leave the
- *  canvas. Panning is how a person looks around, and it used to be unbounded, so the whole graph could be
- *  dragged out of the frame and left there with nothing on screen to drag back. */
-export function clampPan(view: GraphView, nodes: readonly GraphNode[], width: number, height: number): GraphView {
+/** How much room a node needs around its centre on screen: the biggest dot, and the label under it. */
+export const LABEL_BAND = 34;
+
+/** How much of the picture must still be on the canvas after any pan or zoom: a quarter of the canvas's
+ *  shorter side. Enough that a note is visibly there and the picture can always be dragged back. */
+export const KEEP_FRACTION = 0.25;
+
+/** The one rule every view change obeys, whatever moved it: a pan, a pinch, a wheel, the zoom buttons, a fit.
+ *
+ *  Two promises. If the whole picture fits on the canvas it stays wholly on it - that is what "all the notes
+ *  show" means when there is room for them. If the picture is bigger than the canvas (which is what zooming
+ *  in is for), at least a quarter of the canvas's shorter side still shows part of it, so no gesture can put
+ *  the notes somewhere with nothing on screen to grab and no hint of which way they went.
+ *
+ *  It used to keep the content's *centre* on the canvas, which was the wrong rule in both directions: at a
+ *  zoom where the picture is wider than the screen it forbade looking at the outer clusters at all, and a
+ *  zoom - unlike a pan - was never clamped, so a pinch on an empty corner could push every note off the frame
+ *  and leave a blank canvas. Clamping here, in one place, is what makes both of those unreachable. */
+export function clampView(view: GraphView, nodes: readonly GraphNode[], width: number, height: number): GraphView {
   if (!nodes.length || width <= 0 || height <= 0) return view;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const n of nodes) {
@@ -519,14 +534,28 @@ export function clampPan(view: GraphView, nodes: readonly GraphNode[], width: nu
     if (n.y < minY) minY = n.y;
     if (n.y > maxY) maxY = n.y;
   }
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-  // Where the content's centre lands on screen, and the rectangle it may land in: the canvas itself.
-  const sx = width / 2 + view.panX + cx * view.zoom;
-  const sy = height / 2 + view.panY + cy * view.zoom;
-  const dx = clamp(sx, 0, width) - sx;
-  const dy = clamp(sy, 0, height) - sy;
-  return { zoom: view.zoom, panX: view.panX + dx, panY: view.panY + dy };
+  // Where the picture lands on the canvas. A node is a dot with a label under it, not a point, so the band it
+  // needs is part of the rectangle: a picture fitted to its centres alone has its last name off the edge.
+  const left = width / 2 + view.panX + minX * view.zoom - LABEL_BAND;
+  const right = width / 2 + view.panX + maxX * view.zoom + LABEL_BAND;
+  const top = height / 2 + view.panY + minY * view.zoom - LABEL_BAND;
+  const bottom = height / 2 + view.panY + maxY * view.zoom + LABEL_BAND;
+  const shift = (near: number, far: number, room: number) => {
+    if (far - near <= room) {
+      // It fits: keep all of it on the canvas, moving it only as far as it must go to be inside.
+      if (near < 0) return -near;
+      if (far > room) return room - far;
+      return 0;
+    }
+    // Bigger than the canvas: keep a slice of it in view.
+    const keep = room * KEEP_FRACTION;
+    if (far < keep) return keep - far;
+    if (near > room - keep) return room - keep - near;
+    return 0;
+  };
+  const dx = shift(left, right, width);
+  const dy = shift(top, bottom, height);
+  return dx || dy ? { zoom: view.zoom, panX: view.panX + dx, panY: view.panY + dy } : view;
 }
 
 export function fitView(nodes: readonly GraphNode[], width: number, height: number, padding = 40): GraphView {
