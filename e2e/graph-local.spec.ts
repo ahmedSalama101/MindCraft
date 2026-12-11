@@ -170,3 +170,34 @@ test("the graph's numbers stay in place in a right-to-left page", async ({ page 
   // absolute path from this machine does not exist on a CI runner.
   await page.screenshot({ path: testInfo.outputPath("graph-rtl-390.png") });
 });
+
+/** Pause has to mean a still picture, not a nearly still one. The drift keeps the graph alive on purpose, so
+ *  the only honest test is the one a person would make: look at the canvas, wait, look again, and expect the
+ *  same pixels. A paused graph that keeps shifting by a fraction of a pixel fails this, which is what it did
+ *  on the first build of the control. */
+test("pause holds the picture still", async ({ page }) => {
+  await openApp(page);
+  await waitForWorkspace(page, (workspace) => workspace.notes.length > 0, "the seeded notes committed to the device");
+  await openNote(page, "Welcome to MindCraft");
+  await goToSection(page, "Graph");
+  await expect(page.locator("canvas")).toBeVisible();
+
+  const snapshot = () =>
+    page.evaluate(() => (document.querySelector("canvas") as HTMLCanvasElement).toDataURL());
+
+  // Let the layout settle and the drift take over before anything is measured.
+  await page.waitForTimeout(2500);
+  await page.getByRole("button", { name: "Pause the motion" }).click();
+  await expect(page.getByRole("button", { name: "Resume the motion" })).toHaveAttribute("aria-pressed", "true");
+
+  const first = await snapshot();
+  await page.waitForTimeout(1200);
+  const second = await snapshot();
+  expect(second, "a paused graph is a still picture").toBe(first);
+
+  // And it starts again: the same two snapshots after resuming must differ, or the control does nothing.
+  await page.getByRole("button", { name: "Resume the motion" }).click();
+  const third = await snapshot();
+  await page.waitForTimeout(1200);
+  expect(await snapshot(), "resuming has to put the picture back in motion").not.toBe(third);
+});

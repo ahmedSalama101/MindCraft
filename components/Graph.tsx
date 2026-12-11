@@ -103,6 +103,10 @@ export default function Graph({
   /** Set inside the loop's effect, called when the pause is lifted: the loops stop scheduling themselves
    *  while paused, so something has to start them again. */
   const resume = useRef<() => void>(() => {});
+  /** Also set inside the loop's effect: stopping the drift the moment the pause is pressed, rather than
+   *  waiting for the next drift tick to notice. A tick that never comes leaves `drifting` true, and then any
+   *  redraw recomputes the offsets from the clock and the "paused" picture keeps shifting. */
+  const hold = useRef<() => void>(() => {});
 
   const full = useMemo(() => {
     const built = buildGraph(notes);
@@ -475,6 +479,7 @@ export default function Graph({
       raf = requestAnimationFrame(frame);
     };
     repaint.current = draw;
+    hold.current = () => stopDrift();
     resume.current = () => {
       if (!alive || pausedRef.current) return;
       if ((model.alpha ?? 0) > 0 && !running) start();
@@ -616,7 +621,8 @@ export default function Graph({
 
   useEffect(() => {
     pausedRef.current = paused;
-    if (!paused) resume.current?.();
+    if (paused) hold.current?.();
+    else resume.current?.();
   }, [paused]);
 
   const zoomBy = (factor: number) => applyView(zoomAt(viewRef.current, factor, { x: 0, y: 0 }));
