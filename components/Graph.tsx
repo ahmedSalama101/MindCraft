@@ -142,7 +142,7 @@ export default function Graph({
     const canvas = ref.current!;
     const ctx = canvas.getContext("2d")!;
     const dpr = window.devicePixelRatio || 1;
-    let W = 0, H = 0, raf = 0, alive = true, running = false, still = 0, drawn = 0;
+    let W = 0, H = 0, raf = 0, alive = true, running = false, drawn = 0;
     const { nodes, edges } = model;
     // The hidden links as curves. The bow is decided once per layout against every other node - that is the
     // measurement that keeps a curve off its neighbours - and the control point is rebuilt from the current
@@ -392,13 +392,13 @@ export default function Graph({
 
     const frame = () => {
       if (!alive) return;
-      const { meanSpeed } = stepSimulation(model, o, drag);
+      stepSimulation(model, o, drag);
       draw();
       drawn++;
-      // The average node's speed, not the fastest one: one hot node in a corner is not a picture that is
-      // still travelling, and waiting for the fastest one meant the frame cap did all the stopping.
-      still = meanSpeed <= o.settleSpeed ? still + 1 : 0;
-      if (still >= o.settleFrames || drawn >= o.maxFrames) {
+      // The heat decides when the picture has settled, the way d3-force decides it: alpha fades by a fixed
+      // decay and the loop ends when it reaches the floor. The old rule was an average-speed threshold held
+      // for six frames, which cut the last of the motion off in a single frame - a stop rather than a settle.
+      if ((model.alpha ?? 0) <= o.alphaMin || drawn >= o.maxFrames) {
         // The layout has stopped moving: the last frame is drawn, so nothing more is asked for until
         // something that can move it happens. Heat goes to zero, not to its floor: a settled layout that
         // kept `alphaMin` looked unsettled to the next mount, and every depth change restarted the loop
@@ -445,7 +445,6 @@ export default function Graph({
     stillMotion.addEventListener("change", onMotionChange);
 
     const start = () => {
-      still = 0;
       drawn = 0;
       // The layout is about to move for a real reason, so the idle drift gets out of the way: its offsets
       // are zeroed rather than left to ride on top of a moving simulation.

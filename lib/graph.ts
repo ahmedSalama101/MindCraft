@@ -95,9 +95,14 @@ export const GRAPH_DEFAULTS: GraphOptions = {
   settleSpeed: 0.3,
   settleFrames: 6,
   speedLimit: 12,
-  alphaDecay: 0.96,
-  alphaMin: 0.02,
-  maxFrames: 240,
+  // The cooling schedule is d3-force's own, read from its source rather than guessed: alphaDecay is
+  // 1 - 0.001^(1/300), so the layout fades over about three hundred ticks instead of being cut off the
+  // moment its average speed crosses a threshold. That cut is the difference between a picture that settles
+  // and one that stops, and it is the one thing about this layout that can be compared to a d3 graph
+  // without knowing the other side's forces.
+  alphaDecay: 0.978,
+  alphaMin: 0.001,
+  maxFrames: 360,
 };
 
 /** The widest the starting ring may get. Measured, not guessed: a seed ring of 1,200px does not settle at

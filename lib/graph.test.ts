@@ -75,9 +75,9 @@ describe("one frame of the simulation", () => {
     // dx = -50 and d² carries the 0.01 the code adds so a stack of nodes cannot divide by zero, so the
     // left node is pushed left by 50 × 1800 / 2500.01^1.5 = 0.719996, the same number the old inline
     // loop produced.
-    // The layout is at full heat on the first frame (alpha 0.96 of it), so the force is that fraction of
-    // the raw one. Cooling is what makes a large graph stop instead of oscillating.
-    expect(model.nodes[0].vx).toBeCloseTo((-50 * 1800) / 2500.01 ** 1.5 * 0.96, 9);
+    // The first frame runs at one decay's worth of heat, so the force is that fraction of the raw one.
+    // Cooling is what makes a large graph stop instead of oscillating.
+    expect(model.nodes[0].vx).toBeCloseTo((-50 * 1800) / 2500.01 ** 1.5 * GRAPH_DEFAULTS.alphaDecay, 9);
     expect(model.nodes[0].vx).toBeCloseTo(-model.nodes[1].vx, 9);
   });
 
