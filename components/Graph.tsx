@@ -200,7 +200,27 @@ export default function Graph({
       return colours;
     };
 
+    // Idle drift: the layout has settled, but the picture should breathe instead of freezing. It is a
+    // draw-time offset of a pixel or two, never a simulation step: no node moves in the model, so a drag
+    // still picks up exactly what the finger is on, and anything that really moves the layout stops it.
+    // 20 fps, because this is decoration: at 60 the same picture costs three times the frames.
+    // The offset is read off the clock inside draw() rather than stored by a ticker, so anything that
+    // draws - a tick, a resize, a rebuild because a parent re-rendered - draws the same position for the
+    // same instant. Storing it meant every rebuild cleared it and the next tick put it back, which on the
+    // live build was a 4px sawtooth at rest, measured as 29 of 70 frames jumping more than a pixel.
+    const DRIFT_AMPLITUDE = 1.6; // graph units, so roughly a pixel and a half at 100%
+    const DRIFT_PERIOD_MS = 6400;
+    const DRIFT_FPS = 20;
+    let drifting = false;
+
     function draw() {
+      if (drifting) {
+        const t = (performance.now() / DRIFT_PERIOD_MS) * Math.PI * 2;
+        for (let i = 0; i < nodes.length; i += 1) {
+          nodes[i].ox = Math.sin(t + i * 1.7) * DRIFT_AMPLITUDE;
+          nodes[i].oy = Math.cos(t * 0.83 + i * 1.7) * DRIFT_AMPLITUDE;
+        }
+      }
       const c = palette();
       const v = viewRef.current;
       // A node is drawn at its own position plus the idle drift's offset. Everything below goes through
@@ -327,17 +347,9 @@ export default function Graph({
       }
       raf = requestAnimationFrame(frame);
     };
-    // Idle drift: the layout has settled, but the picture should breathe instead of freezing. It is a
-    // draw-time offset of a pixel or two, never a simulation step: no node moves in the model, so a drag
-    // still picks up exactly what the finger is on, and anything that really moves the layout stops it.
-    // 20 fps, because this is decoration: at 60 the same picture costs three times the frames.
-    const DRIFT_AMPLITUDE = 1.6; // graph units, so roughly a pixel and a half at 100%
-    const DRIFT_PERIOD_MS = 6400;
-    const DRIFT_FPS = 20;
     const stillMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let driftRaf = 0;
     let driftLast = 0;
-    let drifting = false;
     const clearDrift = () => {
       for (const n of nodes) {
         n.ox = 0;
@@ -357,12 +369,6 @@ export default function Graph({
       // A hand on the picture wins: while dragging, panning or pinching, a node drifting under a finger
       // reads as the graph fighting back.
       if (document.hidden || drag || panning || pinch.size) return;
-      const t = (now / DRIFT_PERIOD_MS) * Math.PI * 2;
-      for (let i = 0; i < nodes.length; i += 1) {
-        const n = nodes[i];
-        n.ox = Math.sin(t + i * 1.7) * DRIFT_AMPLITUDE;
-        n.oy = Math.cos(t * 0.83 + i * 1.7) * DRIFT_AMPLITUDE;
-      }
       draw();
     };
     const startDrift = () => {
