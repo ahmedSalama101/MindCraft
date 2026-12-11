@@ -50,12 +50,28 @@ export function noteTags(n: Note): string[] {
   return tagsIn(n.content, frontmatterTags(n.content));
 }
 
+/** A note's tags, remembered for that note object.
+ *
+ *  Every tag surface asks this of every note: the tag counts, the row labels, the filter. `tagsIn` runs a
+ *  regular expression over the whole body, so on a four-hundred-note notebook the tag work was 43ms of a
+ *  single blocking task, paid again on every keystroke and every open, because the note list is rebuilt each
+ *  time and the memo runs over all of it. Notes are replaced rather than mutated, so the object is a sound
+ *  key: a note that changes is a new object and is read again, and one that did not is answered from here. */
+const tagCache = new WeakMap<Note, string[]>();
+export function noteTagsCached(n: Note): string[] {
+  const hit = tagCache.get(n);
+  if (hit) return hit;
+  const tags = noteTags(n);
+  tagCache.set(n, tags);
+  return tags;
+}
+
 export function tagCounts(notes: Note[]): { tag: string; count: number }[] {
   const c = new Map<string, number>();
-  for (const n of notes) for (const t of noteTags(n)) c.set(t, (c.get(t) ?? 0) + 1);
+  for (const n of notes) for (const t of noteTagsCached(n)) c.set(t, (c.get(t) ?? 0) + 1);
   // Most-used first, and names compared the way a person reads them: `tag2` before `tag10`, and the same
   // order the tag-filtered list uses, so the row and the list cannot disagree.
   return [...c.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || naturalCompare(a.tag, b.tag));
 }
 
-export const hasTag = (n: Note, tag: string) => noteTags(n).includes(tag.trim().toLowerCase().replace(/^#/, ""));
+export const hasTag = (n: Note, tag: string) => noteTagsCached(n).includes(tag.trim().toLowerCase().replace(/^#/, ""));
