@@ -57,7 +57,7 @@ CI proves the migration path in two directions: `alembic upgrade head --sql` mus
 
 ## 4. API endpoints
 
-49 route declarations across 11 routers (`rg -c "@router\.(get|post|put|patch|delete)" services/api/api/routers/*.py`): health 2, auth 6, tokens 3, workspaces 9, notes 7, tags 3, search 5, attachments 3, backup 2, audit 2, collections 7. They are described in `docs/API_REFERENCE.md`, whose "Planned surface" section correctly separates the routes that do not exist (note history, AI, memory, graph, jobs) from those that do.
+50 route declarations across 11 routers, counted by parsing the decorators rather than by grep (a grep for `@router.` misses the root health alias, which is declared on `root_router`): health 3, auth 6, tokens 3, workspaces 9, notes 7, tags 3, search 5, attachments 3, backup 2, audit 2, collections 7. 49 sit under `/api/v1` and one is the root `/health` alias. They are described in `docs/API_REFERENCE.md`, whose "Planned surface" section correctly separates the routes that do not exist (note history, AI, memory, graph, jobs) from those that do.
 
 ## 5. AI functionality
 
