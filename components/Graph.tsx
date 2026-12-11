@@ -23,7 +23,14 @@ import { bowOf, controlWithBow, distanceToCurve } from "@/lib/graph-curve";
 import { d3OptionsFrom, stepD3 } from "@/lib/graph-d3";
 
 /** A node's radius: the bigger a note's degree, the bigger its dot. */
-const nodeRadius = (deg: number) => 6 + Math.min(8, deg * 1.5);
+/** How big a dot is, and this is the number his recording set.
+ *
+ *  Ours were 6px at the smallest and 14px at the biggest: at a few hundred notes that is a picture of
+ *  overlapping discs with the links hidden underneath them. Obsidian's graph draws leaves as dots barely two
+ *  pixels across and lets the hubs be the only things with size, which is what makes a dense cluster read as
+ *  texture and a hub read as a hub. Degree still decides the size, but on a square root and from a much
+ *  smaller floor, so a leaf stays a speck and a ten-link hub is still visibly a hub. */
+const nodeRadius = (deg: number) => 1.7 + Math.min(5.2, Math.sqrt(deg) * 1.35);
 /** A bookmark's half-width. Slightly under the radius so the square reads as the same weight as the dot. */
 const squareHalf = (deg: number) => nodeRadius(deg) * 0.9;
 
@@ -289,11 +296,16 @@ export default function Graph({
       ctx.translate(W / 2 + v.panX, H / 2 + v.panY);
       ctx.scale(v.zoom, v.zoom);
       const active = activeRef.current;
+      // The links are texture, not lines. At full strength a few hundred of them is a grey mesh that hides
+      // the dots; at a third they suggest the structure and leave the nodes to carry it, which is how the
+      // reference reads. The arrows keep their own strength: an arrow is information, a link is not.
       ctx.strokeStyle = c.edge;
       ctx.lineWidth = 1 / v.zoom;
+      ctx.globalAlpha = 0.34;
       ctx.beginPath();
       for (const [a, b] of edges) { ctx.moveTo(px(a), py(a)); ctx.lineTo(px(b), py(b)); }
       ctx.stroke();
+      ctx.globalAlpha = 1;
       if (showArrows) {
         // One path for every arrowhead: a graph with a thousand links costs one fill, not a thousand.
         ctx.fillStyle = c.edge;
@@ -399,7 +411,7 @@ export default function Graph({
         if (!labelled.has(n.id) && n.id !== active) continue;
         const r = nodeRadius(n.deg);
         const text = n.title.length > 22 ? n.title.slice(0, 21) + "…" : n.title;
-        const ty = py(n) + r + 13 / v.zoom;
+        const ty = py(n) + r + 11 / v.zoom;
         ctx.strokeText(text, px(n), ty);
         ctx.fillText(text, px(n), ty);
       }
