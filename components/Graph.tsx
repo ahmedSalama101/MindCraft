@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Note } from "@/lib/notes";
 import { isBookmark } from "@/lib/favourites";
-import { noteColor } from "@/lib/note-colour";
+import { type ColourGroup, noteColor } from "@/lib/note-colour";
 import {
   GRAPH_DEFAULTS,
   type GraphNode,
@@ -65,6 +65,7 @@ export default function Graph({
   onOpen,
   depth = 0,
   folderHues,
+  colourGroups,
   hiddenEdges,
   onHiddenEdge,
   options,
@@ -78,6 +79,9 @@ export default function Graph({
    *  `folderColor`, so changing a folder's colour changes its nodes at the same moment it changes its
    *  dot. A note with no folder keeps the graph's own colouring (leaf, hub, open). */
   folderHues?: Record<string, number>;
+  /** Colour groups from the graph's settings, in order. The first one that matches a note decides its colour;
+   *  a colour the note carries itself still wins. */
+  colourGroups?: readonly ColourGroup[];
   onOpen: (id: string) => void;
   depth?: number;
   /** The links meaning implies and the text never wrote, as pairs of note ids. Empty when the feature is off,
@@ -355,7 +359,7 @@ export default function Graph({
         const note = noteOf.get(n.id);
         // One reader for the colour (lib/note-colour.ts): the note's own, else its folder's, else the
         // graph's own shading. The dot on the row and the tab on the open note ask the same function.
-        const colour = (note ? noteColor(note, folderHues) : null) ?? (n.deg ? c.node : c.leaf);
+        const colour = (note ? noteColor(note, folderHues, colourGroups) : null) ?? (n.deg ? c.node : c.leaf);
         const into = note && isBookmark(note) ? squares : groups;
         const bucket = into.get(colour);
         if (bucket) bucket.push(n); else into.set(colour, [n]);
@@ -633,7 +637,7 @@ export default function Graph({
       canvas.removeEventListener("pointercancel", onUp);
       canvas.removeEventListener("wheel", onWheel);
     };
-  }, [model, labelled, full, applyView, notes, folderHues, hiddenEdges, options, arrows, labelZoom]);
+  }, [model, labelled, full, applyView, notes, folderHues, colourGroups, hiddenEdges, options, arrows, labelZoom]);
 
   useEffect(() => {
     pausedRef.current = paused;

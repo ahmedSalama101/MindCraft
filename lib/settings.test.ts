@@ -371,3 +371,34 @@ describe("the layout switch", () => {
     expect(odd.problems.some((p) => p.field === "graph.solver")).toBe(true);
   });
 });
+
+describe("colour groups in the settings", () => {
+  it("are empty on a record that never had them", () => {
+    const { settings, problems } = validateSettings({ schemaVersion: 7 });
+    expect(settings.graph.groups).toEqual([]);
+    expect(settings.schemaVersion).toBe(SETTINGS_SCHEMA_VERSION);
+    expect(problems).toEqual([]);
+  });
+
+  it("keep their order, drop a rule with nothing to match, and clamp a hue", () => {
+    const { settings, problems } = validateSettings({
+      graph: {
+        groups: [
+          { kind: "tag", value: "#work", hue: 40 },
+          { kind: "folder", value: "Projects", hue: 180 },
+          { kind: "tag", value: "   ", hue: 10 },
+          { kind: "colour", value: "x", hue: 10 },
+          { kind: "folder", value: "Archive", hue: 900 },
+        ],
+      },
+    });
+    expect(settings.graph.groups).toEqual([
+      { kind: "tag", value: "work", hue: 40 },
+      { kind: "folder", value: "Projects", hue: 180 },
+      { kind: "folder", value: "Archive", hue: 359 },
+    ]);
+    const said = problems.filter((p) => p.field.startsWith("graph.groups")).map((p) => p.field);
+    expect(said).toContain("graph.groups.2");
+    expect(said).toContain("graph.groups.3");
+  });
+});

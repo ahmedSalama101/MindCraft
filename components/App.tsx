@@ -2382,6 +2382,84 @@ export default function App() {
                 </label>
                 <p className="text-xs text-dim">Labels stop being drawn when the picture is zoomed out past that percentage, once the graph is large enough to be a hairball. The forces take effect the next time the layout moves: tap Fit or drag a note. The layout choice is the same: switch it, then tap Fit to watch the other one build the picture.</p>
                   </div>
+                  {/* Colour groups: a rule list, tried in order, first match wins. A colour set on a note by
+                      hand still beats every rule, so a group can never overwrite a decision he made himself. */}
+                  <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
+                    <span className="text-xs uppercase tracking-wide text-dim">Colour groups</span>
+                    {prefs.graph.groups.length === 0 && (
+                      <p className="text-xs text-dim">A rule colours the notes that match it: a tag, or a folder and everything under it. Tried top to bottom, and a colour you set on a note yourself always wins.</p>
+                    )}
+                    {prefs.graph.groups.map((group, i) => (
+                      <div key={i} className="flex items-center gap-[var(--gap-2)]">
+                        <select
+                          value={group.kind}
+                          onChange={(e) => {
+                            const next = prefs.graph.groups.map((g, j) => (j === i ? { ...g, kind: e.target.value as "tag" | "folder" } : g));
+                            const nextGraph = { ...prefs.graph, groups: next };
+                            setGraph(nextGraph);
+                            void commitGraph(nextGraph);
+                          }}
+                          aria-label={`Rule ${i + 1} matches a`}
+                          className="h-[var(--ctl-2)] shrink-0 rounded-lg border border-line bg-panel px-[var(--gap-2)]"
+                        >
+                          <option value="tag">Tag</option>
+                          <option value="folder">Folder</option>
+                        </select>
+                        <input
+                          value={group.value}
+                          onChange={(e) => {
+                            const next = prefs.graph.groups.map((g, j) => (j === i ? { ...g, value: e.target.value } : g));
+                            setGraph({ ...prefs.graph, groups: next });
+                          }}
+                          onBlur={(e) => {
+                            const next = prefs.graph.groups.map((g, j) => (j === i ? { ...g, value: e.target.value } : g));
+                            void commitGraph({ ...prefs.graph, groups: next });
+                          }}
+                          placeholder={group.kind === "tag" ? "work" : "Projects"}
+                          aria-label={`Rule ${i + 1} value`}
+                          dir="auto"
+                          className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-2)] outline-none"
+                        />
+                        <input
+                          type="range"
+                          min={0}
+                          max={359}
+                          value={group.hue}
+                          onChange={(e) => {
+                            const next = prefs.graph.groups.map((g, j) => (j === i ? { ...g, hue: Number(e.target.value) } : g));
+                            setGraph({ ...prefs.graph, groups: next });
+                          }}
+                          onPointerUp={(e) => {
+                            const next = prefs.graph.groups.map((g, j) => (j === i ? { ...g, hue: Number((e.target as HTMLInputElement).value) } : g));
+                            void commitGraph({ ...prefs.graph, groups: next });
+                          }}
+                          aria-label={`Rule ${i + 1} colour`}
+                          className="w-16 shrink-0"
+                        />
+                        <span className="h-4 w-4 shrink-0 rounded-full" style={{ background: `hsl(${group.hue} 62% 52%)` }} aria-hidden="true" />
+                        <button
+                          onClick={() => {
+                            const nextGraph = { ...prefs.graph, groups: prefs.graph.groups.filter((_, j) => j !== i) };
+                            setGraph(nextGraph);
+                            void commitGraph(nextGraph);
+                          }}
+                          aria-label={`Remove rule ${i + 1}`}
+                          className="shrink-0 rounded-lg border border-line px-[var(--gap-2)] py-1 text-dim"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      onClick={() => {
+                        const nextGraph = { ...prefs.graph, groups: [...prefs.graph.groups, { kind: "tag" as const, value: "", hue: 40 }] };
+                        setGraph(nextGraph);
+                      }}
+                      className="h-[var(--ctl-2)] rounded-lg border border-line px-[var(--gap-3)] text-dim"
+                    >
+                      Add a rule
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -2397,6 +2475,7 @@ export default function App() {
                 onOpen={openNote}
                 depth={gDepth}
                 folderHues={prefs.folderHues}
+                colourGroups={prefs.graph.groups}
                 hiddenEdges={hidden.pairs}
                 onHiddenEdge={(a, b) => setHiddenOpen(hidden.pairs.find((p) => pairKey(p.a, p.b) === pairKey(a, b)) ?? null)}
                 options={graphOptions}

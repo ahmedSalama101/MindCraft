@@ -2,6 +2,7 @@ import { type Note } from "./notes";
 import { folderColor, resolveFolderHue } from "./folders";
 import { parseFrontmatter } from "./frontmatter";
 import { removeField, setField } from "./properties";
+import { noteTags } from "./tags";
 
 /** A note's colour, in one place.
  *
@@ -58,11 +59,49 @@ export function migrateWelcomeColour(notes: Note[]): Note[] {
   return changed ? out : notes;
 }
 
-/** The colour a note is drawn in: its own if it has one, its folder's otherwise, and null when it has
- *  neither (an unfiled note with no colour of its own), so a caller can fall back to its own palette. */
-export function noteColor(note: Note, folderHues: Record<string, number> | undefined): string | null {
+/** One colour group: a rule and the colour it gives.
+ *
+ *  The shape is the smallest one that answers both questions he asked - "tagged #work is amber" and "in this
+ *  folder is teal". One kind, one value, one hue. A rule list rather than a map, because order is the whole
+ *  point: the first rule that matches decides, so "everything in Projects is teal, except #urgent which is
+ *  red" is expressible by putting the narrower rule first.
+ *
+ *  It lives in the graph's settings, not in the notes: a group is a way of looking at the graph, and it must
+ *  never write a colour into a note's frontmatter. A colour he set on a note by hand still wins over every
+ *  rule, which is the same "his edit wins" rule the rest of the app follows. */
+export type ColourGroup = {
+  /** What the rule looks at. `tag` matches one of the note's tags, `folder` matches the note's folder and
+   *  anything under it. */
+  kind: "tag" | "folder";
+  /** The tag without its #, or the folder's name. Compared case-insensitively. */
+  value: string;
+  /** 0-359. */
+  hue: number;
+};
+
+/** Whether one group matches this note. */
+export function groupMatches(note: Note, group: ColourGroup): boolean {
+  const value = group.value.trim().toLowerCase().replace(/^#/, "");
+  if (!value) return false;
+  if (group.kind === "tag") return noteTags(note).some((t) => t.toLowerCase() === value);
+  const folder = note.folder.trim().toLowerCase();
+  return folder === value || folder.startsWith(`${value}/`);
+}
+
+/** The first group that matches, or null. Order is the rule. */
+export function groupHue(note: Note, groups: readonly ColourGroup[] | undefined): number | null {
+  if (!groups || groups.length === 0) return null;
+  for (const group of groups) if (groupMatches(note, group)) return group.hue;
+  return null;
+}
+
+/** The colour a note is drawn in: its own if it has one, then the first colour group that matches, then its
+ *  folder's, and null when none of those apply, so a caller can fall back to its own palette. */
+export function noteColor(note: Note, folderHues: Record<string, number> | undefined, groups?: readonly ColourGroup[]): string | null {
   const own = noteHue(note);
   if (own !== null) return `hsl(${own} 62% 52%)`;
+  const grouped = groupHue(note, groups);
+  if (grouped !== null) return `hsl(${grouped} 62% 52%)`;
   return note.folder ? folderColor(note.folder, folderHues) : null;
 }
 

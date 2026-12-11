@@ -24,7 +24,7 @@ export const SETTINGS_KEY = "prefs";
  *  Version 6 adds `graph`: the three layout numbers worth tuning by hand and two drawing choices. A version
  *  5 record reads as one that never changed them, which is exactly the graph it had.
  */
-export const SETTINGS_SCHEMA_VERSION = 7;
+export const SETTINGS_SCHEMA_VERSION = 8;
 /** The synchronous mirror the boot script reads. Only the paint-critical values go in it. */
 export const MIRROR_KEY = "mindcraft:prefs";
 
@@ -83,6 +83,10 @@ export type Settings = {
     /** The zoom percentage below which labels stop being drawn: at 45 a small graph labels everything and a
      *  large one only its hubs. */
     labelZoom: number;
+    /** Colour groups, in the order they are tried. The first match decides; a colour set on a note by hand
+     *  still wins over all of them. Empty by default, so a graph is coloured exactly as it was until someone
+     *  writes a rule. */
+    groups: { kind: "tag" | "folder"; value: string; hue: number }[];
     /** Which solver moves the layout. `ours` is the one the graph has always used; `d3` is d3-force's
      *  arithmetic in our pixels. Stored so the choice survives a reload, and it lives in settings for the same
      *  reason the forces do: settings travel in the backup. */
@@ -119,6 +123,7 @@ export const DEFAULT_SETTINGS: Settings = {
     forces: { repel: 1800, link: 90, centre: 0.004 },
     arrows: false,
     labelZoom: 45,
+    groups: [],
     solver: "ours",
   },
 };
@@ -267,6 +272,29 @@ export function validateSettings(raw: unknown): ValidatedSettings {
   const forcesRaw = isObject(graphRaw.forces) ? graphRaw.forces : {};
   if (graphRaw.forces !== undefined && !isObject(graphRaw.forces)) problems.push({ field: "graph.forces", message: "was not a set of forces, so the defaults are being used" });
 
+  // Colour groups. A rule this version cannot use is dropped and said out loud rather than guessed at, and the
+  // order is kept exactly as written, because the order is the rule.
+  const groupsRaw = graphRaw.groups;
+  const groups: { kind: "tag" | "folder"; value: string; hue: number }[] = [];
+  if (groupsRaw !== undefined && !Array.isArray(groupsRaw)) {
+    problems.push({ field: "graph.groups", message: "was not a list of colour groups, so the graph is coloured as it was" });
+  } else if (Array.isArray(groupsRaw)) {
+    groupsRaw.forEach((raw, i) => {
+      if (!isObject(raw)) {
+        problems.push({ field: `graph.groups.${i}`, message: "was not a colour group, so it was dropped" });
+        return;
+      }
+      const kind = raw.kind === "tag" || raw.kind === "folder" ? raw.kind : null;
+      const value = typeof raw.value === "string" ? raw.value.trim().replace(/^#/, "") : "";
+      if (!kind || !value) {
+        problems.push({ field: `graph.groups.${i}`, message: "had no tag or folder to match, so it was dropped" });
+        return;
+      }
+      const hue = number(raw.hue, `graph.groups.${i}.hue`, 0, 0, 359, problems);
+      groups.push({ kind, value, hue });
+    });
+  }
+
   // Which layout solver. A value this version does not know is repaired to the tuned one and said out loud,
   // rather than silently switching the picture to something else.
   const solverRaw = graphRaw.solver;
@@ -363,6 +391,7 @@ export function validateSettings(raw: unknown): ValidatedSettings {
         },
         arrows: boolean(graphRaw.arrows, "graph.arrows", defaults.graph.arrows, problems),
         labelZoom: number(graphRaw.labelZoom, "graph.labelZoom", defaults.graph.labelZoom, 20, 100, problems),
+        groups,
         solver,
       },
     },
