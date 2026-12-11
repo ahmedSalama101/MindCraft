@@ -2,4 +2,4 @@
 :HC["/",""]
 :HL["/MindCraft/_next/static/chunks/2offgl1y5m42y.css","style"]
 1:[["children",{"s":"__PAGE__","h":160}]]
-0:{"b":"aW6n9dl30YCHWORGwy0La","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"D2qOMlqlBqQ2xrf2FgcRT","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
