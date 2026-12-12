@@ -13,6 +13,7 @@
  *  Pure, so every rule here is a value a test can check without a DOM or a note.
  */
 import { parseFrontmatter, parseProperties, type Property } from "./frontmatter";
+import { cachedRegExp } from "./regex-cache";
 
 export type PropertyType = "text" | "list" | "number" | "checkbox" | "date" | "datetime" | "tags";
 
@@ -117,7 +118,7 @@ export function fieldsOf(content: string, remembered: Readonly<Record<string, Pr
 /** Whether the key's own line was an inline list or a block list of `- item` lines, which `Property.values`
  *  alone cannot say for a one-item list. */
 function isBlockList(lines: readonly string[], key: string): boolean {
-  const at = lines.findIndex((line) => new RegExp(`^${escapeRe(key)}:`).test(line));
+  const at = lines.findIndex((line) => cachedRegExp(`^${escapeRe(key)}:`).test(line));
   if (at < 0) return false;
   const own = lines[at].slice(key.length + 1).trim();
   if (own.startsWith("[") && own.endsWith("]")) return true;
@@ -168,7 +169,8 @@ export function propertyLines(field: Field): string[] {
 /** Where a key's lines are in a block's lines: its own line and any list items or continuation lines under
  *  it. `null` when the key is not there. */
 function spanOf(lines: readonly string[], key: string): { from: number; to: number } | null {
-  const re = new RegExp(`^${escapeRe(key)}:[ \t]*(.*)$`);
+  // One pattern per key, asked for on every render of the note's properties.
+  const re = cachedRegExp(`^${escapeRe(key)}:[ \t]*(.*)$`);
   const from = lines.findIndex((line) => re.test(line));
   if (from < 0) return null;
   const own = re.exec(lines[from])?.[1] ?? "";

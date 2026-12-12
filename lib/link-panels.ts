@@ -1,6 +1,7 @@
 import { maskNonProse, norm } from "./links";
 import { preparedLibrary, preparedNote } from "./link-cache";
 import { findByTitle, type Note } from "./notes";
+import { cachedRegExp } from "./regex-cache";
 
 /** One link the note makes, and the note it lands on if there is one. A target with no note is not an
  *  error: it is a note the person has not written yet, and the panel says so instead of hiding it. */
@@ -68,5 +69,6 @@ function mentionPattern(title: string): RegExp {
   const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
   const before = /^[a-z0-9]/i.test(title) ? "(?<![a-z0-9])" : "";
   const after = /[a-z0-9]$/i.test(title) ? "(?![a-z0-9])" : "";
-  return new RegExp(`${before}${escaped}${after}`, "i");
+  // Built from a note's title, which changes rarely and is asked for on every keystroke.
+  return cachedRegExp(`${before}${escaped}${after}`, "i");
 }
