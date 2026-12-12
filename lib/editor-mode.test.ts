@@ -32,6 +32,13 @@ if (typeof window.matchMedia !== "function") {
 const note = (title: string, content: string): Note => ({ id: uid(), title, content, folder: "", created: 1, updated: 1 } as Note);
 const click = async (el: Element) => { await act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }); };
 const settle = async (ms = 30) => { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); };
+/** The writing surface is mounted two animation frames after the note's text paints - that deferral is what
+ *  took opening a note from a second to a quarter of it - so a test that expects to be writing waits for the
+ *  surface instead of for a number of milliseconds. Read mode never mounts one, so it waits out the same
+ *  short budget and then checks. */
+const settleSurface = async () => {
+  for (let i = 0; i < 60 && !container.querySelector(".cm-editor"); i++) await settle(10);
+};
 
 /** Which surface the editor is showing. There is one editor now - CodeMirror, which draws the note in its
  *  own contenteditable - and the reading surface, which is the rendered article with no editor in it at all.
@@ -111,6 +118,7 @@ describe("the mode a note opens on", () => {
     await writeDoc(WORKSPACE_KEY, { notes: [note("One", "hello")], folders: [] });
     await mountApp();
     await openNote("One");
+    await settleSurface();
     expect(surface(container)).toBe("live");
   });
 
@@ -119,6 +127,7 @@ describe("the mode a note opens on", () => {
     await putSettings({ schemaVersion: 3, rev: 1, editor: { mode: "edit" } });
     await mountApp();
     await openNote("One");
+    await settleSurface();
     expect(surface(container), "the stored edit is read as live").toBe("live");
     expect(await storedMode()).toMatchObject({ schemaVersion: SETTINGS_SCHEMA_VERSION, editor: { mode: "live" } });
   });
@@ -133,6 +142,7 @@ describe("the mode a note opens on", () => {
       await putSettings({ schemaVersion: 3, rev: 1, editor: { mode } });
       await mountApp();
       await openNote("One");
+    await settleSurface();
       expect(surface(container), `a stored ${mode} is what the note opens on`).toBe(mode === "read" ? "read" : "live");
       expect((await storedMode()).editor?.mode).toBe(mode);
       await unmount();
@@ -175,6 +185,7 @@ describe("a stored mode that arrives after the editor is mounted", () => {
     document.body.appendChild(container);
     await act(async () => { root = createRoot(container); root.render(createElement(Editor, { ...props(n), mode: "live" })); });
     await settle(20);
+    await settleSurface();
     expect(surface(container)).toBe("live");
     await act(async () => { root!.render(createElement(Editor, { ...props(n), mode: "read" })); });
     await settle(20);
@@ -204,6 +215,7 @@ describe("the mode a new note opens on", () => {
     await openNote("One");
     await newNote();
     expect(openText(container), "the note that just opened is the new one").toContain("Untitled");
+    await settleSurface();
     expect(surface(container)).toBe("live");
   });
 
@@ -214,6 +226,7 @@ describe("the mode a new note opens on", () => {
     await openNote("One");
     await newNote();
     expect(openText(container), "the note that just opened is the new one").toContain("Untitled");
+    await settleSurface();
     expect(surface(container), "the stored edit is the old build's default, not a Source pick").toBe("live");
     expect((await storedMode()).editor?.mode, "and it is live on disk from now on").toBe("live");
   });
