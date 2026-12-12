@@ -656,8 +656,13 @@ export default function Graph({
       ctx.lineWidth = 1;
     }
 
+    /** How often a settling layout is drawn. Eight frames in ten are skipped: the settle is a picture moving
+     *  towards its rest, and four a second reads as movement without paying for the frames nobody can see. */
+    const SETTLE_DRAW_MS = 250;
+    let lastSettleDraw = 0;
     const frame = () => {
       if (!alive) return;
+      const now = performance.now();
       // Paused: stop asking for frames. `running` goes false so lifting the pause starts the loop again
       // instead of finding it already running and doing nothing.
       if (pausedRef.current) {
@@ -674,7 +679,16 @@ export default function Graph({
         n.x = at.x; n.y = at.y; n.vx = 0; n.vy = 0;
       }
 { const w = window as unknown as Record<string, number>; w.__frameDraws = (w.__frameDraws ?? 0) + 1; }
-      draw();
+      // A settling layout is watched, not read: the picture is redrawn a few times a second while the heat is
+      // still moving it, and once at full quality when it comes to rest. Drawing every frame of a four-hundred
+      // note settle is what made the graph arrive frame by frame on a phone - the work is the same whether
+      // anyone is looking, and a hand on the picture is not looking at the layout, it is panning it.
+      const settledNow = (model.alpha ?? 0) <= o.alphaMin || drawn >= o.maxFrames;
+      const interacting = panning || pinch.size > 0 || !!drag;
+      if (!interacting && (settledNow || now - lastSettleDraw >= SETTLE_DRAW_MS)) {
+        lastSettleDraw = now;
+        draw();
+      }
       drawn++;
       // The heat decides when the picture has settled, the way d3-force decides it: alpha fades by a fixed
       // decay and the loop ends when it reaches the floor. The old rule was an average-speed threshold held
