@@ -1,6 +1,26 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
+/** Whether an element's own text runs right-to-left, read off the rendered line: the first character sits to
+ *  the right of the last one. It cannot be read from the computed style, because a block that resolves its own
+ *  direction (`unicode-bidi: plaintext`) keeps the container's `direction` value and reorders the line instead -
+ *  the text is right and the property says nothing about it. */
+export async function runsRightToLeft(locator: Locator): Promise<boolean> {
+  return locator.evaluate((el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const text = walker.nextNode() as Text | null;
+    if (!text || text.length < 2) return false;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 1);
+    const first = range.getBoundingClientRect();
+    range.setStart(text, text.length - 1);
+    range.setEnd(text, text.length);
+    const last = range.getBoundingClientRect();
+    return first.left > last.left;
+  });
+}
+
 /** A note exactly as the app stores it. `deletedAt` only exists on builds that have a trash. */
 export type StoredNote = {
   id: string;

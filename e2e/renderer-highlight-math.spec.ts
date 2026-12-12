@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { goToSection, newNote, openApp, openNote, seedNote, uniqueTitle, setMode } from "./helpers";
+import { goToSection, newNote, openApp, openNote, runsRightToLeft, seedNote, setMode, uniqueTitle } from "./helpers";
 
 /** Code highlighting and formulas, in the real built app, in both themes.
  *
@@ -104,7 +104,10 @@ test.describe("renderer: code highlighting and math", () => {
 
     const paragraph = page.locator(".prose-md p").first();
     await expect(paragraph.locator(".math")).toHaveCount(1);
-    expect(await paragraph.evaluate((el) => getComputedStyle(el).direction)).toBe("rtl");
+    // Read off the line itself: an Arabic paragraph runs from the right, and that is a fact about where the
+    // glyphs landed rather than about a property. Each block resolves its own direction now, so the computed
+    // `direction` on the paragraph is still the container's.
+    expect(await runsRightToLeft(paragraph), "the Arabic paragraph runs right to left").toBe(true);
     const math = paragraph.locator(".math");
     expect(await math.evaluate((el) => getComputedStyle(el).direction)).toBe("ltr");
     expect(await math.evaluate((el) => getComputedStyle(el).unicodeBidi)).toBe("isolate");

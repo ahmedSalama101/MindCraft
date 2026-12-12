@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newNote, openApp, openNote, readWorkspace, setMode, uniqueTitle, waitForWorkspace, bodyField, expectBodyText } from "./helpers";
+import { bodyField, expectBodyText, newNote, openApp, openNote, readWorkspace, runsRightToLeft, setMode, uniqueTitle, waitForWorkspace } from "./helpers";
 
 /**
  * Transclusion in read mode: `![[Target]]` draws the target's body inside the note that embeds it, under
@@ -114,7 +114,11 @@ test("an embed inside a fenced code block is text, not an embed", async ({ page 
  * gets both of those wrong.
  */
 const direction = (page: import("@playwright/test").Page, selector: string) =>
-  page.locator(selector).first().evaluate((el) => getComputedStyle(el).direction);
+  // The *resolved* direction, which is what a person reads: `getComputedStyle().direction` returns the CSS
+  // property, and a block that resolves its own direction from its own first strong character
+  // (`unicode-bidi: plaintext`) still reports the container's value there. `:dir()` is the one that answers
+  // "which way does this text run".
+  page.locator(selector).first().evaluate((el) => (el.matches(":dir(rtl)") ? "rtl" : "ltr"));
 
 test("an embed of an Arabic note reads right-to-left inside an English note", async ({ page }) => {
   await openApp(page);
@@ -124,7 +128,7 @@ test("an embed of an Arabic note reads right-to-left inside an English note", as
   await newNote(page, host, `An English paragraph in the host note.\n\n![[${arabic}]]\n`);
 
   await readMode(page);
-  expect(await direction(page, ".prose-md"), "the host is English").toBe("ltr");
+  expect(await runsRightToLeft(page.locator(".prose-md > p").first()), "the host is English").toBe(false);
   expect(await direction(page, ".embed"), "the box follows the embedded note").toBe("rtl");
   expect(await direction(page, ".embed-caption")).toBe("rtl");
   expect(await direction(page, ".embed-body")).toBe("rtl");
@@ -139,7 +143,9 @@ test("an embed of an English note reads left-to-right inside an Arabic note", as
   await newNote(page, host, `هذا نص عربي في الملاحظة المضيفة.\n\n![[${english}]]\n`);
 
   await readMode(page);
-  expect(await direction(page, ".prose-md"), "the host is Arabic").toBe("rtl");
+  // The host's own paragraph, read off the line: each block resolves its own direction now, so the container
+  // is not the thing that is Arabic - the paragraph in it is, and it shows in where the glyphs landed.
+  expect(await runsRightToLeft(page.locator(".prose-md > p").first()), "the host is Arabic").toBe(true);
   expect(await direction(page, ".embed")).toBe("ltr");
   expect(await direction(page, ".embed-caption")).toBe("ltr");
   expect(await direction(page, ".embed-body p")).toBe("ltr");
