@@ -70,6 +70,15 @@ const clickMode = async (root: HTMLElement, name: "Read" | "Edit") => {
   if (!button) throw new Error(`no ${name} control in the note's bar`);
   await act(async () => { button.click(); });
 };
+/** The note's own bar arrives with the editor, which is mounted two frames after the note's text paints
+ *  (EditorWhenReady, and that deferral is what took opening a note from a second to a quarter of it). So the
+ *  test waits for the control it is about to use instead of assuming the bar is there on the same tick. */
+const waitForMode = async (root: HTMLElement) => {
+  await act(async () => {
+    const modeButton = () => buttons(root).some((b) => ["Read", "Edit"].includes((b.textContent ?? "").trim()));
+    for (let i = 0; i < 100 && !modeButton(); i++) await new Promise((r) => setTimeout(r, 10));
+  });
+};
 /** Types into a controlled input the way React hears it: the native setter, then an input event. */
 const typeInto = async (el: HTMLInputElement, text: string) => {
   await act(async () => {
@@ -165,15 +174,18 @@ describe("creating a note at the root", () => {
     await mount();
     await click(buttonWith(container, "Alpha"));
     // Reading is one of three surfaces now, picked from the note's own bar, so the test picks it the way a
-    // person does.
+    // person does - once the bar is on screen.
+    await waitForMode(container);
     await clickMode(container, "Read");
     const link = container.querySelector<HTMLElement>("[data-wiki]");
     expect(link, "the note should render its wiki link in Read").not.toBeNull();
     await click(link as HTMLElement);
     expect(noteRows(container)).toContain("Ghost note");
     // The mode is stored now, so it outlives this test: leaving the app in Preview would open the next test's
-    // note rendered, with no textarea to type into.
-    await clickMode(container, "Edit");
+    // note rendered, with no textarea to type into. The note the link opened has its own bar, one deferral
+    // later, and it may already be in Edit - the control only says "Edit" when the note is being read.
+    await waitForMode(container);
+    if (buttons(container).some((b) => (b.textContent ?? "").trim() === "Edit")) await clickMode(container, "Edit");
   });
 
   it("makes a real note from a template", async () => {
