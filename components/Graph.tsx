@@ -27,6 +27,7 @@ import {
 import { bowOf, controlWithBow, distanceToCurve } from "@/lib/graph-curve";
 import { readableOn } from "@/lib/palette";
 import { d3OptionsFrom, stepD3 } from "@/lib/graph-d3";
+import { type FeelToken, feelGestureEnd, feelGestureStart } from "@/lib/feel";
 
 /** A node's radius: the bigger a note's degree, the bigger its dot. */
 /** How big a dot is. 6px at the smallest and 14px at the biggest, by degree - the sizing he already had.
@@ -178,6 +179,7 @@ export default function Graph({
   // The selection is a repaint, not a rebuild: the layout stays where it is and only the colours and the
   // labels change.
   useEffect(() => {
+{ const w = window as unknown as Record<string, number>; w.__activeDraws = (w.__activeDraws ?? 0) + 1; }
     activeRef.current = activeId;
     repaint.current?.();
   }, [activeId]);
@@ -211,6 +213,55 @@ export default function Graph({
     // pixels per CSS pixel is what a phone screen resolves at arm's length; the third buys softness nobody can
     // see and costs every frame.
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    /** How much of that resolution a frame is drawn at. A drag or a zoom draws the whole scene every frame and
+     *  the scene is what a frame costs, so while a finger is moving or a wheel is turning the frame is drawn at
+     *  half resolution - the picture is a little soft for as long as the gesture lasts, and the moment it ends
+     *  the full one is drawn. It is what a map does, and it is one number here plus one call to resize. */
+    let quality = 1;
+    /** The pan the bitmap on screen was painted at. A pan does not change the picture, only where it sits, so
+     *  while the finger moves the painted frame is moved by the compositor and the difference is kept here for
+     *  the one redraw that happens when the finger lifts. */
+    let drawnPan = { x: 0, y: 0 };
+    // What a gesture costs the phone that felt it. Only with `?debug=1`: the counters are two increments and a
+    // frame request, but an instrument nobody asked for is still work on every gesture.
+    const debugOn = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("debug");
+    let gTok: FeelToken | null = null;
+    let gFrames = 0;
+    let gRaf = 0;
+    const gestureStart = (label: string) => {
+      if (!debugOn()) return;
+      gestureStop();
+      gTok = feelGestureStart(label);
+      gFrames = 0;
+      const tick = () => {
+        if (!gTok) return;
+        gFrames++;
+        gRaf = requestAnimationFrame(tick);
+      };
+      gRaf = requestAnimationFrame(tick);
+    };
+    const gestureStop = () => {
+      if (!gTok) return;
+      if (gRaf) cancelAnimationFrame(gRaf);
+      gRaf = 0;
+      const tok = gTok;
+      gTok = null;
+      feelGestureEnd(tok, { frames: gFrames, notes: nodes.length, px: `${canvas.width}x${canvas.height}` });
+    };
+    let settleTimer = 0;
+    const setQuality = (q: number) => {
+      if (q === quality) return;
+      quality = q;
+      resize();
+    };
+    /** A gesture is over when nothing has moved for this long: a pause inside a slow drag must not sharpen and
+     *  soften the picture under the finger. */
+    const GESTURE_END_MS = 140;
+    const gestureMoving = () => {
+      setQuality(0.5);
+      clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => setQuality(1), GESTURE_END_MS) as unknown as number;
+    };
     let W = 0, H = 0, raf = 0, alive = true, running = false, drawn = 0;
     const { nodes, edges } = model;
     // The hidden links as curves. The bow is decided once per layout against every other node - that is the
@@ -230,7 +281,8 @@ export default function Graph({
     const resize = () => {
       const r = canvas.getBoundingClientRect();
       W = r.width; H = r.height;
-      canvas.width = W * dpr; canvas.height = H * dpr;
+      canvas.width = Math.max(1, Math.round(W * dpr * quality));
+      canvas.height = Math.max(1, Math.round(H * dpr * quality));
       // A Fit asked for before the canvas had a size is taken now that it has one.
       if (fitWantedRef.current && W && H) { fitWantedRef.current = false; applyView(fitTo()); }
       draw();
@@ -396,7 +448,14 @@ export default function Graph({
       // these two, so the dots, the squares, the ring and the labels move together.
       const px = (n: GraphNode) => n.x + (n.ox ?? 0);
       const py = (n: GraphNode) => n.y + (n.oy ?? 0);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      { const w = window as unknown as Record<string, unknown>;
+        w.__draws = ((w.__draws as number) ?? 0) + 1;
+        const st = (w.__drawStacks as string[]) ?? (w.__drawStacks = []);
+        if (w.__tracing && st.length < 30) st.push(new Error().stack ?? ""); }
+      // Whatever shift the compositor was applying is now baked into this frame.
+      if (canvas.style.transform) canvas.style.transform = "";
+      drawnPan = { x: viewRef.current.panX, y: viewRef.current.panY };
+      ctx.setTransform(dpr * quality, 0, 0, dpr * quality, 0, 0);
       ctx.clearRect(0, 0, W, H);
       ctx.translate(W / 2 + v.panX, H / 2 + v.panY);
       ctx.scale(v.zoom, v.zoom);
@@ -554,7 +613,7 @@ export default function Graph({
         ctx.strokeText(text, px(n), labelY(n));
         ctx.fillText(text, px(n), labelY(n));
       };
-      if (v.zoom < labelBelow) {
+      if (v.zoom < labelBelow || quality < 1) {
         // Zoomed out, the names are gone: the picture is the shape, and a screen of small words over it is
         // noise. The one name that comes back is the node under his finger or his pointer - the note he is
         // asking about - and only that one, so touching a dot answers "which is this?" without turning every
@@ -614,6 +673,7 @@ export default function Graph({
         if (!n || n === drag) continue;
         n.x = at.x; n.y = at.y; n.vx = 0; n.vy = 0;
       }
+{ const w = window as unknown as Record<string, number>; w.__frameDraws = (w.__frameDraws ?? 0) + 1; }
       draw();
       drawn++;
       // The heat decides when the picture has settled, the way d3-force decides it: alpha fades by a fixed
@@ -670,6 +730,7 @@ export default function Graph({
         drifting = false;
         driftRaf = 0;
         clearDrift();
+{ const w = window as unknown as Record<string, number>; w.__upDraws = (w.__upDraws ?? 0) + 1; }
         draw();
         return;
       }
@@ -688,6 +749,7 @@ export default function Graph({
       // A hand on the picture wins: while dragging, panning or pinching, a node drifting under a finger
       // reads as the graph fighting back.
       if (document.hidden || drag || panning || pinch.size) return;
+{ const w = window as unknown as Record<string, number>; w.__driftDraws = (w.__driftDraws ?? 0) + 1; }
       draw();
     };
     const startDrift = () => {
@@ -699,6 +761,7 @@ export default function Graph({
     };
     // The setting changed while the graph is open: the shape is read on every tick and every draw, so this
     // only has to paint the new one. It does not stop the drift - that was the bug, not the remedy.
+{ const w = window as unknown as Record<string, number>; w.__motionDraws = (w.__motionDraws ?? 0) + 1; }
     const onMotionChange = () => draw();
     stillMotion.addEventListener("change", onMotionChange);
 
@@ -738,6 +801,7 @@ export default function Graph({
         pinchSpan = Math.hypot(a.x - b.x, a.y - b.y);
         drag = null;
         panning = false;
+        gestureStart("graph zoom");
         return;
       }
       const p = centre(e);
@@ -753,12 +817,14 @@ export default function Graph({
         // A drag is something the person did, so the layout gets its heat back: the rest of the graph
         // makes room for the node being moved.
         reheat(model);
+        gestureStart("graph node drag");
         canvas.setPointerCapture(e.pointerId);
         start();
         draw();
       } else {
         // Nothing under the finger: drag the picture, not a node.
         panning = true;
+        gestureStart("graph pan");
         canvas.setPointerCapture(e.pointerId);
       }
     };
@@ -771,6 +837,7 @@ export default function Graph({
           const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
           touchedRef.current = true;
           fitWantedRef.current = false;
+      gestureMoving();
           applyView(zoomAt(viewRef.current, span / pinchSpan, mid));
           pinchSpan = span;
         }
@@ -781,17 +848,25 @@ export default function Graph({
         const v = viewRef.current;
         touchedRef.current = true;
         fitWantedRef.current = false;
-        // applyView repaints, so this is one scene per move, not two.
-        applyView({ ...v, panX: v.panX + (p.x - down.x), panY: v.panY + (p.y - down.y) });
+        const moved2 = { ...v, panX: v.panX + (p.x - down.x), panY: v.panY + (p.y - down.y) };
+        // A pan is the same picture in a different place, so nothing is drawn: the frame already on screen is
+        // moved by the compositor, which costs a transform and no rasterisation at all, and the scene is drawn
+        // once at full quality when the finger lifts. This is what a map does, and it is why a pan stays smooth
+        // however many notes are in the picture.
+        viewRef.current = clampRef.current ? clampRef.current(moved2) : moved2;
         down = p;
+        (window as unknown as Record<string, number>).__pans = ((window as unknown as Record<string, number>).__pans ?? 0) + 1;
+        canvas.style.transform = `translate3d(${viewRef.current.panX - drawnPan.x}px, ${viewRef.current.panY - drawnPan.y}px, 0)`;
         return;
       }
       if (!drag) {
         // Nothing is being held: this is a pointer moving over the picture, so the name follows the pointer.
         const under = hit(toWorld(p));
+{ const w = window as unknown as Record<string, number>; w.__hoverDraws = (w.__hoverDraws ?? 0) + 1; }
         if (under !== pointerNode) { pointerNode = under; draw(); }
         return;
       }
+      gestureMoving();
       if (Math.hypot(p.x - down.x, p.y - down.y) > 5) moved = true;
       const world = toWorld(p);
       drag.x = world.x;
@@ -803,10 +878,13 @@ export default function Graph({
     const onUp = (e: PointerEvent) => {
       pinch.delete(e.pointerId);
       if (pinch.size < 2) pinchSpan = 0;
+      gestureStop();
       if (panning) {
         panning = false;
         // A tap that landed on a hidden link and did not turn into a pan: that is the link's own press.
         if (!moved && edgeDown) hiddenEdgeRef.current?.(edgeDown.a.id, edgeDown.b.id);
+        // The gesture is over: one frame, at full quality, where the finger left the picture.
+        draw();
         return;
       }
       if (drag && !moved) openRef.current(drag.id);
@@ -831,6 +909,7 @@ export default function Graph({
       const at = { x: e.clientX - r.left - W / 2, y: e.clientY - r.top - H / 2 };
       touchedRef.current = true;
       fitWantedRef.current = false;
+      gestureMoving();
       applyView(zoomAt(viewRef.current, factor, at));
     };
     canvas.addEventListener("pointerdown", onDown);

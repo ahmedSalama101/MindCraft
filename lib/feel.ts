@@ -59,6 +59,31 @@ export function feelEnd(token: FeelToken) {
   }));
 }
 
+/** A gesture is not one action but a second of them, so it is measured over its whole length: the frames the
+ *  display actually got, and the main-thread time that was blocked while a finger was moving. A pan that keeps
+ *  the picture still should read as almost nothing blocked and a frame rate at the display's own rate, whatever
+ *  the notebook's size. */
+export function feelGestureStart(label: string): FeelToken {
+  watch();
+  return { label, t0: performance.now() };
+}
+
+export function feelGestureEnd(token: FeelToken, extra: { frames: number; notes: number; px: string }) {
+  const end = performance.now();
+  const ms = Math.round(end - token.t0);
+  const hit = longTasks.filter((t) => t.start + t.duration > token.t0 && t.start < end);
+  const blocked = Math.round(hit.reduce((sum, t) => sum + t.duration, 0));
+  const fps = ms > 0 ? Math.round((extra.frames * 1000) / ms) : 0;
+  records = [...records.slice(-7), {
+    label: `${token.label} · ${fps} frames/s · ${blocked}ms blocked · ${extra.notes} notes · ${extra.px}`,
+    ms,
+    longTasks: hit.length,
+    worst: Math.round(hit.reduce((w, t) => Math.max(w, t.duration), 0)),
+    at: Date.now(),
+  }];
+  for (const l of listeners) l();
+}
+
 /** Runs `fn` and records what it cost. Used only when the debug flag is on, so nothing is observed otherwise. */
 export function feel<T>(on: boolean, label: string, fn: () => T): T {
   if (!on) return fn();
