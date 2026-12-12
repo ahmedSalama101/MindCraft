@@ -211,6 +211,11 @@ export default function Graph({
     // with softness while every frame of a gesture was a full redraw; a pan now costs a composite and the settle
     // draws four times a second, so the pixels are affordable and the picture is sharp at every moment.
     const dpr = window.devicePixelRatio || 1;
+    /** How much of that resolution the frame being drawn is painted at. One, except for the first frame after a
+     *  resize: the whole scene at a phone's own resolution in one go is half a second of blocked main thread, and
+     *  that wait is what "opening the graph is slow" is made of. The opening frame is drawn at half resolution so
+     *  the picture is there at once, and the next animation frame draws the same scene sharp. */
+    let paintScale = 1;
     /** The pan the bitmap on screen was painted at. A pan does not change the picture, only where it sits, so
      *  while the finger moves the painted frame is moved by the compositor and the difference is kept here for
      *  the one redraw that happens when the finger lifts. */
@@ -260,8 +265,8 @@ export default function Graph({
     const resize = () => {
       const r = canvas.getBoundingClientRect();
       W = r.width; H = r.height;
-      canvas.width = Math.max(1, Math.round(W * dpr));
-      canvas.height = Math.max(1, Math.round(H * dpr));
+      canvas.width = Math.max(1, Math.round(W * dpr * paintScale));
+      canvas.height = Math.max(1, Math.round(H * dpr * paintScale));
       // A Fit asked for before the canvas had a size is taken now that it has one.
       if (fitWantedRef.current && W && H) { fitWantedRef.current = false; applyView(fitTo()); }
       draw();
@@ -289,6 +294,11 @@ export default function Graph({
       return null;
     };
     let panning = false;
+    /** Where the finger was, in screen pixels, for the whole of a pan. The canvas carries a CSS transform while
+     *  it is being dragged and its own rectangle moves with that transform, so a position measured against the
+     *  rectangle changes by the distance already panned on every move: the picture ends up chasing the finger at
+     *  half its speed in alternating steps, which is the shake he described. Screen pixels do not move. */
+    let downRaw = { x: 0, y: 0 };
     const pinch = new Map<number, { x: number; y: number }>();
     let pinchSpan = 0;
     const centre = (e: PointerEvent) => {
@@ -430,7 +440,7 @@ export default function Graph({
       // Whatever shift the compositor was applying is now baked into this frame.
       if (canvas.style.transform) canvas.style.transform = "";
       drawnPan = { x: viewRef.current.panX, y: viewRef.current.panY };
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(dpr * paintScale, 0, 0, dpr * paintScale, 0, 0);
       ctx.clearRect(0, 0, W, H);
       ctx.translate(W / 2 + v.panX, H / 2 + v.panY);
       ctx.scale(v.zoom, v.zoom);
@@ -815,6 +825,7 @@ export default function Graph({
       } else {
         // Nothing under the finger: drag the picture, not a node.
         panning = true;
+        downRaw = { x: e.clientX, y: e.clientY };
         gestureStart("graph pan");
         canvas.setPointerCapture(e.pointerId);
       }
@@ -838,13 +849,14 @@ export default function Graph({
         const v = viewRef.current;
         touchedRef.current = true;
         fitWantedRef.current = false;
-        const moved2 = { ...v, panX: v.panX + (p.x - down.x), panY: v.panY + (p.y - down.y) };
+        const moved2 = { ...v, panX: v.panX + (e.clientX - downRaw.x), panY: v.panY + (e.clientY - downRaw.y) };
         // A pan is the same picture in a different place, so nothing is drawn: the frame already on screen is
         // moved by the compositor, which costs a transform and no rasterisation at all, and the scene is drawn
         // once at full quality when the finger lifts. This is what a map does, and it is why a pan stays smooth
         // however many notes are in the picture.
         viewRef.current = clampRef.current ? clampRef.current(moved2) : moved2;
         down = p;
+        downRaw = { x: e.clientX, y: e.clientY };
         canvas.style.transform = `translate3d(${viewRef.current.panX - drawnPan.x}px, ${viewRef.current.panY - drawnPan.y}px, 0)`;
         return;
       }
@@ -909,7 +921,15 @@ export default function Graph({
     canvas.addEventListener("wheel", onWheel, { passive: false });
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
+    // The picture is there at once and sharp a frame later: the opening frame is painted at half resolution,
+    // which is a quarter of the pixels, and the frame after it at the screen's own.
+    paintScale = 0.5;
     resize();
+    requestAnimationFrame(() => {
+      if (!alive) return;
+      paintScale = 1;
+      resize();
+    });
     // A layout that came back from the cache is settled: draw it and leave the simulation loop alone, and
     // let it breathe. The drift used to start only from the settle branch of that loop, so the first
     // visit to the graph moved and every visit after it was a still picture: 143 frames over seven
