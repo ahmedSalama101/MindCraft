@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import Editor from "./Editor";
-import EditorWhenReady from "./EditorWhenReady";
 import GraphWhenReady from "./GraphWhenReady";
 import HiddenLinkModal from "./HiddenLinkModal";
 import { HIDDEN_OFF_LINE, hiddenCalibration, hiddenLine, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
@@ -2841,7 +2840,7 @@ export default function App() {
         ) : tab === "settings" ? settingsPane : trashOpen ? (
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
-          <EditorWhenReady key={active.id} initialMode={openReadId === active.id ? "read" : "edit"} onOpenHeadingTitle={openTitleInRead} pendingHeading={pendingHeading} onHeadingDone={() => setPendingHeading(null)} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
+          <Editor key={active.id} initialMode={openReadId === active.id ? "read" : "edit"} onOpenHeadingTitle={openTitleInRead} pendingHeading={pendingHeading} onHeadingDone={() => setPendingHeading(null)} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
             onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}

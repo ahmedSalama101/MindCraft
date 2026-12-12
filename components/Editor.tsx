@@ -35,6 +35,7 @@ import { fieldsOf, readPropertyTypes, readPropertyTypesOnServer, removeField, se
 import type { Field, PropertyType } from "@/lib/properties";
 import PropertiesPanel, { type PanelTab } from "./PropertiesPanel";
 import CodeMirrorSurface, { type SurfaceHandle } from "./CodeMirrorSurface";
+import NotePreview from "./NotePreview";
 
 /** What the outline draws when the rows it holds were scanned from other text. One shared empty array, so the
  *  panel does not see a new prop identity on every render. */
@@ -340,6 +341,20 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   /** A caret the app asks the surface for: after an insert, a find that revealed a match, an attach that
    *  landed at the offset it was picked from. `seq` makes two requests for one place distinct. */
   const [cmRequest, setCmRequest] = useState<{ at: number; end: number; seq: number } | null>(null);
+  /** Whether the writing surface has been mounted yet.
+   *
+   *  CodeMirror is the expensive part of opening a note: one blocking task of 600 to 900ms on a phone-sized
+   *  viewport with the CPU throttled six times, the same at twenty notes as at four hundred, so it is the
+   *  editor and not the notebook. The note's text is painted by the read renderer first and the surface is
+   *  mounted two animation frames later - after that paint, not on a guessed timer. Everything else on this
+   *  screen, the note's bar and the island included, is rendered at once: deferring the whole editor left him
+   *  looking at a note with no controls on it for those frames. */
+  const [surfaceReady, setSurfaceReady] = useState(false);
+  useEffect(() => {
+    let second = 0;
+    const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => setSurfaceReady(true)); });
+    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
+  }, []);
   const cmSeq = useRef(0);
   const cmSelect = (at: number, end: number = at) => setCmRequest({ at, end, seq: ++cmSeq.current });
   const [menu, setMenu] = useState(false);
@@ -1516,6 +1531,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         // bold, italics, inline code, links and wikilinks drawn where they stand. The block editor below is
         // untouched and is still what every visitor without the flag gets.
         <>
+        {!surfaceReady ? (
+          <NotePreview note={note} notes={notes} />
+        ) : (
         <div
           className={`motion-in prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
           dir="auto"
@@ -1533,6 +1551,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             menu={linkOpen ? { activeDescendant: linkOptionId(linkCursor), controls: linkMenuId } : null}
           />
         </div>
+        )}
         {slashStrip}
         {linkStrip}
         {cmCaret.end > cmCaret.start && (

@@ -173,6 +173,9 @@ describe("creating a note at the root", () => {
     await writeDoc(WORKSPACE_KEY, { notes: [note("Alpha", { content: "# Alpha\n\nsee [[Ghost note]]\n" })], folders: [] });
     await mount();
     await click(buttonWith(container, "Alpha"));
+    // The note's bar is part of the first render, not something that arrives with the writing surface:
+    // opening a note used to leave the text on screen with no controls until CodeMirror had mounted.
+    expect(buttons(container).some((b) => (b.textContent ?? "").trim() === "Read"), "the bar is there with the text").toBe(true);
     // Reading is one of three surfaces now, picked from the note's own bar, so the test picks it the way a
     // person does - once the bar is on screen.
     await waitForMode(container);
