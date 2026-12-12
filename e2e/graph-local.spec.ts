@@ -51,20 +51,27 @@ test("the local graph shows the notes around the open one, and the zoom controls
   await setDepth(page, 2);
   await expect(page.getByText(/within 2 links$/)).toHaveText("3 notes within 2 links");
 
-  // Zoom is a real transform, and the percentage is what a person can read back.
+  // Zoom is a real transform, and the percentage is what a person can read back. Where it starts is the
+  // frame the graph opens at, which is whatever fits this picture; what the buttons promise is the step.
   const zoom = page.getByText(/^\d+%$/);
-  await expect(zoom).toHaveText("100%");
+  const readZoom = async () => Number(((await zoom.textContent()) ?? "0").replace("%", ""));
+  // The scale the graph opens at is whatever fits this picture, so the step is measured between two clicks
+  // rather than from a guessed starting number: the first click is the one that makes the view the person's
+  // own, and from then on nothing refits it.
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  const smaller = await readZoom();
   await page.getByRole("button", { name: "Zoom in" }).click();
-  await expect(zoom, "zooming in has to change the scale, not just the label").toHaveText("125%");
-  await page.getByRole("button", { name: "Zoom out" }).click();
-  await expect(zoom).toHaveText("100%");
-  await page.getByRole("button", { name: "Zoom out" }).click();
-  await page.getByRole("button", { name: "Zoom out" }).click();
-  await expect(zoom).toHaveText("64%");
+  const bigger = await readZoom();
+  expect(smaller, "zooming out has to change the scale, not just the label").toBeGreaterThan(0);
+  expect(bigger, "and zooming back in returns to where it was").toBe(Math.round(smaller * 1.25));
 
-  // Fit puts the whole local picture back on screen whatever the zoom was.
+  // Fit puts the whole local picture back on screen whatever the zoom was: zoomed well out, Fit has to
+  // bring the scale back to the one that frames these notes.
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  const far = await readZoom();
   await page.getByRole("button", { name: "Fit" }).click();
-  await expect(zoom).not.toHaveText("64%");
+  await expect(zoom, "Fit takes the scale back to the picture").not.toHaveText(`${far}%`);
 
   // Back to the whole notebook.
   await setDepth(page, 0);

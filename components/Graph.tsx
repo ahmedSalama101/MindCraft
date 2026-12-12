@@ -5,6 +5,7 @@ import { isBookmark } from "@/lib/favourites";
 import { type ColourGroup, noteColor } from "@/lib/note-colour";
 import {
   GRAPH_DEFAULTS,
+  IDLE_DRIFT_MS,
   LABEL_BAND,
   type GraphNode,
   type GraphOptions,
@@ -134,6 +135,9 @@ export default function Graph({
   /** A Fit waiting to be honoured. Set by the control, taken by the next settle or by the next rebuild - a
    *  rebuild between the press and the settle used to lose the request and leave the picture cut. */
   const fitWantedRef = useRef(false);
+  /** Whether this visit to the graph has taken its opening frame. The loop's effect is rebuilt on every
+   *  re-render of App, and a fit taken on each of those would move the picture under the person's eyes. */
+  const fittedRef = useRef(false);
   const [zoomLabel, setZoomLabel] = useState(100);
   /** Obsidian's graph has a pause, and so does this: the drift keeps the picture alive, and a person who
    *  wants to look at one arrangement without it moving under them has no other way to hold it still. */
@@ -621,6 +625,7 @@ export default function Graph({
         // moved the view themselves, the settle fits what is actually there.
         if ((!touchedRef.current || fitWantedRef.current) && W && H) {
           fitWantedRef.current = false;
+          fittedRef.current = true;
           applyView(fitTo());
           draw();
         }
@@ -647,7 +652,7 @@ export default function Graph({
      *  still picture that wakes sixty times a second and redraws twenty of them for a three-pixel wobble: on a
      *  phone that is heat, battery and a slower app to scroll, which is what "the graph is very heavy" is made
      *  of. Any interaction starts it again. */
-    const DRIFT_MS = 10_000;
+    const DRIFT_MS = IDLE_DRIFT_MS;
     let driftStarted = 0;
     const driftTick = (now: number) => {
       if (!alive || !drifting) return;
@@ -845,7 +850,16 @@ export default function Graph({
     // rebuilt whenever App re-renders with a new note array (measured: 17 rebuilds in five seconds at
     // rest). Restarting the simulation on each of those was the jump that survived every other fix: 26 of
     // 71 frames at rest moving more than a pixel, up to 11px. A rebuild now redraws the same positions.
-    if (model.alpha === 0 || restoreLayout(model)) {
+    const restoredNow = restoreLayout(model);
+    if (model.alpha === 0 || restoredNow) {
+      // A layout that came back is drawn, not simulated, so no settle comes to fit it - and the view is the
+      // component's own, which a remount starts at 100% over the origin. At two thousand notes that is a
+      // canvas with nothing on it until he presses Fit: coming back to the graph looked like an empty page.
+      // The frame is taken here, unless the person has moved the view themselves.
+      if (!touchedRef.current && !fittedRef.current && W && H) {
+        fittedRef.current = true;
+        applyView(fitTo());
+      }
       // Drift first, draw second: the offset is read off the clock inside draw(), so a draw taken while
       // the drift is still off paints every node at zero offset and the next tick puts it back - one
       // frame at the wrong position, which measured as the last 2px jump at rest.

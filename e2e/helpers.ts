@@ -476,6 +476,12 @@ export async function seedNote(page: Page, title: string, content: string): Prom
   await openApp(page);
   await waitForWorkspace(page, (w) => w.notes.length > 0, "the initial seed write before adding the fixture");
   const recordKey = await workspaceRecordKey(page);
+  // A seed can be replaced by the app's own write: the app saves its workspace on a debounce, and a write
+  // that was in flight when the fixture landed puts back a workspace without it. That is a race in the
+  // setup, not a fact about the app, so the seed is put again rather than failing a test that has not
+  // measured anything yet. Each attempt re-reads the count, because a replaced seed can leave the count
+  // where it started.
+  for (let attempt = 1; attempt <= 3; attempt++) {
   // How many notes the device held before this one. The wait below is on the count, not on the title: two
   // specs in the same worker share a device, and a title check reads as "the seed did not land" when the
   // note is there but the app has not re-read it yet under the name the test spelled.
@@ -527,7 +533,11 @@ export async function seedNote(page: Page, title: string, content: string): Prom
   // the store rather than on screen because the list is virtualised - on a short window the last of twenty
   // rows is not drawn at all, and a row that is off-screen is not a note that failed to save.
   // A reload of a notebook this size boots slower than the default poll: this is setup, not the thing measured.
-  await waitForWorkspace(page, (workspace) => workspace.notes.length >= before + 1, `the seeded note "${title}"`, 30_000);
+  const landed = await waitForWorkspace(page, (workspace) => workspace.notes.length >= before + 1, `the seeded note "${title}"`, 30_000)
+    .then(() => true, () => false);
+  if (landed) return;
+  }
+  throw new Error(`the seeded note "${title}" never landed: the app's own write kept replacing it`);
 }
 
 /** The AI settings record, written the way the app writes it: the `ai` document in the docs store. */

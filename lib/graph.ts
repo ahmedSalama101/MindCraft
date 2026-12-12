@@ -510,6 +510,12 @@ export function zoomAt(view: GraphView, factor: number, at: { x: number; y: numb
 /** How much room a node needs around its centre on screen: the biggest dot, and the label under it. */
 export const LABEL_BAND = 34;
 
+/** How long the picture keeps breathing after the layout settles, in milliseconds. The drift exists so the
+ *  graph does not look dead the moment it stops, and that impression is made in the first seconds; after this
+ *  it is a still picture that wakes for a three-pixel wobble, which on a phone is heat and battery. The number
+ *  lives here so the test that waits for the app to go quiet waits for the same length of time the app uses. */
+export const IDLE_DRIFT_MS = 10_000;
+
 /** How much of the picture must still be on the canvas after any pan or zoom: a quarter of the canvas's
  *  shorter side. Enough that a note is visibly there and the picture can always be dragged back. */
 export const KEEP_FRACTION = 0.25;
