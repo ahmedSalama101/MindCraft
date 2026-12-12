@@ -17,6 +17,7 @@ import { clearSemantic, countSemanticRows } from "@/lib/semantic-store";
 import { cascade, type SemanticHit } from "@/lib/semantic";
 import { AI_FEATURES, AIConfig, emptyConfig, loadConfig, saveAIFeatures, type AIFeature } from "@/lib/ai";
 import { debugFlag } from "@/lib/tap-debug";
+import { feelEnd, feelStart } from "@/lib/feel";
 import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, docKeys, putRecords, readDoc, readRecord, setPurgeInProgress, setStoreUnreadable, storeIsUnreadable, updateDoc } from "@/lib/store";
 import { createSerialQueue } from "@/lib/write-queue";
 import { clearAllStored, clearLegacyPreferences, migrateLegacyPreferences, migrateLocalStorage } from "@/lib/migrate";
@@ -310,6 +311,7 @@ function Pane({ children }: { children: React.ReactNode }) {
 /** A temporary instrument, loaded only for a page opened with `?debug=1`: it prints what the phone does with
  *  a touch, because a desktop browser cannot answer that. Delete it with the bug that needed it. */
 const TapDebug = dynamic(() => import("./TapDebug"), { ssr: false });
+const FeelReadout = dynamic(() => import("./FeelReadout"), { ssr: false });
 const subscribeNothing = () => () => {};
 const tapDebugInUrl = () => debugFlag(window.location.search);
 const tapDebugOnServer = () => false;
@@ -359,6 +361,9 @@ export default function App() {
   // The flag lives in the URL, which only the browser has, so read it through a store instead of state set from
   // an effect: the server render and the first client render both say no.
   const tapDebug = useSyncExternalStore(subscribeNothing, tapDebugInUrl, tapDebugOnServer);
+  /** The same flag, readable inside callbacks that must not be re-created when it changes. */
+  const feelOn = useRef(tapDebug);
+  feelOn.current = tapDebug;
   /** The device's preferences. The record in IndexedDB is the source of truth; `theme` below is the mode
    *  resolved against the device, which is what gets painted. */
   const [prefs, setPrefs] = useState<Settings>(DEFAULT_SETTINGS);
@@ -760,6 +765,7 @@ export default function App() {
   // make every row's props change and defeat the row memo on every keystroke. It reads the workspace
   // from the ref the session already keeps current, so it never needs `notes` in its dependencies.
   const openNote = useCallback((id: string) => {
+    const feelToken = feelOn.current ? feelStart("open note") : null;
     const n = workspace.current.notes.find((x) => x.id === id);
     // The note as it stands becomes a version, so whatever this editing session changes can be undone
     // back to it. Recording is per session, not per keystroke; identical snapshots are not repeated.
@@ -777,6 +783,7 @@ export default function App() {
     // panel does not open later on a note nobody asked about.
     setHistoryFor((f) => (f === id ? f : null));
     setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t));
+    if (feelToken) feelEnd(feelToken);
   }, []);
   const openNoteMenu = useCallback((id: string, trigger: HTMLElement, via: MenuVia) => {
     setNoteMenu({ id, trigger, via });
@@ -2452,7 +2459,13 @@ export default function App() {
               <input
                 id="note-search"
                 value={q}
-                onChange={(e) => { semanticQuery.current?.abort(); setSemanticResults(null); setQ(e.target.value); setTab("notes"); }}
+                onChange={(e) => {
+                  semanticQuery.current?.abort(); setSemanticResults(null);
+                  if (!feelOn.current) { setQ(e.target.value); setTab("notes"); return; }
+                  const token = feelStart("search");
+                  setQ(e.target.value); setTab("notes");
+                  feelEnd(token);
+                }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                   if (e.key === "Escape") { semanticQuery.current?.abort(); setSemanticResults(null); setQ(""); e.currentTarget.blur(); }
@@ -2841,7 +2854,13 @@ export default function App() {
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
           <Editor key={active.id} initialMode={openReadId === active.id ? "read" : "edit"} onOpenHeadingTitle={openTitleInRead} pendingHeading={pendingHeading} onHeadingDone={() => setPendingHeading(null)} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
-            onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
+            onApplyEdit={applyEdit} onChange={(p) => {
+              // The keystroke path: what the change costs to apply and paint, which is what "typing is slow" is.
+              if (!feelOn.current) { patch(active.id, p); return; }
+              const token = feelStart("typing");
+              patch(active.id, p);
+              feelEnd(token);
+            }} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}
             onToggleFavourite={() => { const out = session.run(toggleFavourite({ noteId: active.id, at: Date.now() })); if (!out.ok) setToast(out.reason); }}
@@ -2872,6 +2891,7 @@ export default function App() {
       {palette && <Palette notes={live} actions={actions} onOpenNote={openNote} onCapture={quickCapture} onClose={() => setPalette(false)} />}
       <ConfirmDialog request={confirmRequest} onAnswer={answerConfirm} />
       {tapDebug && <TapDebug />}
+      {tapDebug && <FeelReadout />}
     </div>
   );
 }
