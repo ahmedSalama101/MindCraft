@@ -117,8 +117,11 @@ test("cancellation leaves progress resumable and edited notes stale without back
   await section.getByRole("button", { name: "Update or resume index" }).click();
   await expect(page.getByRole("dialog")).toContainText(/Send 1 note,/);
   await answerConfirm(page, "Send and build");
+  // Wait for the request, not for the "ready" line: the panel still says the index is ready from the build
+  // that just finished, so that line is on screen before this update sends anything, and reading the count
+  // after it raced the request. The request is the event this test is about.
+  await expect.poll(() => seen.length, { message: "the update sends the one edited note" }).toBe(completed + 1);
   await expect(section.getByText("Semantic index is ready.")).toBeVisible();
-  expect(seen).toHaveLength(completed + 1);
   expect(seen.at(-1)?.every((t) => t.includes("تفاصيل الورشة"))).toBe(true);
 });
 
