@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { goToSection, noteRow, readWorkspace, seedNote } from "./helpers";
+import { evidence, goToSection, noteRow, readWorkspace, seedNote } from "./helpers";
 
 /**
  * The assistant writing a note into the space.
@@ -164,21 +164,21 @@ test.describe("screenshots for review", () => {
     await seedNote(page, "Budget review", `# Budget review\n\n${BUDGET}`);
     await ask(page, "budget timeline");
     await page.waitForTimeout(300);
-    await page.screenshot({ path: "/downloads/ai-1-offer.png" });
+    await page.screenshot({ path: evidence("ai-1-offer.png") });
 
     await page.getByTestId("write-as-note").click();
     await expect(page.getByTestId("written-preview")).toBeVisible({ timeout: 20_000 });
     await page.waitForTimeout(200);
-    await page.screenshot({ path: "/downloads/ai-2-preview.png" });
+    await page.screenshot({ path: evidence("ai-2-preview.png") });
 
     await page.getByTestId("save-written").click();
     await page.waitForTimeout(600);
-    await page.screenshot({ path: "/downloads/ai-3-saved.png" });
+    await page.screenshot({ path: evidence("ai-3-saved.png") });
     await goToSection(page, "notes");
     await page.waitForTimeout(300);
-    await page.screenshot({ path: "/downloads/ai-4-list.png" });
+    await page.screenshot({ path: evidence("ai-4-list.png") });
     await noteRow(page, "Budget and timeline").click();
     await page.waitForTimeout(400);
-    await page.screenshot({ path: "/downloads/ai-5-note.png" });
+    await page.screenshot({ path: evidence("ai-5-note.png") });
   });
 });

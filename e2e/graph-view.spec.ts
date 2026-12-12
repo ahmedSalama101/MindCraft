@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, waitForWorkspace } from "./helpers";
+import { evidence, goToSection, openApp, waitForWorkspace } from "./helpers";
 
 /**
  * His words: "اظبط الحركة مع الزوم عشان النودز مش بتبان كلها لو عملت زوم وحركت الجراف" - zoom and drag, and
@@ -74,7 +74,7 @@ test("a zoom on an empty corner keeps the notes on the canvas", async ({ page })
   // The gesture has to have done something, or "the notes are still there" is a test of nothing.
   const zoomAfter = await zoomLabel.textContent();
   expect(parseInt(zoomAfter ?? "0", 10), `the wheel zoomed (${zoomBefore} -> ${zoomAfter})`).toBeGreaterThan(parseInt(zoomBefore ?? "0", 10));
-  await page.screenshot({ path: "/downloads/view-1-zoomed.png" });
+  await page.screenshot({ path: evidence("view-1-zoomed.png") });
   const zoomed = await measure(page);
   expect(zoomed.inside, "a zoom cannot leave the canvas with nothing on it").toBeGreaterThan(0);
 
@@ -86,7 +86,7 @@ test("a zoom on an empty corner keeps the notes on the canvas", async ({ page })
   await page.waitForTimeout(300);
   const dragged = await measure(page);
   expect(dragged.inside, "a drag cannot carry the picture off the canvas").toBeGreaterThan(0);
-  await page.screenshot({ path: "/downloads/view-2-dragged.png" });
+  await page.screenshot({ path: evidence("view-2-dragged.png") });
 });
 
 test("Fit puts the whole picture back, cut by nothing", async ({ page }) => {
@@ -102,7 +102,7 @@ test("Fit puts the whole picture back, cut by nothing", async ({ page }) => {
   await expect(fit).toBeVisible();
   await fit.click();
   await page.waitForTimeout(700);
-  await page.screenshot({ path: "/downloads/view-3-fit.png" });
+  await page.screenshot({ path: evidence("view-3-fit.png") });
 
   const after = await measure(page);
   expect(after.inside, "Fit draws the notes").toBeGreaterThan(0);

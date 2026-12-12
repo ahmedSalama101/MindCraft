@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { answerConfirm, goToSection, seedNote, waitForWorkspace } from "./helpers";
+import { answerConfirm, evidence, goToSection, seedNote, waitForWorkspace } from "./helpers";
 
 /**
  * Measuring the hidden-links line, on the model this device actually uses.
@@ -66,12 +66,12 @@ test("an unmeasured model offers the measurement, says its cost, and turns the l
   const button = page.getByTestId("hidden-calibrate-run");
   await expect(button).toBeVisible();
   await expect(page.getByTestId("hidden-calibrate")).toContainText("19 short requests to your provider, once");
-  await page.screenshot({ path: "/downloads/hidden-1-measure-offer.png" });
+  await page.screenshot({ path: evidence("hidden-1-measure-offer.png") });
 
   await button.click();
   await expect(page.getByTestId("hidden-calibrate-result")).toContainText("Measured at", { timeout: 60_000 });
   await expect(page.getByTestId("hidden-calibrate-result")).toContainText("text-embedding-3-large");
   // The lines are on, with the number that was measured.
   await expect(line).toContainText(/Hidden links: \d+/);
-  await page.screenshot({ path: "/downloads/hidden-2-measured.png" });
+  await page.screenshot({ path: evidence("hidden-2-measured.png") });
 });

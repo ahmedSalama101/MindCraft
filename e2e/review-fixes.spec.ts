@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, noteRow, openApp, readWorkspace, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
+import { evidence, goToSection, noteRow, openApp, readWorkspace, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
 
 /**
  * Four things a review of the live build found. Each one is a place where the app said something untrue or
@@ -36,7 +36,7 @@ test("a picture whose bytes are gone says so in the note", async ({ page }) => {
   await page.getByRole("button", { name: "Read", exact: true }).click();
   // The renderer already says so for an id with nothing behind it; this is that promise, held on screen.
   await expect(page.locator(".attach-missing").first()).toContainText("missing file");
-  await page.screenshot({ path: "/downloads/fix-2-missing.png" });
+  await page.screenshot({ path: evidence("fix-2-missing.png") });
 });
 
 test("the empty screen offers a New note button", async ({ page }) => {
@@ -74,5 +74,5 @@ test("the last row of the list ends above the tag strip", async ({ page }) => {
   expect(rowBox && cloudBox).toBeTruthy();
   if (!rowBox || !cloudBox) return;
   expect(rowBox.y + rowBox.height, "the row's bottom edge is above the tag strip").toBeLessThanOrEqual(cloudBox.y + 1);
-  await page.screenshot({ path: "/downloads/fix-4-list-bottom.png" });
+  await page.screenshot({ path: evidence("fix-4-list-bottom.png") });
 });

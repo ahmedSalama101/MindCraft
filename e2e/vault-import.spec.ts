@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { resolve } from "node:path";
-import { goToSection, openApp, readWorkspace, scriptDialogs, waitForWorkspace } from "./helpers";
+import { evidence, goToSection, openApp, readWorkspace, scriptDialogs, waitForWorkspace } from "./helpers";
 
 /**
  * A real Obsidian vault, imported on a phone.
@@ -172,12 +172,12 @@ test.describe("screenshots for review", () => {
     // The entry point, scrolled so the Backup block is the thing in the frame.
     await page.getByTestId("import-vault").scrollIntoViewIfNeeded();
     await page.waitForTimeout(300);
-    await page.screenshot({ path: "/downloads/vault-1-entry.png" });
+    await page.screenshot({ path: evidence("vault-1-entry.png") });
 
     await page.getByTestId("import-vault").click();
     await expect(page.getByTestId("vault-sheet")).toBeVisible();
     await page.waitForTimeout(200);
-    await page.screenshot({ path: "/downloads/vault-2-sheet.png" });
+    await page.screenshot({ path: evidence("vault-2-sheet.png") });
 
     // Slowed down so the progress frame is a frame a person would actually see, not a blur.
     const cdp = await page.context().newCDPSession(page);
@@ -186,15 +186,15 @@ test.describe("screenshots for review", () => {
     await page.getByTestId("vault-choose-zip").click();
     await (await chooser).setFiles(VAULT);
     await expect(page.getByTestId("vault-progress")).toBeVisible({ timeout: 30_000 });
-    await page.screenshot({ path: "/downloads/vault-3-progress.png" });
+    await page.screenshot({ path: evidence("vault-3-progress.png") });
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 
     const result = page.getByTestId("vault-result");
     await expect(result).toBeVisible({ timeout: 120_000 });
     await page.waitForTimeout(200);
-    await page.screenshot({ path: "/downloads/vault-4-result.png" });
+    await page.screenshot({ path: evidence("vault-4-result.png") });
     await result.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: "/downloads/vault-5-result-bottom.png" });
+    await page.screenshot({ path: evidence("vault-5-result-bottom.png") });
   });
 
   test("what came in: the list with its Arabic folders, and a note with its picture", async ({ page }) => {
@@ -207,13 +207,13 @@ test.describe("screenshots for review", () => {
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await goToSection(page, "Notes");
     await page.waitForTimeout(400);
-    await page.screenshot({ path: "/downloads/vault-6-list.png" });
+    await page.screenshot({ path: evidence("vault-6-list.png") });
 
     await page.keyboard.press("Control+k");
     await page.getByLabel("Search notes or run a command").fill("فكرة 1");
     await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "Read", exact: true }).click();
     await page.waitForTimeout(500);
-    await page.screenshot({ path: "/downloads/vault-7-note.png" });
+    await page.screenshot({ path: evidence("vault-7-note.png") });
   });
 });

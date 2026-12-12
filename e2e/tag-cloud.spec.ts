@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
+import { evidence, goToSection, openApp, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
 
 /**
  * The tag cloud is one row, scrolling sideways.
@@ -40,12 +40,12 @@ test("the tag cloud is one row that scrolls sideways", async ({ page }) => {
   // A sideways swipe over the chips moves the chips, and does not chain into the list behind them.
   expect(box.overscrollX).toBe("contain");
 
-  await page.screenshot({ path: "/downloads/tag-1-row.png" });
+  await page.screenshot({ path: evidence("tag-1-row.png") });
 
   // Scrolled to the end, the last tag is the one on screen.
   await scroller.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
   await page.waitForTimeout(150);
   const atEnd = await scroller.evaluate((el) => el.scrollLeft > 0);
   expect(atEnd, "the row really scrolls sideways").toBe(true);
-  await page.screenshot({ path: "/downloads/tag-2-row-end.png" });
+  await page.screenshot({ path: evidence("tag-2-row-end.png") });
 });

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { goToSection, openApp, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
+import { evidence, goToSection, openApp, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
 
 /**
  * A question in one language, notes in the other.
@@ -74,7 +74,7 @@ test("an Arabic question over English notes is bridged, and says so", async ({ p
   await expect(page.getByTestId("bridged-line")).toContainText("English");
   await expect(page.getByText("Sources", { exact: true })).toBeVisible();
   expect(asked.some((a) => a.startsWith("bridge:")), "the bridge was asked").toBe(true);
-  await page.screenshot({ path: "/downloads/lang-2-arabic-over-english.png" });
+  await page.screenshot({ path: evidence("lang-2-arabic-over-english.png") });
 });
 
 test("an English question over Arabic notes is bridged the other way", async ({ page }) => {
@@ -89,7 +89,7 @@ test("an English question over Arabic notes is bridged the other way", async ({ 
   await expect(page.getByTestId("bridged-line")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("bridged-line")).toContainText("Arabic");
   await expect(page.getByText("Sources", { exact: true })).toBeVisible();
-  await page.screenshot({ path: "/downloads/lang-3-english-over-arabic.png" });
+  await page.screenshot({ path: evidence("lang-3-english-over-arabic.png") });
 });
 
 test("a note that holds both languages answers either way", async ({ page }) => {
@@ -117,5 +117,5 @@ test("when the bridge finds nothing either, the empty answer says what it search
   await expect(empty).toBeVisible({ timeout: 20_000 });
   await expect(empty).toContainText("Arabic and English");
   await expect(empty).toContainText("nothing was sent to the model");
-  await page.screenshot({ path: "/downloads/lang-4-nothing-anywhere.png" });
+  await page.screenshot({ path: evidence("lang-4-nothing-anywhere.png") });
 });

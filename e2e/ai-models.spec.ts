@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, reloadApp, scriptDialogs, seedAIConfig, seedNote, waitForWorkspace } from "./helpers";
+import { evidence, goToSection, openApp, reloadApp, scriptDialogs, seedAIConfig, seedNote, waitForWorkspace } from "./helpers";
 
 /**
  * One model setting used to do every job. This is the promise that replaced it: a model named for a job is the
@@ -45,7 +45,7 @@ test("a model named for one job is the model that job sends", async ({ page }) =
 
   const sent = page.getByTestId("sent-line").last();
   await expect(sent).toBeVisible({ timeout: 20_000 });
-  await page.screenshot({ path: "/downloads/ai-models-1-answer.png" });
+  await page.screenshot({ path: evidence("ai-models-1-answer.png") });
 
   // The request carried the model named for answering, not the chat model.
   expect(asked.length, "the answer asked the provider").toBeGreaterThan(0);
@@ -59,5 +59,5 @@ test("a model named for one job is the model that job sends", async ({ page }) =
   await expect(page.getByTestId("ai-role-model-answer")).toHaveText("gemini-2.5-pro");
   await expect(page.getByTestId("ai-role-model-quick")).toHaveText("gemini-3.5-flash-lite");
   await page.getByTestId("ai-role-answer").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: "/downloads/ai-models-2-table.png" });
+  await page.screenshot({ path: evidence("ai-models-2-table.png") });
 });

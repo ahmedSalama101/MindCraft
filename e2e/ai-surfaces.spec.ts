@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
+import { evidence, goToSection, openApp, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
 
 /**
  * A fresh browser with no API key is the state he is actually in on the official site, and it used to show
@@ -18,7 +18,7 @@ test("with no key and every switch off, all six AI tabs are there", async ({ pag
     const tab = page.getByRole("button", { name, exact: true });
     await expect(tab, name).toHaveCount(1);
   }
-  await page.screenshot({ path: "/downloads/ai-surfaces-tabs.png" });
+  await page.screenshot({ path: evidence("ai-surfaces-tabs.png") });
 
   // An off surface opens on a screen that says so, and the switch is right there.
   await page.getByRole("button", { name: "Review", exact: true }).click();
@@ -26,7 +26,7 @@ test("with no key and every switch off, all six AI tabs are there", async ({ pag
   await expect(off).toBeVisible();
   await expect(off).toContainText("Weekly review is off");
   await expect(off).toContainText("nothing is sent anywhere");
-  await page.screenshot({ path: "/downloads/ai-surfaces-off.png" });
+  await page.screenshot({ path: evidence("ai-surfaces-off.png") });
   await page.getByTestId("ai-off-turn-on").click();
   // Turning it on from here opens the feature itself, not a settings page. With no key it lands on its own
   // "needs an API key" screen, which is still the feature, not the off panel.
@@ -43,7 +43,7 @@ test("the graph says hidden links are off and offers the switch", async ({ page 
   await goToSection(page, "graph");
   const line = page.getByTestId("hidden-line");
   await expect(line).toContainText("Hidden links are off");
-  await page.screenshot({ path: "/downloads/ai-surfaces-graph.png" });
+  await page.screenshot({ path: evidence("ai-surfaces-graph.png") });
   await page.getByTestId("hidden-turn-on").click();
   // Once on, the line says what it found (or that there is nothing yet) rather than disappearing.
   await expect(line).not.toContainText("Hidden links are off");

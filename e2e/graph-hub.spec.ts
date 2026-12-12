@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToSection, openApp, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
+import { evidence, goToSection, openApp, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
 
 /**
  * The report from his phone: a note with a lot of links breaks the graph, and notes end up outside the
@@ -55,7 +55,7 @@ test("a hub does not push notes off the picture", async ({ page }) => {
   const before = await measure();
   expect(before, "the graph canvas exists").not.toBeNull();
   if (!before) return;
-  await page.screenshot({ path: "/downloads/hub-1-graph.png" });
+  await page.screenshot({ path: evidence("hub-1-graph.png") });
   // A picture wider than the phone is allowed to run past the frame while it is being looked at; what is
   // measured is the promise Fit makes, so the fit has to have happened before anything is counted.
   console.log(`canvas ${before.width}x${before.height}, ink on the border strip before Fit: ${before.border} px`);
@@ -63,7 +63,7 @@ test("a hub does not push notes off the picture", async ({ page }) => {
   const fit = page.getByRole("button", { name: /Fit/i }).first();
   if (await fit.isVisible()) await fit.click();
   await page.waitForTimeout(900);
-  await page.screenshot({ path: "/downloads/hub-2-fit.png" });
+  await page.screenshot({ path: evidence("hub-2-fit.png") });
   const after = await measure();
   expect(after, "the graph canvas exists after Fit").not.toBeNull();
   if (!after) return;

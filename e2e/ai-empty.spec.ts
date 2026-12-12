@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { goToSection, openApp, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
+import { evidence, goToSection, openApp, scriptDialogs, seedNote, waitForWorkspace } from "./helpers";
 
 /**
  * What Ask says when it finds nothing.
@@ -41,5 +41,5 @@ test("with no matching note, the panel says what it searched and offers a next s
   await expect(empty.getByRole("button", { name: "Try different words" })).toBeVisible();
   await expect(empty.getByRole("button", { name: "Ask my 3 latest notes" })).toBeVisible();
   await expect(empty).not.toContainText("Not in your notes");
-  await page.screenshot({ path: "/downloads/ask-empty.png" });
+  await page.screenshot({ path: evidence("ask-empty.png") });
 });

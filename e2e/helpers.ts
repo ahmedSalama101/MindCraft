@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
 /** A note exactly as the app stores it. `deletedAt` only exists on builds that have a trash. */
@@ -37,6 +37,14 @@ const DB_NAME = "mindcraft";
  * The upgrade handler mirrors the app's own schema so that reading here can never leave behind a
  * database the app cannot open.
  */
+/** Where a test's evidence goes: Playwright's own output directory for the test, which it creates and which CI
+ *  uploads with the report. It used to be /downloads, a path that exists on the machine the test was written on
+ *  and nowhere else, so every spec that saved a screenshot there failed on a runner with ENOENT before it ever
+ *  reached its assertion. The evidence is the same; it now lands where the runner can keep it. */
+export function evidence(name: string): string {
+  return test.info().outputPath(name);
+}
+
 export async function readWorkspace(page: Page): Promise<StoredWorkspace> {
   return page.evaluate(async (dbName: string): Promise<StoredWorkspace> => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
