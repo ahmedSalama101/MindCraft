@@ -76,14 +76,14 @@ jobs:
           npm run visual:check
       - name: Upload the new baseline
         if: ${{ env.UPDATE == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: visual-baseline
           path: e2e/visual-baseline/
           retention-days: 14
       - name: Upload the differences
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: visual-report
           path: |
