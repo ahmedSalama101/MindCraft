@@ -1,7 +1,8 @@
 # ADR-0030: The sync contract
 
-- Status: **proposed**. The decision is the owner's; section 6 lists what he has to choose.
+- Status: **accepted**, 2026-12-11, on the owner's instruction.
 - Date: 2026-12-11
+- Decided by: the owner (Ahmed), in reply to the four questions below: "امشي بتوصياتك" (go with your recommendations). The recommendations are what this record adopts; the alternatives stay in section 6 as the record of what was not chosen.
 - Relates to: ADR-0004 (explicit sync, no silent merge), ADR-0006 (the app stands alone), ADR-0007 (the app connects to the backend, with five acceptance criteria), ADR-0033 (the scopes a sync client holds).
 - Evidence for every claim here: `services/api/api/routers/notes.py` (`If-Match`, the atomic revision update, the 409 body), `services/api/tests/test_note_concurrency.py`, `lib/store.ts`, `lib/write-queue.ts`, `lib/merge-notes.ts`.
 
@@ -76,7 +77,7 @@ Rules, each with the failure it prevents:
 | Settings and preferences | no | ADR-0012 amendment 1 keeps them device-level until this contract proves itself |
 | Spaces | one space per workspace in Phase 1 | Multi-space mapping needs its own decision; one space keeps the first version honest |
 
-## 5. The open question that is his: 409 or 412
+## 5. 409 or 412: the question, and the answer
 
 RFC 9110 says a failed `If-Match` is `412 Precondition Failed`; MDN's reference says the same (checked 2026-12-11, `developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/If-Match`). The API answers `409 Conflict` today, with the current note in `error.details.current`, and `services/api/tests/test_note_concurrency.py` asserts it.
 
@@ -88,12 +89,39 @@ RFC 9110 says a failed `If-Match` is `412 Precondition Failed`; MDN's reference 
 
 My recommendation is A, with one addition: state the deviation in the contract document rather than leaving it to be discovered. The body carries more information than the status code, and the client is not yet written, so the cost of B is small now and grows later; if he wants the standard, now is the cheapest moment to take it.
 
-## 6. What he has to decide
+## 6. The decisions, and what was not chosen
 
-1. **409 or 412** (section 5). Recommendation: keep 409, document it.
-2. **A sync endpoint, or the existing note routes driven by an outbox.** A `POST /sync` batch (proposed) is one round trip for a phone coming back online and gives the server one place to apply the ordering rule. Reusing `POST`/`PATCH /notes` needs no new route but turns a reconnect into N requests and has no cursor. Recommendation: the batch endpoint, with the existing routes kept for single-note edits.
-3. **Whether the device id is the note id.** Today a note's id is generated on the device (`lib/notes.ts`, `uid()`), and the server generates its own uuid. Two options: send the device id as the server id (needs a client-supplied uuid and a uniqueness check), or keep two ids and store the mapping. Recommendation: client-supplied uuid, because it makes the outbox idempotent without a mapping table and the backup importer already has `external_id` for the same purpose.
-4. **How long a tombstone lives.** Recommendation: 30 days, matching the retention already stated in `DATABASE_SCHEMA.md` section 9, so a phone that was off for a month still converges.
+All four were put to the owner on 2026-12-11 and he took the recommendation on each. The rejected
+options stay here so a later reader can see what was weighed rather than only what won.
+
+**1. A stale revision answers 409, not 412.** The deviation from RFC 9110 is documented in
+`API_REFERENCE.md` rather than left to be discovered, because the body carries the current note and
+that is worth more to a client than the status code. Not chosen: moving to 412 (standards-correct,
+breaks any client that special-cases 409, and the API is already deployed), and answering both behind
+a version (two behaviours to test for the life of v1). Revisit if a client ever treats 409 as
+retryable.
+
+**2. One batch endpoint, not the existing note routes driven by an outbox.** `POST
+/workspaces/{wid}/sync` takes the deltas and returns the changes in one round trip, which is what a
+phone coming back online needs, and it gives the server one place to apply the ordering rule.
+Not chosen: reusing `POST`/`PATCH /notes`, which needs no new route but turns a reconnect into N
+requests and has no cursor. The single-note routes stay, for edits made while online.
+
+**3. The device's id is the note's identity on the server.** The delta carries `client_note_id` and
+the server stores it as `notes.external_id`, which already exists with a unique index per workspace
+and is already how the backup importer keeps the PWA id. That makes the outbox idempotent with no
+mapping table, and it needs no change to the ids the app already generates (`lib/notes.ts`, `uid()`).
+Not chosen: a client-supplied uuid, which would have required the device to renumber every existing
+note.
+
+**4. A tombstone lives 30 days**, matching the retention already stated in `DATABASE_SCHEMA.md`
+section 9, so a phone that was off for a month still converges. Not chosen: keeping tombstones
+forever (an unbounded table of deletions) or deleting them immediately (a device offline for a week
+would resurrect what someone deleted).
+
+**Settled by the implementation, not by the ADR:** a pull needs the `editor` role because the same
+call can write. A read-only device would need its own scope, and that belongs with ADR-0033's
+vocabulary rather than here.
 
 ## 7. Consequences
 

@@ -218,6 +218,25 @@ def test_the_documents_are_read_at_all() -> None:
 # --- ADRs ---------------------------------------------------------------------
 
 
+def test_no_two_adr_files_share_a_number() -> None:
+    """Two records under one number make every reference to that number ambiguous.
+
+    A `-plan.md` file is a companion to its ADR rather than a second record (0024 has one), so it is
+    not counted. Everything else is: on 2026-12-11 two different decisions were both written as
+    ADR-0030 within an hour of each other, and nothing noticed until this test existed.
+    """
+    numbers = [
+        match.group(1)
+        for path in ADR_DIR.glob("*.md")
+        if (match := ADR_FILE.match(path.name)) and not path.name.endswith("-plan.md")
+    ]
+    duplicates = sorted({number for number in numbers if numbers.count(number) > 1})
+    assert not duplicates, (
+        f"two ADR files share a number: {duplicates}. Renumber the newer record and add it to "
+        "docs/adr/README.md; a reference to that number is ambiguous until one of them moves."
+    )
+
+
 def test_the_adr_index_lists_every_adr_file() -> None:
     """The index is the map. A file it does not list is an ADR nobody will find."""
     unlisted = _adr_numbers_with_files() - _adr_numbers_in_index()

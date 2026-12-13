@@ -105,6 +105,40 @@ class Note(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class NoteChange(Base):
+    """One note mutation, and the cursor sync reads (ADR-0030).
+
+    `id` is the cursor: a client sends the highest id it has applied and receives the rows above it.
+    `client_id` and `base_revision` are the replay key, so a delta whose answer was lost is applied
+    once and answered again rather than applied twice. Both are null on rows written by anything
+    other than a sync client.
+    """
+
+    __tablename__ = "note_changes"
+    __table_args__ = (
+        Index("note_changes_ws_id", "workspace_id", "id"),
+        Index(
+            "note_changes_replay",
+            "workspace_id",
+            "note_id",
+            "client_id",
+            "base_revision",
+            unique=True,
+            postgresql_where=text("client_id is not null"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    note_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("notes.id", ondelete="CASCADE"), nullable=False)
+    op: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    client_id: Mapped[str | None] = mapped_column(Text)
+    base_revision: Mapped[int | None] = mapped_column(Integer)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class Tag(Base):
     __tablename__ = "tags"
     __table_args__ = (UniqueConstraint("workspace_id", "name", name="tags_ws_name_key"),)
