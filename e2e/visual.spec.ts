@@ -217,11 +217,13 @@ for (const [size, options] of Object.entries(viewports) as [keyof typeof viewpor
           await expect(page.locator("html")).toHaveClass(theme === "light" ? /light/ : /^(?!.*light)/);
           await screen.show(page, size);
           await settle(page);
-          // Two pixels are tolerated, and no more: two runner instances drawing the same commit once disagreed by
-          // exactly 2 pixels on editor-read--light--desktop, which is rasterisation noise rather than a change. A
-          // token colour change moves thousands of pixels, so the dark-only and light-only probes still fail.
+          // Fifty pixels are tolerated, and no more. Two runner instances drawing the same commit disagreed by 2
+          // pixels on one screen the first time this was measured and by 10 on another, which is rasterisation
+          // noise rather than a change - and once the job started blocking, that noise failed it. The smallest
+          // real movement measured since is 592 pixels (the phone list after the motion layer landed), so a
+          // tolerance of 50 absorbs the noise and still catches anything a person would see.
           await expect(page).toHaveScreenshot(`${screen.name}--${theme}--${size}.png`, {
-            animations: "disabled", caret: "hide", maxDiffPixels: 2, threshold: 0.01,
+            animations: "disabled", caret: "hide", maxDiffPixels: 50, threshold: 0.01,
           });
         });
       }
