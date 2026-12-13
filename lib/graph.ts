@@ -22,7 +22,19 @@
 import { linkTargets } from "./links";
 import { type Note, findByTitle } from "./notes";
 
-export type GraphNode = { id: string; title: string; x: number; y: number; vx: number; vy: number; deg: number };
+export type GraphNode = {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  deg: number;
+  /** The idle drift offset, in graph units. Purely cosmetic: the drawing reads it and the simulation never
+   *  does, so a node's real position stays x/y and a drag picks up exactly what the finger is on. */
+  ox?: number;
+  oy?: number;
+};
 export type GraphEdge = [GraphNode, GraphNode];
 export type GraphModel = {
   nodes: GraphNode[];
@@ -65,6 +77,11 @@ export type GraphOptions = {
    *  reset whenever something the person did should move the layout again. */
   alphaDecay: number;
   alphaMin: number;
+  /** Which solver moves the layout: ours, or d3's arithmetic (lib/graph-d3.ts). The switch exists so the two
+   *  pictures can be compared on the same notebook. The numbers in this type mean the same thing to both
+   *  where they can - the link slider is a link distance in pixels, the repel slider is the charge, the
+   *  centre slider is the centring strength - and `d3OptionsFrom` carries the conversion. */
+  solver: "ours" | "d3";
   /** The most frames one run of the layout may spend. A large graph can jitter just above the settle
    *  speed forever; a picture that is close enough is worth more than a frame budget spent polishing it,
    *  and a drag or a filter change starts the run again. */
@@ -83,9 +100,16 @@ export const GRAPH_DEFAULTS: GraphOptions = {
   settleSpeed: 0.3,
   settleFrames: 6,
   speedLimit: 12,
-  alphaDecay: 0.96,
-  alphaMin: 0.02,
-  maxFrames: 240,
+  // The cooling schedule is d3-force's own, read from its source rather than guessed: alphaDecay is
+  // 1 - 0.001^(1/300), so the layout fades over about three hundred ticks instead of being cut off the
+  // moment its average speed crosses a threshold. That cut is the difference between a picture that settles
+  // and one that stops, and it is the one thing about this layout that can be compared to a d3 graph
+  // without knowing the other side's forces.
+  alphaDecay: 0.978,
+  alphaMin: 0.001,
+  maxFrames: 360,
+  // The switch starts on the solver the graph has always used. Nothing changes under him until he flips it.
+  solver: "ours",
 };
 
 /** The widest the starting ring may get. Measured, not guessed: a seed ring of 1,200px does not settle at
@@ -246,6 +270,10 @@ export function stepSimulation(
     }
     n.x += n.vx;
     n.y += n.vy;
+    // Nothing is laid out beyond the world the view can reach: a node out there is a note that is drawn off
+    // the picture and cannot be found again.
+    if (n.x > WORLD_LIMIT || n.x < -WORLD_LIMIT) { n.x = clamp(n.x, -WORLD_LIMIT, WORLD_LIMIT); n.vx = 0; }
+    if (n.y > WORLD_LIMIT || n.y < -WORLD_LIMIT) { n.y = clamp(n.y, -WORLD_LIMIT, WORLD_LIMIT); n.vy = 0; }
     if (speed > maxSpeed) maxSpeed = speed;
     total += speed;
     counted++;
@@ -253,23 +281,82 @@ export function stepSimulation(
   return { maxSpeed, meanSpeed: counted ? total / counted : 0, scanned, applied };
 }
 
-/** Which nodes get a text label drawn. A label is the expensive part of a frame, and at 2,000 notes most
- *  of them are unreadable anyway: the layout is a hairball long before the text matters. So a small graph
- *  labels everything, and a large one labels the hubs (the nodes whose degree carries the structure), the
- *  node the person is looking at, and nothing else. */
-export const LABEL_ALL_UP_TO = 150;
-export const LABEL_DEGREE = 3;
-export const LABEL_LIMIT = 200;
-
-export function labelledNodes(nodes: readonly GraphNode[], activeId: string | null): Set<string> {
-  const out = new Set<string>();
-  if (nodes.length <= LABEL_ALL_UP_TO) {
-    for (const n of nodes) out.add(n.id);
-  } else {
-    const hubs = [...nodes].sort((a, b) => b.deg - a.deg).slice(0, LABEL_LIMIT);
-    for (const n of hubs) if (n.deg >= LABEL_DEGREE) out.add(n.id);
+/** The names a picture carries at one zoom: a few important ones when labels first appear, more as the person
+ *  zooms in, and everything once the notes are far enough apart to read.
+ *
+ *  Labelling every note as soon as the threshold is crossed is what made his graph "full of words for nothing
+ *  and completely unreadable": 58 notes meant 58 names. In the reference a name has to earn its place - the
+ *  hubs are named first and a leaf is named only when the zoom has opened the picture up - and the names fade
+ *  in rather than switching on.
+ */
+export function labelsAtZoom(
+  nodes: readonly GraphNode[],
+  zoom: number,
+  labelZoom: number,
+  activeId: string | null,
+): { ids: Set<string>; alpha: number } {
+  const ids = new Set<string>();
+  const level = labelZoom > 0 ? zoom / labelZoom : 1;
+  if (level < 1) return { ids, alpha: 0 };
+  // How important a note has to be to be named, and how many names the picture may hold at this zoom.
+  const minDegree = Math.max(1, Math.round(LABEL_DEGREE_AT / level));
+  const cap = Math.max(3, Math.round(LABEL_NAMES_AT * level * level));
+  const ranked = [...nodes].sort((a, b) => b.deg - a.deg);
+  for (const n of ranked) {
+    if (ids.size >= cap) break;
+    if (n.deg >= minDegree) ids.add(n.id);
   }
-  if (activeId) out.add(activeId);
+  // The note he is in is always named, whatever the crowd.
+  if (activeId && nodes.some((n) => n.id === activeId)) ids.add(activeId);
+  // Fade in over the first stretch above the threshold, so crossing it is not a switch being thrown.
+  const alpha = Math.max(0, Math.min(1, (level - 1) / LABEL_FADE));
+  return { ids, alpha };
+}
+
+/** The degree a note needs to be named where labels first appear, and the names a picture holds there. */
+export const LABEL_DEGREE_AT = 6;
+export const LABEL_NAMES_AT = 5;
+/** How far above the threshold the names take to reach full strength, as a multiple of it. */
+export const LABEL_FADE = 0.6;
+
+/** A label, where it would be drawn: the text's centre and the box it covers. */
+export type LabelCandidate = { id: string; x: number; y: number; w: number; h: number };
+
+/** Which labels can be drawn where they are without two of them touching, and without one covering a dot.
+ *
+ *  Two labels on top of each other read as neither, and a label over a dot hides the thing it names: in the
+ *  reference nothing overlaps, and every word it draws is legible. The order of `candidates` is the rule for
+ *  who gives way, so the caller passes the hubs and the open note first and a leaf last.
+ */
+export function labelsThatFit(
+  candidates: readonly LabelCandidate[],
+  dots: readonly { id?: string; x: number; y: number; r: number }[],
+  gap = 2,
+): Set<string> {
+  const taken: LabelCandidate[] = [];
+  const out = new Set<string>();
+  for (const c of candidates) {
+    const left = c.x - c.w / 2, top = c.y - c.h / 2, right = left + c.w, bottom = top + c.h;
+    let clear = true;
+    for (const t of taken) {
+      const tl = t.x - t.w / 2, tt = t.y - t.h / 2;
+      if (left < tl + t.w + gap && right + gap > tl && top < tt + t.h + gap && bottom + gap > tt) { clear = false; break; }
+    }
+    if (clear) {
+      for (const d of dots) {
+        // Its own dot is where the label belongs, so it is not an obstacle: the label hangs under it by
+        // design, and counting it would drop every label at any zoom where the two nearly touch.
+        if (d.id === c.id) continue;
+        // The nearest point of the box to the dot's centre, so the test is a box against a circle and not a
+        // box against a box: a label may sit beside a dot, not on it.
+        if (Math.abs(d.x - c.x) > c.w / 2 + d.r + gap || Math.abs(d.y - c.y) > c.h / 2 + d.r + gap) continue;
+        const nx = Math.max(left, Math.min(d.x, right));
+        const ny = Math.max(top, Math.min(d.y, bottom));
+        if (Math.hypot(nx - d.x, ny - d.y) < d.r + gap) { clear = false; break; }
+      }
+    }
+    if (clear) { taken.push(c); out.add(c.id); }
+  }
   return out;
 }
 
@@ -393,6 +480,19 @@ export type GraphView = { zoom: number; panX: number; panY: number };
 
 export const ZOOM_MIN = 0.2;
 export const ZOOM_MAX = 3;
+/** The floor a *fit* may go to, which is not the floor a pinch may.
+ *
+ *  Fitting is the promise that everything comes back into the picture, and a layout can legitimately be
+ *  wider than a phone at the interaction floor: a note with two hundred links spreads the ring it sits in,
+ *  and at zoom 0.2 a 390px canvas shows 1,950px of world. A fit clamped to that floor would answer "here is
+ *  everything" while drawing a third of it. So the fit may go lower - far enough to hold the whole of
+ *  WORLD_LIMIT across a phone, 390 / (2 * 20,000) - and a pinch still stops at ZOOM_MIN, because a person
+ *  zooming out by hand wants to stop somewhere readable. */
+export const FIT_ZOOM_MIN = 0.005;
+/** The furthest a node may be laid out from the origin, in world pixels. The centre pull keeps a real layout
+ *  within a few hundred pixels; this is the guard that makes "a node somewhere the view cannot reach" a
+ *  thing that cannot happen at all, whatever the forces do. */
+export const WORLD_LIMIT = 20_000;
 export const VIEW_DEFAULTS: GraphView = { zoom: 1, panX: 0, panY: 0 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -407,7 +507,70 @@ export function zoomAt(view: GraphView, factor: number, at: { x: number; y: numb
 
 /** The view that fits every node in the canvas, with a margin so a node's circle and label are not cut
  *  off at the edge. */
-export function fitView(nodes: readonly GraphNode[], width: number, height: number, padding = 40): GraphView {
+/** How much room a node needs around its centre on screen: the biggest dot, and the label under it. */
+export const LABEL_BAND = 34;
+
+/** How long the picture keeps breathing after the layout settles, in milliseconds. The drift exists so the
+ *  graph does not look dead the moment it stops, and that impression is made in the first seconds; after this
+ *  it is a still picture that wakes for a three-pixel wobble, which on a phone is heat and battery. The number
+ *  lives here so the test that waits for the app to go quiet waits for the same length of time the app uses. */
+export const IDLE_DRIFT_MS = 10_000;
+
+/** How much of the picture must still be on the canvas after any pan or zoom: a quarter of the canvas's
+ *  shorter side. Enough that a note is visibly there and the picture can always be dragged back. */
+export const KEEP_FRACTION = 0.25;
+
+/** The one rule every view change obeys, whatever moved it: a pan, a pinch, a wheel, the zoom buttons, a fit.
+ *
+ *  Two promises. If the whole picture fits on the canvas it stays wholly on it - that is what "all the notes
+ *  show" means when there is room for them. If the picture is bigger than the canvas (which is what zooming
+ *  in is for), at least a quarter of the canvas's shorter side still shows part of it, so no gesture can put
+ *  the notes somewhere with nothing on screen to grab and no hint of which way they went.
+ *
+ *  It used to keep the content's *centre* on the canvas, which was the wrong rule in both directions: at a
+ *  zoom where the picture is wider than the screen it forbade looking at the outer clusters at all, and a
+ *  zoom - unlike a pan - was never clamped, so a pinch on an empty corner could push every note off the frame
+ *  and leave a blank canvas. Clamping here, in one place, is what makes both of those unreachable. */
+export function clampView(view: GraphView, nodes: readonly GraphNode[], width: number, height: number): GraphView {
+  if (!nodes.length || width <= 0 || height <= 0) return view;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of nodes) {
+    if (n.x < minX) minX = n.x;
+    if (n.x > maxX) maxX = n.x;
+    if (n.y < minY) minY = n.y;
+    if (n.y > maxY) maxY = n.y;
+  }
+  // Where the picture lands on the canvas. A node is a dot with a label under it, not a point, so the band it
+  // needs is part of the rectangle: a picture fitted to its centres alone has its last name off the edge.
+  const left = width / 2 + view.panX + minX * view.zoom - LABEL_BAND;
+  const right = width / 2 + view.panX + maxX * view.zoom + LABEL_BAND;
+  const top = height / 2 + view.panY + minY * view.zoom - LABEL_BAND;
+  const bottom = height / 2 + view.panY + maxY * view.zoom + LABEL_BAND;
+  const shift = (near: number, far: number, room: number) => {
+    if (far - near <= room) {
+      // It fits: keep all of it on the canvas, moving it only as far as it must go to be inside.
+      if (near < 0) return -near;
+      if (far > room) return room - far;
+      return 0;
+    }
+    // Bigger than the canvas: keep a slice of it in view.
+    const keep = room * KEEP_FRACTION;
+    if (far < keep) return keep - far;
+    if (near > room - keep) return room - keep - near;
+    return 0;
+  };
+  const dx = shift(left, right, width);
+  const dy = shift(top, bottom, height);
+  return dx || dy ? { zoom: view.zoom, panX: view.panX + dx, panY: view.panY + dy } : view;
+}
+
+export function fitView(
+  nodes: readonly GraphNode[],
+  width: number,
+  height: number,
+  padding = 40,
+  labelHalf = LABEL_BAND,
+): GraphView {
   if (!nodes.length || width <= 0 || height <= 0) return { ...VIEW_DEFAULTS };
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const n of nodes) {
@@ -416,9 +579,17 @@ export function fitView(nodes: readonly GraphNode[], width: number, height: numb
     if (n.y < minY) minY = n.y;
     if (n.y > maxY) maxY = n.y;
   }
-  const spanX = Math.max(1, maxX - minX) + padding * 2;
-  const spanY = Math.max(1, maxY - minY) + padding * 2;
-  const zoom = clamp(Math.min(width / spanX, height / spanY), ZOOM_MIN, ZOOM_MAX);
+  // A node is not a point: its dot has a radius and its label hangs under it. Fitting the centres alone put the
+  // right-hand note's name off the edge of the screen on his phone, which is what Fit looked like it was for.
+  // Both the padding and that band are screen pixels, so they come off the room before the scale is solved.
+  // The band is only a floor for the horizontal room: a name is drawn at a fixed size on screen, so a long
+  // title is wider than the band at any zoom, and a fixed band left "Welcome to MindCraft" hanging off the
+  // right edge of his phone after a Fit. The caller passes the widest half-label it can draw, in screen pixels.
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  const roomX = Math.max(1, width - 2 * (padding + Math.max(LABEL_BAND, labelHalf)));
+  const roomY = Math.max(1, height - 2 * (padding + LABEL_BAND));
+  const zoom = clamp(Math.min(roomX / spanX, roomY / spanY), FIT_ZOOM_MIN, ZOOM_MAX);
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
   return { zoom, panX: -cx * zoom, panY: -cy * zoom };

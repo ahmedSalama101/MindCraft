@@ -1,5 +1,7 @@
 # Roadmap
 
+> Superseded for planning by `DEVELOPMENT_ROADMAP.md` (2026-12-11). This file is kept as the record of the Phase 1 plan and of what actually landed.
+
 Status: draft v0.1 (2026-12-04). Phases follow the master prompt. Each phase ends with a report of what is implemented, tested and still open.
 
 ## Phase 0: discovery and architecture (this commit)

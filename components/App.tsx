@@ -2,11 +2,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import Editor from "./Editor";
-import Graph from "./Graph";
+import GraphWhenReady from "./GraphWhenReady";
+import HiddenLinkModal from "./HiddenLinkModal";
+import { HIDDEN_OFF_LINE, hiddenCalibration, hiddenLine, hiddenPairs, pairKey, type HiddenPair } from "@/lib/hidden-links";
+import { readMeasured, writeMeasured, measuredKey } from "@/lib/hidden-measured";
+import { calibrateHidden, CALIBRATION_PAIRS } from "@/lib/hidden-calibrate";
+import { embeddingConfigOf } from "@/lib/embedding-providers";
+import { featureOn } from "@/lib/ai";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
-import { AIConfig, emptyConfig, loadConfig } from "@/lib/ai";
+import SemanticSettings from "./SemanticSettings";
+import { useSemantic, broadcastSemanticErase } from "./useSemantic";
+import { clearSemantic, countSemanticRows } from "@/lib/semantic-store";
+import { cascade, type SemanticHit } from "@/lib/semantic";
+import { AI_FEATURES, AIConfig, emptyConfig, loadConfig, saveAIFeatures, type AIFeature } from "@/lib/ai";
 import { debugFlag } from "@/lib/tap-debug";
+import { feelEnd, feelStart } from "@/lib/feel";
 import { DOCS, SETTINGS_STORE, SaveState, StoreNotReadable, Workspace, WORKSPACE_KEY, clearDocs, describeStorageError, docKeys, putRecords, readDoc, readRecord, setPurgeInProgress, setStoreUnreadable, storeIsUnreadable, updateDoc } from "@/lib/store";
 import { createSerialQueue } from "@/lib/write-queue";
 import { clearAllStored, clearLegacyPreferences, migrateLegacyPreferences, migrateLocalStorage } from "@/lib/migrate";
@@ -29,18 +40,19 @@ import {
 import { folderColor, resolveFolderHue } from "@/lib/folders";
 import SaveBanner, { SaveStatus } from "./SaveStatus";
 import { NOTE_CONTENT_LIMIT, NOTE_LIMIT, Note, WELCOME, activeNotes, adoptIncoming, findByTitle, isDeleted, norm, snippet, trashedNotes, uid, uniqueTitle, sanitizeNotes, sanitizeFolders, migrateBrand } from "@/lib/notes";
-import { AssistSeen, EditConflict, editIfUnchanged } from "@/lib/assist";
+import { AssistSeen, EditConflict, assistRefusal, editIfUnchanged, withAssistText } from "@/lib/assist";
+import { withTags } from "@/lib/auto-tags";
 import { linkTargets, renameLinks } from "@/lib/links";
 import { duplicateNote } from "@/lib/commands/note-commands";
 import { downloadNote } from "@/lib/export-note";
 import { LARGE_NOTE_CHARS } from "@/lib/limits";
-import { tagCounts, hasTag, noteTags } from "@/lib/tags";
-import { runSearch, snippetTerm } from "@/lib/search";
+import { tagCounts, hasTag, noteTags, noteTagsCached } from "@/lib/tags";
+import { parseQuery, runSearch, snippetTerm } from "@/lib/search";
 import { type Theme, applyAccent, applyTheme, legacyTheme } from "@/lib/theme";
 import { accentTokens } from "@/lib/accent";
 import AccentPicker from "./AccentPicker";
 import Palette, { PaletteAction } from "./Palette";
-import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, restoreFile } from "@/lib/attachments";
+import { AttachmentTooLarge, allFiles, base64ToBlob, clearFiles, listFiles, loadAllUrls, putFile, remapAttachmentRefs, removeFile, restoreFile } from "@/lib/attachments";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { AIMark, BookmarksIcon, ExternalIcon, GraphIcon, LinkIcon, MoreIcon, NoteIcon, PlusIcon, SearchIcon, StarIcon } from "@/components/icons";
 import { BackupError, buildBackup, parseBackup, revisionsForImport } from "@/lib/backup";
@@ -48,8 +60,9 @@ import { BOOKMARKS_FOLDER, favouritedNotes, isBookmark } from "@/lib/favourites"
 import { ConfirmDialog, type Confirm, type PendingConfirm } from "./ConfirmDialog";
 import { LIST_SORTS, readListSort, readListSortOnServer, sortNotes, subscribeListSort, writeListSort, type ListSort } from "@/lib/list-sort";
 import ColourPalette from "./ColourPalette";
-import { chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
+import { chosenColour, chosenHue, noteColor, noteHue, withNoteColour } from "@/lib/note-colour";
 import { bookmarkNameFrom, firstLink } from "@/lib/bookmark-url";
+import { clippedBody } from "@/lib/clip";
 import { createSpace, deleteSpace, ensureSpaces, listSpaces, mirrorOnHide, openCurrentSpace, renameSpace, restoreSpace, saveSpaceNotes, adoptCommitted, switchSpace, workspaceKey, type SavedNotes, type Space } from "@/lib/spaces";
 import { reconcile } from "@/lib/merge-notes";
 import { toggleFavourite } from "@/lib/commands/note-commands";
@@ -57,6 +70,8 @@ import { Revision, allRevisions, clearRevisions, importRevisions, readRevisions,
 import { confirmEmptyTrash, emptyTrashWithHistory } from "@/lib/trash";
 import Trash from "./Trash";
 import { NoteRow } from "./NoteRow";
+import { VirtualList } from "./VirtualList";
+import { useEnter, useMotionReady } from "./motion";
 import NoteMenu, { type NoteMenuItem } from "./NoteMenu";
 
 /** The preview line under a row's title: the note's text with headings and fences stripped, cut to 96
@@ -71,6 +86,10 @@ const previewOf = (n: Note) => {
   // "--- year: --- aragraph one", which is neither the note nor a useful summary of it.
   const body = parseFrontmatter(n.content)?.body ?? n.content;
   const text = body
+    // A reference to an attached file is not the note's words: an id in a list row is an internal detail
+    // leaking into the only line a person reads. It is dropped whole, picture and link alike.
+    .replace(/!?\[[^\]\n]*\]\(\s*attach:[^)\s]+\s*\)/g, " ")
+    .replace(/attach:[A-Za-z0-9_-]+/g, " ")
     .replace(/^#{1,6}\s.*$/gm, "")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/[*_`>#[\]]/g, "")
@@ -83,10 +102,16 @@ const previewOf = (n: Note) => {
 import { NoteResultRow } from "./NoteResultRow";
 import type { MenuVia } from "./useRowMenu";
 import { createSession } from "@/lib/commands/session";
-import { appendCapture, appendToNote, createFolder, createNote, deleteNote, insertText, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit } from "@/lib/commands/note-commands";
+import { appendCapture, appendToNote, createFolder, createNote, deleteNote, insertText, moveNote, renameNote, replaceAcrossNotes, restoreFromTrash, textEdit, vaultImport } from "@/lib/commands/note-commands";
 import { effectiveBindings, labelFor, resolve } from "@/lib/commands/keymap";
 import { afterCommand, afterTyping, undoRoute } from "@/lib/editor/undo-routing";
 import HotkeySettings from "./HotkeySettings";
+import VaultImport from "./VaultImport";
+import { folderReader, importVault, zipReader, type ImportProgress, type VaultReader, type VaultResult } from "@/lib/vault-import";
+import { stageVault } from "@/lib/vault-stage";
+import { testCopyNotice } from "@/lib/build-info";
+import { exportWithAttachments } from "@/lib/vault-export";
+import { writeZip } from "@/lib/zip";
 import RescueSection from "./RescueSection";
 import SpaceMenu from "./SpaceMenu";
 import BookmarkDialog, { type BookmarkDraft } from "./BookmarkDialog";
@@ -128,7 +153,7 @@ type Tab = "notes" | "bookmarks" | "favourites" | "graph" | "ai" | "settings";
  *  what folders exist. Twelve hues, because the interface owns saturation and lightness and the person
  *  owns only the hue - which is what keeps a colour chosen in light mode readable in dark. */
 
-function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number; onPick: (h: number | null) => void }) {
+function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number | string; onPick: (value: number | string | null) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
@@ -143,7 +168,7 @@ function FolderColorMenu({ folder, hue, onPick }: { folder: string; hue: number;
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} aria-hidden="true" />
           <div className="absolute end-0 top-8 z-30 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]">
-            <ColourPalette hue={hue} clearLabel="Default from name" onPick={(h) => { onPick(h); setOpen(false); }} />
+            <ColourPalette value={hue} clearLabel="Default from name" onPick={onPick} onDone={() => setOpen(false)} />
           </div>
         </>
       )}
@@ -274,9 +299,19 @@ function BookmarkRow({ note, onOpen }: { note: Note; onOpen: (id: string) => voi
   );
 }
 
+/** The sidebar's list column. It is a component of its own because its entrance is decided when it
+ *  mounts: `useEnter` answers "was this mounted before the app's first paint?", and the pane the app opens
+ *  on must not fade while the pane a tab switch brings in must. Keyed on the tab by the caller, so each
+ *  tab is a fresh mount. */
+function Pane({ children }: { children: React.ReactNode }) {
+  const enter = useEnter();
+  return <div className={`${enter} flex min-h-0 flex-1 flex-col`}>{children}</div>;
+}
+
 /** A temporary instrument, loaded only for a page opened with `?debug=1`: it prints what the phone does with
  *  a touch, because a desktop browser cannot answer that. Delete it with the bug that needed it. */
 const TapDebug = dynamic(() => import("./TapDebug"), { ssr: false });
+const FeelReadout = dynamic(() => import("./FeelReadout"), { ssr: false });
 const subscribeNothing = () => () => {};
 const tapDebugInUrl = () => debugFlag(window.location.search);
 const tapDebugOnServer = () => false;
@@ -286,6 +321,11 @@ export default function App() {
   const [folders, setFolders] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState<Tab>("notes");
+  const [aiSetup, setAiSetup] = useState(false);
+  // Motion starts one frame after the app's first paint, never before it: the first screen a person sees
+  // is simply there, and everything they open after it moves.
+  useMotionReady(ready);
+
   const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -315,9 +355,15 @@ export default function App() {
    *  arrives with the subscription. */
   const sortBy = useSyncExternalStore(subscribeListSort, readListSort, readListSortOnServer);
   const [palette, setPalette] = useState(false);
+  /** Bumped whenever a note is opened, so the list that holds it scrolls it into view even when it is the
+   *  note that was already open (see openNote). */
+  const [revealToken, setRevealToken] = useState(0);
   // The flag lives in the URL, which only the browser has, so read it through a store instead of state set from
   // an effect: the server render and the first client render both say no.
   const tapDebug = useSyncExternalStore(subscribeNothing, tapDebugInUrl, tapDebugOnServer);
+  /** The same flag, readable inside callbacks that must not be re-created when it changes. */
+  const feelOn = useRef(tapDebug);
+  feelOn.current = tapDebug;
   /** The device's preferences. The record in IndexedDB is the source of truth; `theme` below is the mode
    *  resolved against the device, which is what gets painted. */
   const [prefs, setPrefs] = useState<Settings>(DEFAULT_SETTINGS);
@@ -353,6 +399,9 @@ export default function App() {
   /** The note whose version history the menu asked to open, consumed once by the editor. */
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
+  /** The vault import sheet, and the files the last import stored, so its undo can take them with it. */
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const vaultFiles = useRef<string[]>([]);
   const [revs, setRevs] = useState<{ noteId: string; list: Revision[] }>({ noteId: "", list: [] });
   /** The newest snapshot, so a retry re-sends the latest text and not the text of the failed attempt. */
   const latest = useRef<Workspace | null>(null);
@@ -388,8 +437,14 @@ export default function App() {
       // legacy key, and the spaces migration copies that key. A failure here is remembered, not acted on
       // yet: a device whose old notebook could not be moved must not be seeded with starter notes.
       let migrationFailed: string | null = null;
+      // What the move could not take out of the old copy, said once the notebook is on screen: the records
+      // it left behind are still in the browser's saved notes, and that is worth knowing before anything
+      // writes over them.
+      let migrationNote: string | null = null;
       try {
-        await migrateLocalStorage();
+        const moved = await migrateLocalStorage();
+        if (moved.status === "failed") migrationFailed = moved.error;
+        else if (moved.status === "migrated" && moved.keptSource) migrationNote = moved.keptSource;
       } catch (err) {
         migrationFailed = err instanceof Error ? err.message : String(err);
       }
@@ -450,6 +505,7 @@ export default function App() {
             r.duplicates ? `${r.duplicates} sharing an id with another note` : "",
           ].filter(Boolean);
           if (fixed.length) setToast(`Kept every stored note, and repaired ${fixed.join(", ")}`);
+          else if (migrationNote) setToast(migrationNote);
           if (spaces.status === "ready" && spaces.recovered.length > 0) {
             setToast(`Found ${spaces.recovered.length} notebook${spaces.recovered.length === 1 ? "" : "s"} this build did not know about, and kept ${spaces.recovered.length === 1 ? "it" : "them"} as ${spaces.recovered.join(", ")}.`);
           }
@@ -709,6 +765,7 @@ export default function App() {
   // make every row's props change and defeat the row memo on every keystroke. It reads the workspace
   // from the ref the session already keeps current, so it never needs `notes` in its dependencies.
   const openNote = useCallback((id: string) => {
+    const feelToken = feelOn.current ? feelStart("open note") : null;
     const n = workspace.current.notes.find((x) => x.id === id);
     // The note as it stands becomes a version, so whatever this editing session changes can be undone
     // back to it. Recording is per session, not per keystroke; identical snapshots are not repeated.
@@ -718,10 +775,15 @@ export default function App() {
     setActiveId(id);
     setOpen(true);
     setTrashOpen(false);
+    // Asking for a note is also asking to see where it is. The list scrolls the open note into view, and this
+    // counter is what makes that happen when the note is the one already open: opening it from a link or from
+    // find-in-list is a request to look at it, not a request to leave the list where it is.
+    setRevealToken((t) => t + 1);
     // A history request belongs to the note that asked for it. Opening any other note drops it, so the
     // panel does not open later on a note nobody asked about.
     setHistoryFor((f) => (f === id ? f : null));
     setTab((t) => (t === "graph" || t === "settings" || t === "ai" ? "notes" : t));
+    if (feelToken) feelEnd(feelToken);
   }, []);
   const openNoteMenu = useCallback((id: string, trigger: HTMLElement, via: MenuVia) => {
     setNoteMenu({ id, trigger, via });
@@ -761,7 +823,7 @@ export default function App() {
     { id: "trash", label: "Move to Trash", danger: true, onSelect: () => remove(n.id) },
   ];
 
-  const create = (title?: string, folder = "", content?: string, options: { open?: boolean } = {}): string | null => {
+  const create = (title?: string, folder = "", content?: string, options: { open?: boolean; writtenBy?: "ai" } = {}): string | null => {
     // A note that cannot be saved is a note that vanishes on the next reload, so it is not made at all
     // while the start is failed: the person is told, and the editor never opens on it.
     const refused = refuseWrite();
@@ -769,7 +831,7 @@ export default function App() {
     const id = uid();
     // The command makes the title unique, seeds the heading from it and reads the clock at the moment it
     // runs, so all three happen in one place and the new note has an undo entry like any other change.
-    const out = session.run(createNote({ id, title: title || "Untitled", folder, content }));
+    const out = session.run(createNote({ id, title: title || "Untitled", folder, content, writtenBy: options.writtenBy }));
     // A refused command must not open a note: the id is only a note once the command applied it, and
     // opening it regardless is how a person ends up looking at a note that does not exist.
     if (!out.ok) { setToast(out.reason); return null; }
@@ -779,10 +841,12 @@ export default function App() {
     return id;
   };
 
-  /** A bookmark is a note in the Bookmarks folder whose body is the link (lib/favourites.ts), so adding one is
-   *  the ordinary create with two fields filled in. The page's title, if it arrives, renames the note only
-   *  while the note still carries the name this function gave it - a rename the person made is never
-   *  overwritten. */
+  /** A bookmark is a note in the Bookmarks folder whose first line is the link and whose body carries the
+   *  page (lib/bookmark-note.ts), so adding one is the ordinary create with the link in it. Nothing waits on
+   *  the network: the note exists at once as the link, and the page is written into it when the read that
+   *  the dialog started answers. The page's title renames the note only while the note still carries the
+   *  name this function gave it - a rename the person made is never overwritten - and its text is written
+   *  only into a body still holding the link alone, which is what this function left. */
   const addBookmark = (draft: BookmarkDraft) => {
     const title = draft.name || bookmarkNameFrom(draft.url);
     const id = create(title, BOOKMARKS_FOLDER, draft.url, { open: false });
@@ -791,14 +855,26 @@ export default function App() {
     setTab("bookmarks");
     setOpen(false);
     setToast(`Added “${title}”.`);
-    if (draft.name) return;
     // The command makes a title unique, so the baseline is what the note is actually called now.
     const baseline = workspace.current.notes.find((note) => note.id === id)?.title ?? title;
-    void draft.title.then((pageTitle) => {
-      if (!pageTitle) return;
+    void draft.page.then(async (page) => {
+      // Gone, or in the Trash: a write into it would put a note the person threw away back in front of them.
+      const arrived = workspace.current.notes.find((note) => note.id === id);
+      if (!arrived || arrived.deletedAt !== undefined) return;
+      if (!draft.name && page?.title && arrived.title === baseline) {
+        session.run(renameNote({ noteId: id, title: page.title }));
+      }
       const current = workspace.current.notes.find((note) => note.id === id);
-      if (!current || current.title !== baseline) return;
-      session.run(renameNote({ noteId: id, title: pageTitle }));
+      // The body is the link alone only until something writes in it, and that something is the person: a
+      // body that has moved on is theirs, and the page does not overwrite it.
+      if (!current || current.content !== draft.url) return;
+      // The pictures are fetched and stored here, so the body is written once, complete: a note that is
+      // written text-first and pictures-later would show its pictures arriving one at a time, and a note
+      // whose pictures arrived after a person started typing would have to overwrite what they wrote.
+      const body = await clippedBody(draft.url, page);
+      const still = workspace.current.notes.find((note) => note.id === id);
+      if (!still || still.deletedAt !== undefined || still.content !== draft.url) return;
+      if (body !== still.content) session.run(textEdit({ noteId: id, content: body }));
     });
   };
   const patch = (id: string, p: Partial<Note>) => {
@@ -925,6 +1001,20 @@ export default function App() {
   // Bypass 5 of 7, named at the top of this file: an assist-applied edit writes through the store's own
   // compare-and-set, so it never enters the session history. A later undo of an earlier step on this note
   // is therefore refused rather than silently reverting past it.
+  /** Turning one AI feature on where it is offered, instead of sending the person to the settings screen to
+   *  find a switch. It writes the same record the switch writes, so the two cannot disagree, and it says what
+   *  it did. Turning a feature on sends nothing: the first request is still the one they ask for. */
+  const enableFeature = useCallback(async (id: AIFeature) => {
+    const features = { ...cfg.features, [id]: true };
+    try {
+      await saveAIFeatures(features);
+      setCfg({ ...cfg, features });
+      setToast(`${AI_FEATURES[id]} is on. Nothing is sent until you use it.`);
+    } catch (err) {
+      setToast(describeStorageError(err));
+    }
+  }, [cfg, setCfg]);
+
   const applyEdit = useCallback(async (id: string, seen: AssistSeen, change: (n: Note) => Note) => {
     const refused = refuseWrite();
     if (refused) return { ok: false as const, reason: refused };
@@ -971,7 +1061,66 @@ export default function App() {
     if (name && !folders.includes(name)) session.run(createFolder({ name }));
   };
 
-  const results = useMemo(() => runSearch(live, q).slice(0, 50), [q, live]);
+  const results = useMemo(() => runSearch(live, q), [q, live]);
+  const semantic = useSemantic(ready && !loadFailed ? spaceId.current : "", live, tab === "ai", cfg, featureOn(cfg, "hidden"));
+  // The links meaning implies. Nothing is computed and no vector is read until the switch is on, and a space
+  // whose index was never calibrated for its own model draws nothing rather than borrowing a threshold.
+  const hiddenOn = featureOn(cfg, "hidden");
+  // Thresholds measured on this device, by this person, for the models they actually use.
+  const [measured, setMeasured] = useState<Record<string, number>>(() => readMeasured());
+  const [calibrating, setCalibrating] = useState<null | { state: "running" | "done" | "failed"; note?: string }>(null);
+  const hidden = useMemo(() => {
+    if (!hiddenOn) return { pairs: [] as HiddenPair[], reason: "", calibratable: false };
+    const snapshot = semantic.snapshot;
+    const meta = snapshot?.meta ?? null;
+    const calibration = hiddenCalibration(meta, measured);
+    if (!calibration.ok) return { pairs: [] as HiddenPair[], reason: calibration.reason, calibratable: !!meta && !!embeddingConfigOf(cfg) };
+    if (!snapshot) return { pairs: [] as HiddenPair[], reason: "The index is still loading.", calibratable: false };
+    return { pairs: hiddenPairs(snapshot, live, { min: calibration.min, measured }), reason: "", calibratable: false };
+  }, [hiddenOn, semantic.snapshot, live, measured, cfg]);
+  /** Measures the line for the model this space was indexed with, on the person's own key, once. */
+  const runCalibration = async () => {
+    const snapshot = semantic.snapshot;
+    const meta = snapshot?.meta;
+    const config = embeddingConfigOf(cfg);
+    if (!meta || !config) return;
+    const ctl = new AbortController();
+    setCalibrating({ state: "running" });
+    try {
+      const result = await calibrateHidden(config, ctl.signal);
+      if (!result) { setCalibrating({ state: "failed", note: "The provider returned nothing to measure." }); return; }
+      setMeasured(writeMeasured(measuredKey(meta.provider, meta.model), result.min));
+      setCalibrating({ state: "done", note: result.overlap > 0
+        ? `Measured at ${result.min}, but ${result.overlap} pair(s) landed on the wrong side of the line, so these links are weaker than they look.`
+        : `Measured at ${result.min} for ${meta.model}.` });
+    } catch (e) {
+      setCalibrating({ state: "failed", note: e instanceof Error ? e.message : "The measurement could not finish." });
+    }
+  };
+  const [hiddenOpen, setHiddenOpen] = useState<HiddenPair | null>(null);
+  const semanticQuery = useRef<AbortController | null>(null);
+  const [semanticResults, setSemanticResults] = useState<{ query: string; approval: string | undefined; hits: SemanticHit[]; status: string } | null>(null);
+  useEffect(() => () => { semanticQuery.current?.abort(); }, [semantic.lookup]);
+  const searchByMeaning = async (text: string) => {
+    if (!semantic.lookup || !text.trim() || text.length > 1000 || results.length >= 3) return;
+    const parsed = parseQuery(text);
+    // Exact, tag and folder filters are deliberate constraints, not something to reinterpret remotely.
+    if (!parsed.words.length || parsed.exact.length || parsed.tags.length || parsed.paths.length || /(?:^|\s)(?:tag|path):/i.test(text)) return;
+    semanticQuery.current?.abort();
+    const ctl = new AbortController();
+    semanticQuery.current = ctl;
+    setSemanticResults({ query: text, approval: semantic.meta?.approval, hits: [], status: "Searching by meaning…" });
+    try {
+      const hits = await semantic.lookup(text, results.map((note) => ({ note })), 20, ctl.signal);
+      if (!ctl.signal.aborted) setSemanticResults({ query: text, approval: semantic.meta?.approval, hits, status: hits.length ? "Includes matches by meaning" : "No extra matches by meaning." });
+    } catch {
+      if (!ctl.signal.aborted) setSemanticResults({ query: text, approval: semantic.meta?.approval, hits: [], status: "Couldn't search by meaning. Word matches are still shown." });
+    }
+  };
+  const submitted = semantic.lookup && semanticResults?.query === q && semanticResults.approval === semantic.meta?.approval ? semanticResults : null;
+  const displayResults = submitted?.hits.length
+    ? cascade(results.map((note) => ({ note })), submitted.hits.filter(({ note }) => live.includes(note)), Number.POSITIVE_INFINITY)
+    : results;
   const tags = useMemo(() => tagCounts(live), [live]);
   /** Each note's tags as one string, for the rows. A map of strings rather than lists so a row's props stay
    *  identical between keystrokes and the memoised row is skipped. */
@@ -980,7 +1129,7 @@ export default function App() {
     for (const n of live) {
       // The same reading the chips and the filter use, so a row cannot disagree with the tag it was
       // filtered by: the note's own frontmatter tags count, not only the ones written inline.
-      const t = noteTags(n);
+      const t = noteTagsCached(n);
       if (t.length) m.set(n.id, t.join(", "));
     }
     return m;
@@ -995,12 +1144,26 @@ export default function App() {
   const [orphans, setOrphans] = useState(false);
   /** How many links out from the open note the graph shows. 0 is the whole notebook. */
   const [gDepth, setGDepth] = useState(0);
+  /** Whether the graph's own settings are showing. Closed by default: the picture is the screen. */
+  const [gSettings, setGSettings] = useState(false);
 
   /** Only the graph tab draws this, and building it scans every note's content, so it is computed only
    *  while the graph is on screen: typing happens on the notes tab, where this now costs nothing. It
    *  still recomputes on every input that can change the graph, because `tab` is a dependency: leaving
    *  the tab and coming back is a recompute, never a stale list. The empty value is a module constant
    *  so the gated result has a stable identity. */
+  /** The layout numbers the graph sliders set. Memoised on the three values, not on the whole record: a
+   *  change to any other preference must not rebuild the graph. */
+  const graphOptions = useMemo(
+    () => ({
+      repulsion: prefs.graph.forces.repel,
+      springLength: prefs.graph.forces.link,
+      centrePull: prefs.graph.forces.centre,
+      solver: prefs.graph.solver,
+    }),
+    [prefs.graph.forces.repel, prefs.graph.forces.link, prefs.graph.forces.centre, prefs.graph.solver],
+  );
+
   const graphNotes = useMemo(() => {
     if (tab !== "graph") return NO_NOTES;
     const linked = new Set<string>();
@@ -1026,7 +1189,7 @@ export default function App() {
   /** A folder's colour, set from the folder's own row. Painted first and written after, like the theme:
    *  the dot, the tab and (later) every node in the graph change on the same frame, because they all read
    *  the one resolver. `null` removes the override and the name gives the colour again. */
-  const setFolderHue = async (folder: string, hue: number | null) => {
+  const setFolderHue = async (folder: string, hue: number | string | null) => {
     const next = { ...prefs.folderHues };
     if (hue === null) delete next[folder]; else next[folder] = hue;
     setPrefs({ ...prefs, folderHues: next });
@@ -1035,6 +1198,21 @@ export default function App() {
       setPrefs(written);
     } catch (err) {
       setToast(err instanceof SettingsConflict ? err.message : `That colour could not be saved. ${describeStorageError(err)}`);
+    }
+  };
+
+  /** The graph's numbers, from its settings panel. The slider paints immediately and the record is written
+   *  when the finger comes up: a slider that waits for a transaction stutters, and a slider that never
+   *  writes forgets. */
+  const setGraph = (next: Settings["graph"]) => setPrefs({ ...prefs, graph: next });
+  // The value is passed in rather than read back from `prefs`: a checkbox and its write happen in the same
+  // handler, and reading the record there would read the one from before the click and undo it.
+  const commitGraph = async (graph: Settings["graph"]) => {
+    try {
+      const written = await patchSettings(() => ({ graph }));
+      setPrefs(written);
+    } catch (err) {
+      setToast(err instanceof SettingsConflict ? err.message : `Those graph settings could not be saved. ${describeStorageError(err)}`);
     }
   };
 
@@ -1292,9 +1470,10 @@ export default function App() {
     ...templates.map((t) => ({ id: "tpl:" + t.id, label: "New note from template: " + t.title, hint: "template", run: () => fromTemplate(t) })),
     { id: "search", label: "Search notes", run: () => { setTab("notes"); setOpen(false); document.getElementById("note-search")?.focus(); } },
     { id: "graph", label: "Open graph", run: () => { setTab("graph"); setOpen(false); } },
-    { id: "ai", label: "Open AI", run: () => { setTab("ai"); setOpen(false); } },
+    { id: "ai", label: "Open AI", run: () => { setAiSetup(false); setTab("ai"); setOpen(false); } },
     { id: "more", label: "Settings, backup and import", run: () => { setTab("settings"); setOpen(false); } },
     { id: "export", label: "Export backup (.json)", run: exportAll },
+    { id: "exportmd", label: "Export as Markdown files (.zip)", hint: "vault", run: exportVault },
     { id: "import", label: "Import backup or .md file", run: () => fileRef.current?.click() },
     { id: "trash", label: `Trash (${trashed.length})`, hint: "deleted notes", run: () => { setTrashOpen(true); setOpen(false); setTab("notes"); } },
     ...spaceList.live.map((space) => ({ id: "space:" + space.id, label: `Open space: ${space.name}`, hint: "space", run: () => { void switchToSpace(space.id); } })),
@@ -1355,6 +1534,40 @@ export default function App() {
     return index === undefined ? null : text.length;
   };
 
+  /** Every note as a .md file in its folder, with the files they reference, in one zip: the way back out that
+   *  mirrors the vault import. */
+  async function exportVault() {
+    try {
+      const stored = await allFiles();
+      const { files, attachments } = exportWithAttachments(live, stored.map((f) => ({ id: f.id, name: f.name })));
+      const total = attachments.reduce((n, a) => n + (stored.find((f) => f.id === a.id)?.size ?? 0), 0);
+      if (total > 50 * 1_048_576) {
+        const yes = await ask({
+          title: "Include the pictures?",
+          message: `The pictures these notes reference add up to ${(total / 1_048_576).toFixed(1)} MB, so the archive will be about that size and may take a while to write on a phone.`,
+          confirmLabel: "Include them",
+        });
+        if (!yes) return;
+      }
+      const byId = new Map(stored.map((f) => [f.id, f] as const));
+      const encoder = new TextEncoder();
+      const bytes: { path: string; bytes: Uint8Array<ArrayBuffer> }[] = [];
+      for (const a of attachments) {
+        const file = byId.get(a.id);
+        if (file) bytes.push({ path: a.path, bytes: new Uint8Array(await file.blob.arrayBuffer()) });
+      }
+      const blob = writeZip([...files.map((f) => ({ path: f.path, bytes: encoder.encode(f.text) })), ...bytes]);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `MindCraft vault ${new Date().toISOString().slice(0, 10)}.zip`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      setToast(`${files.length} notes${bytes.length ? ` and ${bytes.length} files` : ""} exported as Markdown.`);
+    } catch {
+      setToast("The export could not be written.");
+    }
+  }
+
   async function exportAll() {
     try {
       const stored = await allFiles();
@@ -1413,6 +1626,9 @@ export default function App() {
           return;
         }
         if (cut) setToast(`"${f.name}" is ${text.length.toLocaleString()} characters and a note holds ${NOTE_CONTENT_LIMIT.toLocaleString()}, so the note was imported with the end cut off.`);
+        // A plain .md import used to finish in silence: the row appeared and nothing said the file had been
+        // taken. The row is the evidence, and this is the word that goes with it.
+        else setToast(`Imported “${f.name}” as a note.`);
         return;
       }
       if (f.size > 300_000_000) { alert(`That file is ${(f.size / 1_048_576).toFixed(0)} MB, too large to open on a phone.`); return; }
@@ -1423,9 +1639,13 @@ export default function App() {
       // came with that file have to point at the copy that came in with them, not at the file already here.
       const renames = new Map<string, string>();
       const failedFiles: { id: string; name: string }[] = [];
+      // Every byte this import writes is remembered: an import that stops must leave the device as it found
+      // it, and the bytes are written before the notes so a note never points at a file that is not here yet.
+      const createdFiles: string[] = [];
       for (const rec of parsed.files) {
         try {
           const done = await restoreFile({ id: rec.id, name: rec.name, type: rec.type, blob: base64ToBlob(rec.data, rec.type) });
+          createdFiles.push(done.id);
           if (done.keptSeparately) { keptSeparately++; renames.set(rec.id, done.id); }
           else restored++;
         } catch {
@@ -1434,12 +1654,18 @@ export default function App() {
           failedFiles.push({ id: rec.id, name: rec.name });
         }
       }
+      /** Takes back the bytes this import wrote, for a refusal or a failed write. Best effort: bytes nothing
+       *  points at are harmless, and the promise that matters is that no note was touched. */
+      const discardFiles = async () => {
+        for (const id of createdFiles) await removeFile(id).catch(() => undefined);
+      };
       // A note may only be written if every file it references made it. Anything else writes notes whose
       // attachments are missing, which is the one thing an import must never do quietly.
       const referenced = new Set<string>();
       for (const n of parsed.notes) for (const m of n.content.matchAll(/attach:([A-Za-z0-9_-]+)/g)) referenced.add(m[1]);
       const blocking = failedFiles.filter((x) => referenced.has(x.id));
       if (blocking.length) {
+        await discardFiles();
         const named = blocking.slice(0, 3).map((x) => `"${x.name}"`).join(", ");
         alert(
           `Nothing was imported: ${blocking.length === 1 ? "a file this backup needs could not be read" : `${blocking.length} files this backup needs could not be read`} (${named}${blocking.length > 3 ? " and more" : ""}). The notes that use ${blocking.length === 1 ? "it" : "them"} were not written either, so this backup brought in no note that points at a file which could not be read.`,
@@ -1480,6 +1706,7 @@ export default function App() {
           return revs[workspaceKey(spaceId.current)];
         });
       } catch (err) {
+        await discardFiles();
         alert(`The notes could not be saved on this device, so nothing was imported. ${describeStorageError(err)}`);
         return;
       }
@@ -1494,7 +1721,7 @@ export default function App() {
       applyTheme(resolveTheme(importedPrefs.theme, devicePrefersDark()));
       applyAccent(accentTokens(importedPrefs.accentHue, resolveTheme(importedPrefs.theme, devicePrefersDark())));
       writeMirror(toMirror(importedPrefs, devicePrefersDark()));
-      const skipped = parsed.skippedFiles + (parsed.files.length - restored - keptSeparately);
+      const skipped = parsed.files.length - restored - keptSeparately;
       const kept = keptSeparately
         ? ` (${keptSeparately} ${keptSeparately === 1 ? "file was" : "files were"} already here, so the incoming copy was kept under a new id)`
         : "";
@@ -1540,14 +1767,86 @@ export default function App() {
         : parsed.settingsProblems.length
           ? ` ${parsed.settingsProblems.length} preference${parsed.settingsProblems.length === 1 ? "" : "s"} in this backup could not be read, so ${parsed.settingsProblems.length === 1 ? "it was" : "they were"} adjusted or reset.`
           : "";
-      alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}${prefsText}`);
+      // A note can come in pointing at a file the backup did not carry: the device it came from already had
+      // that reference dangling. Saying how many is the difference between a missing picture found later and
+      // one accounted for now.
+      const missingText = parsed.missingRefs.length
+        ? ` ${parsed.missingRefs.length} ${parsed.missingRefs.length === 1 ? "note points" : "notes point"} at an attached file this backup does not carry, so ${parsed.missingRefs.length === 1 ? "it is" : "they are"} still missing.`
+        : "";
+      // A record with no id or no title is kept, not dropped: the id or the title is rebuilt and the note's
+      // text is untouched. That is still a change to what the file said, so it is said out loud.
+      const repaired = parsed.repairs;
+      const repairedText = [
+        repaired.beyondLimit ? `${repaired.beyondLimit} past the ${NOTE_LIMIT}-note limit` : "",
+        repaired.ids ? `${repaired.ids} with no usable id` : "",
+        repaired.titles ? `${repaired.titles} with no title` : "",
+      ].filter(Boolean);
+      const repairedNote = repairedText.length ? ` ${repairedText.join(", ")} ${repairedText.length === 1 ? "was" : "were"} repaired so the ${repairedText.length === 1 ? "note" : "notes"} could come in.` : "";
+      alert(`Imported ${nNote(add.length)}${alreadyText}${restored ? ` and ${nFile(restored)} attached` : ""}${skipped > 0 ? ` (${nFile(skipped)} could not be read)` : ""}${skippedNotes}${repeatText}${dupText}${trashText}${bothNotes}${backText}${kept}${prefsText}${repairedNote}${missingText}`);
     } catch (e) { alert(e instanceof BackupError ? e.message : "Could not read that file."); }
   };
+
+  /** An Obsidian vault: read it, store its files, and commit its notes as one step.
+   *
+   *  The same rule as every other import in this app: nothing is announced before it is on the device, and a
+   *  failed write takes back both the notes and the bytes it stored. */
+  const runVaultImport = useCallback(async (
+    openReader: () => VaultReader | Promise<VaultReader>,
+    signal: AbortSignal,
+    onProgress: (p: ImportProgress) => void,
+  ): Promise<VaultResult> => {
+    const refused = refuseWrite();
+    if (refused) throw new Error(refused);
+    const reader = await openReader();
+    const fileIds: string[] = [];
+    // The device's own numbers, read now: the import's budget is whatever is left minus a headroom, so the
+    // app never picks a size for a phone it cannot see. A browser that will not say falls back inside
+    // lib/vault-import.ts, and the sheet says which path ran.
+    const storage = await navigator.storage?.estimate?.().then((e) => ({ quota: e.quota, usage: e.usage })).catch(() => null) ?? null;
+    const result = await importVault(reader, workspace.current.notes, {
+      storeFile: async (blob, name, type) => {
+        const id = crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 20) : Math.random().toString(36).slice(2, 14) + Date.now().toString(36);
+        const stored = await restoreFile({ id, name: name.slice(0, 200), type, blob });
+        fileIds.push(stored.id);
+        return { id: stored.id };
+      },
+      commit: (newNotes, newFolders) => {
+        const token = stageVault(newNotes, newFolders);
+        const out = session.run(vaultImport({ token, fileIds: fileIds.join(",") }));
+        if (!out.ok) setToast(out.reason);
+        return out.ok;
+      },
+      onProgress,
+      signal,
+      storage,
+    });
+    if (result.cancelled || result.notes === 0) return result;
+    vaultFiles.current = fileIds;
+    try {
+      // Written before it is reported, for the reason the .md import writes first: a note that is only in
+      // the app is a note a closed tab takes away, and the sheet would have said it arrived.
+      const sent = { notes: workspace.current.notes, folders: workspace.current.folders };
+      adoptSaved(sent, await serial(() => saveSpaceNotes(spaceId.current, sent)));
+    } catch (err) {
+      session.undo();
+      for (const id of fileIds) await removeFile(id).catch(() => undefined);
+      throw new Error(`The vault was read, but this device could not save the notebook, so nothing was imported. ${describeStorageError(err)}`);
+    }
+    return result;
+  }, [refuseWrite, session, serial, adoptSaved]);
+
+  /** The sheet's own undo: the notes in one step, and the bytes the import stored with them. */
+  const undoVaultImport = useCallback(() => {
+    const out = session.undo();
+    if (!out.ok) { setToast(out.reason); return; }
+    for (const id of vaultFiles.current) void removeFile(id);
+    vaultFiles.current = [];
+  }, [session]);
 
   const eraseAll = async () => {
     const yes = await ask({
       title: "Erase everything?",
-      message: "Every note, every folder and the saved AI key go from this device. This cannot be undone.",
+      message: "Every note, every folder, the semantic index and saved API keys go from this device. This cannot be undone.",
       confirmLabel: "Erase everything",
       destructive: true,
     });
@@ -1563,13 +1862,17 @@ export default function App() {
     // write already asked for has committed, and the flag then stops anything new.
     try { await serial(async () => undefined); } catch { /* a failed write has already been reported */ }
     purging.current = true;
+    semantic.cancel();
+    semanticQuery.current?.abort();
     setPurgeInProgress(true);
+    broadcastSemanticErase();
     // Every step used to be swallowed, and the page reloaded whatever happened. A purge that half worked
     // then looked exactly like one that worked: the app came back with some of the notes still there, or
     // with the offline copy still able to restore them, and nothing said so.
     const failures: string[] = [];
     try { await clearAllStored(); } catch { failures.push("the saved notes"); }
     try { await clearDocs(); } catch { failures.push("the note documents"); }
+    try { await clearSemantic(); } catch { failures.push("the semantic index"); }
     // The preferences are device data like any other: erase-all that left a colour behind is a habit of
     // leaving things behind (ADR-0012 amendment 1, rule 8).
     try { await resetSettings(); await clearLegacyPreferences(); } catch { failures.push("the saved preferences"); }
@@ -1586,6 +1889,7 @@ export default function App() {
       remaining = doc;
       if (doc && (doc.notes.length || doc.folders.length)) left.push(`${doc.notes.length} ${doc.notes.length === 1 ? "note" : "notes"}`);
     } catch { left.push("notes that could not be read back"); }
+    try { if (await countSemanticRows()) left.push("the semantic index"); } catch { left.push("the semantic index could not be checked"); }
     // Version history lives in the same store as the notes, one `revisions:<id>` record per note, and it
     // holds the note's text. A purge that cleared the workspace record but not those records has not
     // erased the notes: it has erased the list they were in.
@@ -1647,92 +1951,226 @@ export default function App() {
    *  not repeated here: one item kind, one list (the split Ahmed asked for). */
   const treeFolders = allFolders.filter((f) => f !== BOOKMARKS_FOLDER && !f.startsWith(`${BOOKMARKS_FOLDER}/`));
 
+  /** The notes tree as one flat list of rows, because the list that draws it draws a window.
+   *
+   *  It used to be nested markup: a div per folder holding a row per note, all of it built on every render.
+   *  At the size a notebook reaches (his imported vault is already in the hundreds, and the app's own ceiling
+   *  is 5000) that is thousands of elements the browser styles, lays out and paints again on every keystroke
+   *  in the search box, whether or not the tree is even the thing on screen. A window over a flat model keeps
+   *  the DOM the size of a screenful, and the order of the model is still the order of the DOM, so what a
+   *  screen reader walks is still the notebook.
+   *
+   *  A folder's own row is a row like any other: it carries the toggle, the colour and the count, so a
+   *  collapsed folder costs one row and nothing else. */
+  type TreeRow =
+    | { key: string; kind: "head"; label: string; count: number; colour: string; folder?: string; depth: number; collapsed?: boolean }
+    | { key: string; kind: "note"; note: Note };
+
+  /** The tree is built only while it is the pane on screen: a query replaces it, and a tag filter replaces it
+   *  with its own list, so building either would be work nobody is looking at. */
+  const treeOn = !q && !tagFilter && tab !== "bookmarks" && tab !== "favourites";
+
+  const treeRows = useMemo<TreeRow[]>(() => {
+    if (!treeOn) return [];
+    const rows: TreeRow[] = [];
+    const loose = sortNotes(live.filter((n) => !n.folder && !isBookmark(n)), sortBy, (n) => noteTags(n));
+    if (loose.length) {
+      rows.push({ key: "h:unfiled", kind: "head", label: "Unfiled", count: loose.length, colour: "hsl(227 62% 52%)", depth: 0 });
+      for (const n of loose) rows.push({ key: "n:" + n.id, kind: "note", note: n });
+    }
+    for (const f of treeFolders) {
+      // A folder inside a collapsed one is not drawn, which is what the nested version got from returning
+      // null for it: the rows simply are not in the model.
+      if ([...collapsed].some((c) => f.startsWith(c + "/"))) continue;
+      const items = sortNotes(live.filter((n) => n.folder === f), sortBy, (n) => noteTags(n));
+      rows.push({
+        key: "h:" + f,
+        kind: "head",
+        label: f.split("/").pop() ?? f,
+        count: items.length,
+        colour: folderColor(f, prefs.folderHues),
+        folder: f,
+        depth: f.split("/").length - 1,
+        collapsed: collapsed.has(f),
+      });
+      if (!collapsed.has(f)) for (const n of items) rows.push({ key: "n:" + n.id, kind: "note", note: n });
+    }
+    return rows;
+  }, [treeOn, live, treeFolders, collapsed, sortBy, prefs.folderHues]);
+
+  /** Where the open note sits in the tree, so the window can scroll it into view: a note opened from the
+   *  palette, a link or a search result is often far outside the rows that happen to be drawn. */
+  const treeActive = useMemo(() => treeRows.findIndex((r) => r.kind === "note" && r.note.id === activeId), [treeRows, activeId]);
+
+  const treeHead = (row: Extract<TreeRow, { kind: "head" }>) => (
+    <div className="flex items-center justify-between gap-[var(--gap-2)] px-[var(--gap-3)] pb-[var(--gap-1)] pt-[var(--gap-4)]" style={{ paddingInlineStart: row.depth ? row.depth * 12 : undefined }}>
+      {row.folder ? (
+        <button
+          onClick={() => setCollapsed((s) => { const x = new Set(s); if (row.collapsed) x.delete(row.folder!); else x.add(row.folder!); return x; })}
+          className="flex min-w-0 items-center gap-2 text-start text-[10px] font-semibold uppercase tracking-[0.09em] text-dim active:bg-line"
+        >
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: row.colour }} />
+          <span className="truncate">{row.label}{row.count > 1 ? ` (${row.count})` : ""}</span>
+        </button>
+      ) : (
+        <span className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: row.colour }} />
+          {row.label}
+        </span>
+      )}
+      <span className="flex shrink-0 items-center gap-[var(--gap-1)]">
+        {row.folder && (
+          <>
+            <FolderColorMenu folder={row.folder} hue={folderColor(row.folder, prefs.folderHues)} onPick={(value) => setFolderHue(row.folder!, value)} />
+            <button aria-label={`New note in ${row.folder}`} onClick={() => create(undefined, row.folder)} className="flex h-[var(--ctl-1)] w-[var(--ctl-1)] items-center justify-center rounded-md text-sm text-dim active:bg-line max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]">+</button>
+          </>
+        )}
+        <span className="text-[10px] text-dim">{row.count}</span>
+      </span>
+    </div>
+  );
+
+  const treeRow = (i: number) => {
+    const row = treeRows[i];
+    if (!row) return null;
+    if (row.kind === "head") return treeHead(row);
+    const n = row.note;
+    return <NoteRow key={n.id} id={n.id} title={n.title} written={n.writtenBy === "ai"} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
+  };
+
   const tree = () => (
-    <div className="flex-1 overflow-auto px-2 pb-4">
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
         <span className="text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">Notes</span>
         <SortMenu mode={sortBy} onPick={writeListSort} />
       </div>
-      {(() => {
-        const loose = sortNotes(live.filter((n) => !n.folder && !isBookmark(n)), sortBy, (n) => noteTags(n));
-        if (loose.length === 0) return null;
-        return (
-          <div>
-            <div className="flex items-center justify-between px-3 pb-1 pt-4">
-              <span className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-dim">
-                <span className="h-1.5 w-1.5 rounded-full" style={{ background: "hsl(227 62% 52%)" }} />
-                Unfiled
-              </span>
-              <span className="text-[10px] text-dim">{loose.length}</span>
-            </div>
-            {loose.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
-          </div>
-        );
-      })()}
-      {treeFolders.map((f) => {
-        const depth = f.split("/").length - 1;
-        const hidden = [...collapsed].some((c) => f.startsWith(c + "/"));
-        if (hidden) return null;
-        const items = sortNotes(live.filter((n) => n.folder === f), sortBy, (n) => noteTags(n));
-        const isC = collapsed.has(f);
-        return (
-          <div key={f} style={{ paddingInlineStart: depth * 12 }}>
-            <div className="flex items-center justify-between gap-[var(--gap-2)] px-[var(--gap-3)] pb-[var(--gap-1)] pt-[var(--gap-4)]">
-              <button onClick={() => setCollapsed((s) => { const x = new Set(s); isC ? x.delete(f) : x.add(f); return x; })} className="flex min-w-0 items-center gap-2 text-start text-[10px] font-semibold uppercase tracking-[0.09em] text-dim active:bg-line">
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: folderColor(f, prefs.folderHues) }} />
-                <span className="truncate">{f.split("/").pop()}{items.length > 1 ? ` (${items.length})` : ""}</span>
-              </button>
-              <span className="flex shrink-0 items-center gap-[var(--gap-1)]">
-                <FolderColorMenu folder={f} hue={resolveFolderHue(f, prefs.folderHues)} onPick={(h) => setFolderHue(f, h)} />
-                <button aria-label={`New note in ${f}`} onClick={() => create(undefined, f)} className="flex h-[var(--ctl-1)] w-[var(--ctl-1)] items-center justify-center rounded-md text-sm text-dim active:bg-line max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)]">+</button>
-                <span className="text-[10px] text-dim">{items.length}</span>
-              </span>
-            </div>
-            {!isC && items.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
-          </div>
-        );
-      })}
-      {live.length === 0 && <p className="p-4 text-sm text-dim">No notes yet. Tap + to write your first one.</p>}
-
+      {treeRows.length > 0 && (
+        <VirtualList
+          id="note-tree"
+          className="min-h-0 flex-1 px-2"
+          padBottom={16}
+          count={treeRows.length}
+          estimate={(i) => (treeRows[i]?.kind === "head" ? 34 : 60)}
+          activeIndex={treeActive >= 0 ? treeActive : undefined}
+          revealToken={revealToken}
+          label="Notes"
+          renderRow={treeRow}
+        />
+      )}
+      {/* Folders can exist with nothing in them, and that is a state a person is in right after making one:
+          the tree still draws them, and this line says why there is nothing under them yet. */}
+      {live.length === 0 && <p className="px-3 py-2 text-sm text-dim">No notes yet. Tap + to write your first one.</p>}
     </div>
   );
 
+  /** The chip cloud: one row, scrolling sideways.
+   *
+   *  He wants the tags to cost one row's height, not a box that eats the tree: the chips stay on a single
+   *  line and the row scrolls horizontally, so every tag is there and the height never grows with how many
+   *  there are. `overscroll-x-contain` keeps a sideways swipe on the chips from dragging the note list
+   *  underneath, the fade at the right edge is the sign that more are off to the side, and each chip is
+   *  `shrink-0` so a narrow phone truncates nothing.
+   */
   const tagsPane = tags.length > 0 && (
-    <div className="border-t border-line px-2 py-2">
+    <div className="shrink-0 border-t border-line px-2 pb-2 pt-2" data-testid="tag-cloud">
       <div className="flex items-center justify-between px-2 pb-1">
-        <span className="text-xs uppercase tracking-wide text-dim">Tags</span>
+        <span className="text-xs uppercase tracking-wide text-dim">Tags <span className="opacity-60">{tags.length}</span></span>
         {tagFilter && <button onClick={() => setTagFilter(null)} className="text-xs text-accent">clear</button>}
       </div>
-      <div className="flex flex-wrap gap-1 px-1">
-        {tags.slice(0, 24).map((t) => (
-          <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent text-black" : "bg-panel text-dim"}`}>#{t.tag} <span className="opacity-60">{t.count}</span></button>
-        ))}
+      <div className="tag-cloud relative overflow-x-auto overflow-y-hidden overscroll-x-contain px-1 pb-1" data-testid="tag-cloud-scroll">
+        <div className="flex w-max flex-nowrap gap-1">
+          {tags.map((t) => (
+            <button key={t.tag} onClick={() => setTagFilter(t.tag === tagFilter ? null : t.tag)} className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs ${t.tag === tagFilter ? "bg-accent text-black" : "bg-panel text-dim"}`}>#{t.tag} <span className="opacity-60">{t.count}</span></button>
+          ))}
+        </div>
       </div>
     </div>
   );
 
+  /** One tag's notes, drawn through the same window as the tree: picking a tag can easily select hundreds of
+   *  notes, and this list had the same "one element per note" cost as the tree did. */
+  const taggedActive = useMemo(() => tagged.findIndex((n) => n.id === activeId), [tagged, activeId]);
+  const taggedRow = (i: number) => {
+    const n = tagged[i];
+    if (!n) return null;
+    return <NoteRow key={n.id} id={n.id} title={n.title} written={n.writtenBy === "ai"} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
+  };
+
   const filteredTree = tagFilter ? (
-    <div className="flex-1 overflow-auto px-2 pb-4">
+    <div className="flex min-h-0 flex-1 flex-col">
       <p className="px-3 py-2 text-xs text-dim">{tagged.length} note{tagged.length === 1 ? "" : "s"} tagged #{tagFilter}</p>
-      {tagged.map((n) => <NoteRow key={n.id} id={n.id} title={n.title} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)}
-      {tagged.length === 0 && <p className="p-4 text-sm text-dim">No notes with that tag.</p>}
+      {tagged.length === 0 ? (
+        <p className="p-4 text-sm text-dim">No notes with that tag.</p>
+      ) : (
+        <VirtualList
+          className="min-h-0 flex-1 px-2"
+          padBottom={16}
+          count={tagged.length}
+          estimate={() => 60}
+          activeIndex={taggedActive >= 0 ? taggedActive : undefined}
+          revealToken={revealToken}
+          label={`Notes tagged ${tagFilter}`}
+          renderRow={taggedRow}
+        />
+      )}
     </div>
   ) : null;
 
-  /** What is in the field, shown in place of the tree while there is a query. */
+  /** What is in the field, shown in place of the tree while there is a query.
+   *
+   *  Every match is here now, not the first fifty. The cap was a rendering limit wearing a search limit's
+   *  clothes: the pane drew a row per result, so fifty was as many as it could afford. The window draws a
+   *  screenful whatever the count is, so the count can be the whole notebook, and the line at the top says
+   *  how many notes matched so a person can tell "these are all of them" from "this is a page of them". */
+  const resultActive = useMemo(() => {
+    const i = displayResults.findIndex((row) => ("note" in row ? row.note.id : row.id) === activeId);
+    return i >= 0 ? i : undefined;
+  }, [displayResults, activeId]);
+  const resultRow = (i: number) => {
+    const row = displayResults[i];
+    if (!row) return null;
+    const n = "note" in row ? row.note : row;
+    const detail = "passage" in row ? row.passage.text.replace(/\s+/g, " ").trim().slice(0, 140)
+      : snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder");
+    return <NoteResultRow key={n.id} id={n.id} title={n.title} detail={detail} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />;
+  };
+
   const resultsPane = (
-    <div className="flex-1 overflow-auto px-2 pb-4">
-      {results.length === 0 && (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {submitted?.status && <p role="status" className="px-3 py-2 text-xs text-dim">{submitted.status}</p>}
+      {displayResults.length === 0 ? (
         <div className="p-4">
           <p className="text-sm text-dim">Nothing matches &ldquo;{q}&rdquo;.</p>
+          {/* When search by meaning is off or has no index, a word search is the only thing that ran, and the
+              honest thing to say is that a note saying this in other words would not be found. The offer is
+              the way there, not a promise that it will find something. */}
+          {!semantic.lookup && (
+            <>
+              <p className="mt-2 text-xs text-dim">Word search only. A note that says the same thing in other words would not be found.</p>
+              <button onClick={() => { setAiSetup(true); setTab("ai"); }} className="mt-2 rounded-lg border border-line px-2.5 py-1.5 text-xs text-dim active:bg-line">
+                Search by meaning
+              </button>
+            </>
+          )}
           <button onClick={() => setPalette(true)} className="mt-2 rounded-lg border border-line px-2.5 py-1.5 text-xs text-dim active:bg-line">
             Search everything, or run a command
           </button>
         </div>
+      ) : (
+        <>
+          <p className="px-3 pb-1 pt-2 text-xs text-dim">{displayResults.length} note{displayResults.length === 1 ? "" : "s"}</p>
+          <VirtualList
+            className="min-h-0 flex-1 px-2"
+            padBottom={16}
+            count={displayResults.length}
+            estimate={() => 64}
+            activeIndex={resultActive}
+            revealToken={revealToken}
+            label="Search results"
+            renderRow={resultRow}
+          />
+        </>
       )}
-      {results.map((n) => (
-        <NoteResultRow key={n.id} id={n.id} title={n.title} detail={snippetTerm(q) ? snippet(n.content, snippetTerm(q)) : (n.folder || "no folder")} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />
-      ))}
     </div>
   );
 
@@ -1783,7 +2221,7 @@ export default function App() {
         ) : (
           shownFavourites.map((n) => isBookmark(n)
             ? <BookmarkRow key={n.id} note={n} onOpen={openNote} />
-            : <NoteRow key={n.id} id={n.id} title={n.title} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)
+            : <NoteRow key={n.id} id={n.id} title={n.title} written={n.writtenBy === "ai"} preview={previewOf(n)} tags={tagsByNote.get(n.id)} colour={noteColor(n, prefs.folderHues)} onColour={openColour} selected={n.id === activeId && open} onOpen={openNote} onMenu={openNoteMenu} menuOpen={noteMenu?.id === n.id} />)
         )}
       </div>
       {tagsPane}
@@ -1796,7 +2234,7 @@ export default function App() {
   const commit = (process.env.NEXT_PUBLIC_BUILD_COMMIT ?? "").slice(0, 7);
 
   const settingsPane = (
-    <div className="safe-t flex-1 overflow-auto px-5 pb-5 pt-[max(1.25rem,var(--safe-top))]">
+    <div className="motion-in safe-t flex-1 overflow-auto px-5 pb-5 pt-[max(1.25rem,var(--safe-top))]">
       <div className="-ms-2 mb-1 flex items-center gap-1">
         <BackButton onClick={() => setTab("notes")} />
         <h2 className="text-xl font-semibold">Settings</h2>
@@ -1845,6 +2283,14 @@ export default function App() {
         <button onClick={exportAll} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Export backup (.json)</button>
         <button onClick={() => fileRef.current?.click()} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Import backup or .md file</button>
         <input ref={fileRef} type="file" accept=".json,.md,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAll(f); e.target.value = ""; }} />
+        <button onClick={() => setVaultOpen(true)} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line" data-testid="import-vault">
+          Import an Obsidian vault
+          <span className="mt-0.5 block text-xs text-dim">Notes, folders and pictures from a .zip of your vault.</span>
+        </button>
+        <button onClick={exportVault} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line" data-testid="export-vault">
+          Export as Markdown files
+          <span className="mt-0.5 block text-xs text-dim">One .md file per note, inside its folder, in a .zip. Opens in Obsidian and in any text editor.</span>
+        </button>
         <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="w-full rounded-lg bg-panel px-4 py-3 text-start active:bg-line">Trash ({trashed.length})</button>
         <p className="text-xs text-dim">Clearing browser data erases your notes. Export a backup now and then. A backup holds your notes, folders, attached files and your preferences, so restoring it on a new phone brings everything back.</p>
       </div>
@@ -1895,11 +2341,12 @@ export default function App() {
         return (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setColourFor(null)} aria-hidden="true" />
-            <div role="dialog" aria-label={`Colour for ${n.title}`} className="fixed z-50 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]" style={{ left: colourFor.x, top: colourFor.y }}>
+            <div role="dialog" aria-label={`Colour for ${n.title}`} className="motion-pop fixed z-50 w-48 rounded-xl border border-line bg-panel p-2 shadow-[var(--shadow-island)]" style={{ left: colourFor.x, top: colourFor.y }}>
               <ColourPalette
-                hue={chosenHue(n, prefs.folderHues)}
+                value={chosenColour(n, prefs.folderHues)}
                 clearLabel={n.folder ? "Use the folder's colour" : "No colour"}
-                onPick={(hue) => { patch(n.id, { content: withNoteColour(n.content, hue) }); setColourFor(null); }}
+                onPick={(value) => patch(n.id, { content: withNoteColour(n.content, value) })}
+                onDone={() => setColourFor(null)}
               />
             </div>
           </>
@@ -1958,7 +2405,7 @@ export default function App() {
           <div className="flex shrink-0 items-center gap-[var(--gap-2)]">
           {/* The mark breathes and its aura breathes with it: one 3.6s cycle, transform and opacity only.
               The button clips the aura, so the glow lives inside the disc instead of bleeding onto the sheet. */}
-          <button onClick={() => setTab("ai")} aria-label="AI" aria-current={tab === "ai" ? "page" : undefined} className={`relative flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center overflow-hidden rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "ai" ? "bg-[rgb(var(--accent)/0.12)]" : "bg-[rgb(var(--sunken))]"}`}>
+          <button onClick={() => { setAiSetup(false); setTab("ai"); }} aria-label="AI" aria-current={tab === "ai" ? "page" : undefined} className={`relative flex h-[var(--ctl-2)] w-[var(--ctl-2)] shrink-0 items-center justify-center overflow-hidden rounded-full max-md:h-[var(--ctl-3)] max-md:w-[var(--ctl-3)] ${tab === "ai" ? "bg-[rgb(var(--accent)/0.12)]" : "bg-[rgb(var(--sunken))]"}`}>
             <span className="ai-aura" aria-hidden="true" />
             <span className="ai-breathe flex items-center justify-center"><AIMark size={22} animate={false} /></span>
           </button>
@@ -2012,8 +2459,21 @@ export default function App() {
               <input
                 id="note-search"
                 value={q}
-                onChange={(e) => { setQ(e.target.value); setTab("notes"); }}
-                onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } if (e.key === "Enter" && e.currentTarget.value.startsWith(">")) { e.preventDefault(); setQ(""); setPalette(true); } }}
+                onChange={(e) => {
+                  semanticQuery.current?.abort(); setSemanticResults(null);
+                  if (!feelOn.current) { setQ(e.target.value); setTab("notes"); return; }
+                  const token = feelStart("search");
+                  setQ(e.target.value); setTab("notes");
+                  feelEnd(token);
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                  if (e.key === "Escape") { semanticQuery.current?.abort(); setSemanticResults(null); setQ(""); e.currentTarget.blur(); }
+                  if (e.key === "Enter" && !e.repeat) {
+                    if (e.currentTarget.value.startsWith(">")) { e.preventDefault(); setQ(""); setPalette(true); }
+                    else void searchByMeaning(e.currentTarget.value);
+                  }
+                }}
                 placeholder="Search notes"
                 dir="auto"
                 aria-label="Search notes"
@@ -2033,7 +2493,7 @@ export default function App() {
                   key={id}
                   onClick={() => { setTab(id); setOpen(false); }}
                   aria-current={tab === id ? "page" : undefined}
-                  className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1 text-xs ${tab === id ? "bg-panel font-medium text-ink" : "text-dim"}`}
+                  className={`seg-btn flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1 text-xs ${tab === id ? "bg-panel font-medium text-ink" : "text-dim"}`}
                 >
                   <span className="shrink-0">{icon}</span>
                   <span className="truncate">{label}</span>
@@ -2041,7 +2501,12 @@ export default function App() {
               ))}
             </div>
         </div>
-        {tab === "bookmarks" ? bookmarksPane : tab === "favourites" ? favouritesPane : <div className="flex min-h-0 flex-1 flex-col">{q ? resultsPane : <>{tagFilter ? filteredTree : tree()}{tagsPane}</>}</div>}
+        {/* Keyed on the tab, so switching Notes to Bookmarks to Favourites mounts a new pane and the fade
+            is the switch. Not keyed on the query: a fade per keystroke would be the app moving under the
+            person's hands. */}
+        <Pane key={tab}>
+          {tab === "bookmarks" ? bookmarksPane : tab === "favourites" ? favouritesPane : <>{q ? resultsPane : <>{tagFilter ? filteredTree : tree()}{tagsPane}</>}</>}
+        </Pane>
         <div className="mt-auto flex items-center justify-between border-t border-line px-[var(--gap-4)] py-[var(--gap-1)] text-xs text-dim">
           <button onClick={() => { setTrashOpen(true); setOpen(false); setTab("notes"); }} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Trash ({trashed.length})</button>
           <button onClick={() => setTab("settings")} className="flex h-[var(--ctl-1)] items-center rounded-md px-[var(--gap-2)] active:bg-line max-md:h-[var(--ctl-3)]">Settings</button>
@@ -2063,66 +2528,370 @@ export default function App() {
           />
         )}
         {tab === "ai" ? (
-          <AIPanel notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)} />
+          <AIPanel key={`${spaceId.current}:${aiSetup}`} space={spaceId.current}
+          onInsert={async (note, text, where, seen) => {
+            const refusal = assistRefusal(note, seen);
+            if (refusal) return { ok: false, reason: refusal };
+            try { await recordRevision(note); } catch { return { ok: false, reason: "A version of the note could not be saved, so nothing was applied." }; }
+            return applyEdit(note.id, seen, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
+          }} onTags={async (note, tags, seen) => {
+            const refusal = assistRefusal(note, seen);
+            if (refusal) return { ok: false, reason: refusal };
+            try { await recordRevision(note); } catch { return { ok: false, reason: "A version of the note could not be saved, so no tag was added." }; }
+            return applyEdit(note.id, seen, (n) => ({ ...n, content: withTags(n.content, tags) }));
+          }} onLink={(note, title) => patch(note.id, { content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${title}]]\n` })} openSetup={aiSetup} indexing={!!semantic.progress} semanticSettings={
+            <SemanticSettings semantic={semantic} cfg={cfg} spaceName={spaceName} confirm={(message) => ask({
+              title: "Build the semantic index?", message, confirmLabel: "Send and build", focusCancel: true,
+            })} />
+          } lookupSemantic={semantic.lookup} notes={live} allNotes={notes} cfg={cfg} setCfg={setCfg} activeId={activeId} onBack={() => setTab("notes")} openNote={openNote} onNotice={setToast} createNote={(t, c) => create(t, "", c)}
+          onTrashNote={remove}
+          createWritten={(t, c) => { create(t, "", c, { writtenBy: "ai" }); }}
+          onEnableAI={enableFeature}
+          createNoteInPlace={(t, c) => create(t, "", c, { open: false })}
+          confirm={(request) => ask(request)} />
         ) : tab === "graph" ? (
-          <div className="flex h-full flex-col">
+          <div className="motion-in flex h-full flex-col">
             <div className="safe-t flex flex-wrap items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-1)] pt-[max(var(--gap-4),var(--safe-top))] text-sm">
               {/* The graph is a full screen like Settings and AI, so it leaves the way they do: the same Back
                   control, in the same place, going back to the notes. Before this the only way out was Escape
                   on a keyboard or the Graph button in the sidebar, and on a phone neither is on screen. */}
               <BackButton onClick={() => setTab("notes")} />
-              {/* The graph's filter row is on the same control scale as the sheets: one height for every
-                  control in the row, one radius, one horizontal rhythm, so it reads as the same app as the
-                  header above the list rather than as a toolbar that arrived from somewhere else. */}
-              <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-[9rem] flex-1 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
-              <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)]">
-                <option value="">All folders</option>
-                {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}
-              </select>
-              <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)]">
-                <option value="">All tags</option>
-                {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
-              </select>
-              <button onClick={() => setOrphans(!orphans)} className={`h-[var(--ctl-2)] rounded-lg border border-line px-[var(--gap-3)] ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
-              {/* The local graph: how many links out from the open note to draw. At the size this app
-                  allows, the whole picture is a hairball, and the useful question is "what is around
-                  this note". 0 keeps the whole notebook. */}
-              <label className="flex h-[var(--ctl-2)] items-center gap-[var(--gap-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)] text-dim">
-                <span>Depth</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={3}
-                  step={1}
-                  value={gDepth}
-                  onChange={(e) => setGDepth(Number(e.target.value))}
-                  aria-label="Graph depth"
-                  className="w-16"
-                />
-                <span className="w-7 text-center tabular-nums text-ink">{gDepth === 0 ? "All" : gDepth}</span>
-              </label>
+              {/* One button, one sheet. The graph is a picture, and six controls across the top of it were
+                  the loudest thing on the screen. Everything they held is in the sheet behind this button, in
+                  the order a phone reads it: what to show, then how much of it, then how it is drawn. */}
+              <div className="flex-1" />
+              <button
+                onClick={() => setGSettings(true)}
+                aria-expanded={gSettings}
+                aria-label="Graph controls"
+                className="h-[var(--ctl-2)] rounded-lg border border-line bg-panel px-[var(--gap-3)] text-dim"
+              >
+                Graph
+              </button>
             </div>
+            {gSettings && (
+              <div
+                className="motion-in fixed inset-0 z-40 flex items-end bg-black/60 md:items-center md:justify-center"
+                onClick={() => setGSettings(false)}
+              >
+                <div
+                  dir="auto"
+                  onClick={(e) => e.stopPropagation()}
+                  className="max-h-[85vh] w-full overflow-y-auto rounded-t-2xl border border-line bg-panel p-[var(--gap-4)] pb-[max(var(--gap-4),var(--safe-bottom))] text-sm shadow-[var(--shadow-sheet)] md:max-w-lg md:rounded-2xl"
+                >
+                  <div className="mb-[var(--gap-3)] flex items-center justify-between">
+                    <span className="font-medium text-ink">Graph</span>
+                    <button onClick={() => setGSettings(false)} className="rounded-lg border border-line px-[var(--gap-3)] py-1 text-dim">Done</button>
+                  </div>
+                  <div className="grid gap-[var(--gap-2)]">
+                    <span className="text-xs uppercase tracking-wide text-dim">What is in the picture</span>
+                    <p className="text-xs text-dim">Narrow the graph to one folder, one tag, or the notes that link to nothing.</p>
+                    <input value={gq} onChange={(e) => setGq(e.target.value)} placeholder="Filter by title" dir="auto" className="h-[var(--ctl-2)] min-w-0 rounded-lg border border-line bg-panel px-[var(--gap-3)] outline-none" />
+                    <div className="flex gap-[var(--gap-2)]">
+                      <select value={gFolder} onChange={(e) => setGFolder(e.target.value)} className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-2)]">
+                        <option value="">All folders</option>
+                        {allFolders.map((f) => <option key={f} value={f}>{f}</option>)}
+                      </select>
+                      <select value={gTag} onChange={(e) => setGTag(e.target.value)} className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-2)]">
+                        <option value="">All tags</option>
+                        {tags.map((t) => <option key={t.tag} value={t.tag}>#{t.tag}</option>)}
+                      </select>
+                    </div>
+                    <button onClick={() => setOrphans(!orphans)} className={`h-[var(--ctl-2)] rounded-lg border border-line px-[var(--gap-3)] ${orphans ? "bg-line text-accent" : "bg-panel text-dim"}`}>No links</button>
+                  </div>
+                  {/* The local graph: how many links out from the open note to draw. At the size this app
+                      allows, the whole picture is a hairball, and the useful question is "what is around this
+                      note". 0 keeps the whole notebook. */}
+                  <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
+                    <span className="text-xs uppercase tracking-wide text-dim">How much of it</span>
+                    <p className="text-xs text-dim">Depth keeps only the notes within that many links of the open one. All keeps the whole notebook.</p>
+                    <label className="flex h-[var(--ctl-2)] items-center gap-[var(--gap-2)] rounded-lg border border-line bg-panel px-[var(--gap-2)] text-dim">
+                      <span>Depth</span>
+                      <input type="range" min={0} max={3} step={1} value={gDepth} onChange={(e) => setGDepth(Number(e.target.value))} aria-label="Graph depth" className="min-w-0 flex-1" />
+                      <span className="w-7 text-center tabular-nums text-ink">{gDepth === 0 ? "All" : gDepth}</span>
+                    </label>
+                  </div>
+                  <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-xs uppercase tracking-wide text-dim">Names and links</span>
+                      <button
+                        onClick={() => { const next = { ...prefs.graph, arrows: DEFAULT_SETTINGS.graph.arrows, labelZoom: DEFAULT_SETTINGS.graph.labelZoom }; setGraph(next); void commitGraph(next); }}
+                        className="text-[11px] text-dim underline"
+                        data-testid="graph-reset-names"
+                      >Reset</button>
+                    </div>
+                    <p className="text-xs text-dim">A name has to earn its place: only the hubs are named at first, and more appear as you zoom in. Below the zoom below, nothing is named except the note under your finger.</p>
+                <label className="flex items-center gap-[var(--gap-2)]">
+                  <span className="w-24 shrink-0 text-dim">Labels below</span>
+                  <input
+                    type="range"
+                    min={20}
+                    max={100}
+                    step={5}
+                    value={prefs.graph.labelZoom}
+                    onChange={(e) => setGraph({ ...prefs.graph, labelZoom: Number(e.target.value) })}
+                    onPointerUp={(e) => void commitGraph({ ...prefs.graph, labelZoom: Number((e.target as HTMLInputElement).value) })}
+                    onKeyUp={(e) => void commitGraph({ ...prefs.graph, labelZoom: Number((e.target as HTMLInputElement).value) })}
+                    aria-label="Labels below zoom"
+                    title={`Below this zoom no names are drawn. Default ${DEFAULT_SETTINGS.graph.labelZoom}%.`}
+                    className="min-w-0 flex-1"
+                  />
+                  <span className="w-12 shrink-0 text-end tabular-nums text-ink">{prefs.graph.labelZoom}%</span>
+                </label>
+                <label className="flex items-center gap-[var(--gap-2)]">
+                  <input type="checkbox" checked={prefs.graph.arrows} onChange={(e) => { const next = { ...prefs.graph, arrows: e.target.checked }; setGraph(next); void commitGraph(next); }} />
+                  <span>Arrows on links</span>
+                  <span className="text-xs text-dim">{DEFAULT_SETTINGS.graph.arrows ? "(default: on)" : "(default: off)"}</span>
+                </label>
+                <div className="mt-[var(--gap-3)] flex items-baseline justify-between">
+                  <span className="text-xs uppercase tracking-wide text-dim">How it settles</span>
+                  <button
+                    onClick={() => { const next = { ...prefs.graph, forces: { ...DEFAULT_SETTINGS.graph.forces }, solver: DEFAULT_SETTINGS.graph.solver }; setGraph(next); void commitGraph(next); }}
+                    className="text-[11px] text-dim underline"
+                    data-testid="graph-reset-layout"
+                  >Reset</button>
+                </div>
+                <p className="text-xs text-dim">These decide where the notes land, not what they look like. They take effect the next time the layout moves: tap Fit, or drag a note.</p>
+                {([
+                  ["Repel", "repel", 400, 6000, 100],
+                  ["Link distance", "link", 40, 200, 5],
+                  ["Centre pull", "centre", 0, 0.02, 0.001],
+                ] as const).map(([label, key, min, max, step]) => (
+                  <label key={key} className="flex items-center gap-[var(--gap-2)]">
+                    <span className="w-24 shrink-0 text-dim">{label}</span>
+                    <input
+                      type="range"
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={prefs.graph.forces[key]}
+                      onChange={(e) => setGraph({ ...prefs.graph, forces: { ...prefs.graph.forces, [key]: Number(e.target.value) } })}
+                      onPointerUp={(e) => void commitGraph({ ...prefs.graph, forces: { ...prefs.graph.forces, [key]: Number((e.target as HTMLInputElement).value) } })}
+                      onKeyUp={(e) => void commitGraph({ ...prefs.graph, forces: { ...prefs.graph.forces, [key]: Number((e.target as HTMLInputElement).value) } })}
+                      aria-label={label}
+                      className="min-w-0 flex-1"
+                    />
+                    <span className="w-12 shrink-0 text-end tabular-nums text-ink">{prefs.graph.forces[key]}</span>
+                  </label>
+                ))}
+                <label className="flex items-center gap-[var(--gap-2)]">
+                  <span className="w-24 shrink-0 text-dim">Layout</span>
+                  <select
+                    value={prefs.graph.solver}
+                    onChange={(e) => {
+                      const next = { ...prefs.graph, solver: e.target.value as Settings["graph"]["solver"] };
+                      setGraph(next);
+                      void commitGraph(next);
+                    }}
+                    aria-label="Layout solver"
+                    className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-2)] text-ink"
+                  >
+                    <option value="ours">Tuned (the original)</option>
+                    <option value="d3">d3 (Obsidian&apos;s arithmetic)</option>
+                  </select>
+                </label>
+                <p className="text-xs text-dim">The layout choice is the same: switch it, then tap Fit to watch the other one build the picture.</p>
+                  </div>
+                  {/* Colour groups: a rule list, tried in order, first match wins. A colour set on a note by
+                      hand still beats every rule, so a group can never overwrite a decision he made himself. */}
+                  <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
+                    <span className="text-xs uppercase tracking-wide text-dim">Colour</span>
+                    {/* What a node's colour comes from. Three sources, one choice, and the default named in the
+                        copy so nobody has to infer it from which button looks pressed. */}
+                    <div className="flex gap-1 rounded-lg border border-line bg-panel p-1" role="radiogroup" aria-label="Node colour comes from">
+                      {([["note", "Note"], ["folder", "Folder"], ["tag", "Tag"]] as const).map(([value, label]) => (
+                        <button
+                          key={value}
+                          role="radio"
+                          aria-checked={prefs.graph.colourBy === value}
+                          onClick={() => { const next = { ...prefs.graph, colourBy: value }; setGraph(next); void commitGraph(next); }}
+                          className={`h-[var(--ctl-2)] flex-1 rounded-md text-sm ${prefs.graph.colourBy === value ? "bg-line text-ink" : "text-dim"}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-xs text-dim">
+                      {prefs.graph.colourBy === "note"
+                        ? "A note's own colour, and the folder's when the note has none. This is the default."
+                        : prefs.graph.colourBy === "folder"
+                          ? "The folder's colour for every note in it, whatever colour a note carries itself."
+                          : "The colour of a note's first tag, from six muted hues, so a tag looks the same everywhere."}
+                    </p>
+                  </div>
+                  <div className="mt-[var(--gap-3)] grid gap-[var(--gap-2)]">
+                    <span className="text-xs uppercase tracking-wide text-dim">Colour groups</span>
+                    {prefs.graph.groups.length === 0 && (
+                      <p className="text-xs text-dim">A rule colours the notes that match it: a tag, or a folder and everything under it. Tried top to bottom, and a colour you set on a note yourself always wins.</p>
+                    )}
+                    {prefs.graph.groups.map((group, i) => (
+                      <div key={i} className="flex items-center gap-[var(--gap-2)]">
+                        <select
+                          value={group.kind}
+                          onChange={(e) => {
+                            const next = prefs.graph.groups.map((g, j) => (j === i ? { ...g, kind: e.target.value as "tag" | "folder" } : g));
+                            const nextGraph = { ...prefs.graph, groups: next };
+                            setGraph(nextGraph);
+                            void commitGraph(nextGraph);
+                          }}
+                          aria-label={`Rule ${i + 1} matches a`}
+                          className="h-[var(--ctl-2)] shrink-0 rounded-lg border border-line bg-panel px-[var(--gap-2)]"
+                        >
+                          <option value="tag">Tag</option>
+                          <option value="folder">Folder</option>
+                        </select>
+                        <input
+                          value={group.value}
+                          onChange={(e) => {
+                            const next = prefs.graph.groups.map((g, j) => (j === i ? { ...g, value: e.target.value } : g));
+                            setGraph({ ...prefs.graph, groups: next });
+                          }}
+                          onBlur={(e) => {
+                            const next = prefs.graph.groups.map((g, j) => (j === i ? { ...g, value: e.target.value } : g));
+                            void commitGraph({ ...prefs.graph, groups: next });
+                          }}
+                          placeholder={group.kind === "tag" ? "work" : "Projects"}
+                          aria-label={`Rule ${i + 1} value`}
+                          dir="auto"
+                          className="h-[var(--ctl-2)] min-w-0 flex-1 rounded-lg border border-line bg-panel px-[var(--gap-2)] outline-none"
+                        />
+                        <input
+                          type="range"
+                          min={0}
+                          max={359}
+                          value={group.hue}
+                          onChange={(e) => {
+                            const next = prefs.graph.groups.map((g, j) => (j === i ? { ...g, hue: Number(e.target.value) } : g));
+                            setGraph({ ...prefs.graph, groups: next });
+                          }}
+                          onPointerUp={(e) => {
+                            const next = prefs.graph.groups.map((g, j) => (j === i ? { ...g, hue: Number((e.target as HTMLInputElement).value) } : g));
+                            void commitGraph({ ...prefs.graph, groups: next });
+                          }}
+                          aria-label={`Rule ${i + 1} colour`}
+                          className="w-16 shrink-0"
+                        />
+                        <span className="h-4 w-4 shrink-0 rounded-full" style={{ background: `hsl(${group.hue} 62% 52%)` }} aria-hidden="true" />
+                        <button
+                          onClick={() => {
+                            const nextGraph = { ...prefs.graph, groups: prefs.graph.groups.filter((_, j) => j !== i) };
+                            setGraph(nextGraph);
+                            void commitGraph(nextGraph);
+                          }}
+                          aria-label={`Remove rule ${i + 1}`}
+                          className="shrink-0 rounded-lg border border-line px-[var(--gap-2)] py-1 text-dim"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      onClick={() => {
+                        const nextGraph = { ...prefs.graph, groups: [...prefs.graph.groups, { kind: "tag" as const, value: "", hue: 40 }] };
+                        setGraph(nextGraph);
+                      }}
+                      className="h-[var(--ctl-2)] rounded-lg border border-line px-[var(--gap-3)] text-dim"
+                    >
+                      Add a rule
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             {/* `dir="auto"`: the line is English, so a right-to-left page must not reorder its numbers. */}
             <div dir="auto" className="px-4 pb-1 text-xs text-dim">{graphNotes.length} of {live.length} notes · tap to open · drag to move</div>
-            <div className="min-h-0 flex-1"><Graph notes={graphNotes} activeId={activeId} onOpen={openNote} depth={gDepth} folderHues={prefs.folderHues} /></div>
+            {/* The line is always drawn while the graph is open: switched off used to mean nothing on
+                screen, which reads as a feature that does not exist. The switch is offered in place. */}
+            <div dir="auto" className="px-4 pb-1 text-xs text-dim" data-testid="hidden-line">
+              {hiddenOn ? (
+                <>
+                  {hiddenLine(hidden.pairs.length, hidden.reason)}
+                  {hidden.calibratable && calibrating?.state !== "done" && (
+                    <div className="mt-1" data-testid="hidden-calibrate">
+                      {calibrating?.state === "running" ? (
+                        <span>Measuring… {CALIBRATION_PAIRS} pairs on your key, once.</span>
+                      ) : (
+                        <>
+                          <button onClick={() => void runCalibration()} className="text-accent underline" data-testid="hidden-calibrate-run">Measure it now</button>
+                          <span> — it measures the line on your own key with {CALIBRATION_PAIRS} short requests to your provider, once, and turns the links on with the number it measured.</span>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {/* The number it measured stays on screen after the lines come back: an unmeasured threshold
+                      and a measured one must not look the same. */}
+                  {calibrating?.state === "done" && <div className="mt-1 text-ink" data-testid="hidden-calibrate-result">{calibrating.note}</div>}
+                  {calibrating?.state === "failed" && <div className="mt-1 text-red-400" data-testid="hidden-calibrate-result">{calibrating.note}</div>}
+                </>
+              ) : (
+                <>
+                  {HIDDEN_OFF_LINE}{" "}
+                  <button onClick={() => enableFeature("hidden")} className="text-accent underline" data-testid="hidden-turn-on">Turn them on</button>
+                </>
+              )}
+            </div>
+            <div className="min-h-0 flex-1">
+              <GraphWhenReady
+                notes={graphNotes}
+                activeId={activeId}
+                onOpen={openNote}
+                depth={gDepth}
+                folderHues={prefs.folderHues}
+                colourGroups={prefs.graph.groups}
+                hiddenEdges={hidden.pairs}
+                onHiddenEdge={(a, b) => setHiddenOpen(hidden.pairs.find((p) => pairKey(p.a, p.b) === pairKey(a, b)) ?? null)}
+                options={graphOptions}
+                arrows={prefs.graph.arrows}
+                labelZoom={prefs.graph.labelZoom}
+                colourBy={prefs.graph.colourBy}
+              />
+            </div>
+            {hiddenOpen && (
+              <HiddenLinkModal pair={hiddenOpen} notes={live} onClose={() => setHiddenOpen(null)} onOpen={(id) => { setHiddenOpen(null); openNote(id); }} />
+            )}
           </div>
         ) : tab === "settings" ? settingsPane : trashOpen ? (
           <Trash notes={trashed} onRestore={restoreNote} onEmpty={emptyAll} onClose={() => setTrashOpen(false)} />
         ) : open && active ? (
           <Editor key={active.id} initialMode={openReadId === active.id ? "read" : "edit"} onOpenHeadingTitle={openTitleInRead} pendingHeading={pendingHeading} onHeadingDone={() => setPendingHeading(null)} bindings={bindings} note={active} notes={live} folders={allFolders} history={revs.noteId === active.id ? revs.list : []} onRestoreVersion={restoreVersion}
-            onApplyEdit={applyEdit} onChange={(p) => patch(active.id, p)} onRename={(t) => rename(active.id, t)}
+            onApplyEdit={applyEdit} onChange={(p) => {
+              // The keystroke path: what the change costs to apply and paint, which is what "typing is slow" is.
+              if (!feelOn.current) { patch(active.id, p); return; }
+              const token = feelStart("typing");
+              patch(active.id, p);
+              feelEnd(token);
+            }} onRename={(t) => rename(active.id, t)}
             onRun={runCommand} onReplaceAcross={replaceAcross} bodyRef={bodyEl}
             mode={prefs.editor.mode} onMode={(m) => { void setEditorMode(m); }}
             onToggleFavourite={() => { const out = session.run(toggleFavourite({ noteId: active.id, at: Date.now() })); if (!out.ok) setToast(out.reason); }}
-            cfg={cfg} onSetup={() => setTab("ai")} onOpenTitle={openTitle} onOpen={openNote} onConfirm={ask} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
+            cfg={cfg} onSetup={() => { setAiSetup(true); setTab("ai"); }} onEnableAI={enableFeature} onCreateNote={(t, c) => create(t, "", c)} onOpenTitle={openTitle} onOpen={openNote} onConfirm={ask} onDelete={() => remove(active.id)} onDuplicate={() => { const out = session.run(duplicateNote({ noteId: active.id, id: uid(), at: Date.now() })); setToast(out.ok ? `Duplicated "${active.title}"` : out.reason); }} onBack={() => setOpen(false)} onAttach={(files, index) => attachTo(active.id, files, index)} onUndo={undoable ? undoLast : undefined} openHistory={historyFor === active.id} />
         ) : (
-          <div className="m-auto p-8 text-center text-dim">Select a note, or create one.</div>
+          <div className="m-auto flex flex-col items-center gap-3 p-8 text-center text-dim">
+            <p>Select a note, or create one.</p>
+            <button onClick={() => create()} className="rounded-lg bg-accent px-4 py-2.5 font-medium text-black" data-testid="empty-new-note">New note</button>
+          </div>
         )}
       </main>
       </div>
+      {testCopyNotice(process.env.NEXT_PUBLIC_BASE_PATH) && (
+        <div className="test-copy-banner px-4 py-2 text-center text-xs" role="status" data-testid="test-copy-banner">
+          {testCopyNotice(process.env.NEXT_PUBLIC_BASE_PATH)!.line}{" "}
+          <a href={testCopyNotice(process.env.NEXT_PUBLIC_BASE_PATH)!.href} target="_blank" rel="noreferrer" className="underline">Open the main app</a>
+        </div>
+      )}
+      {vaultOpen && (
+        <VaultImport
+          onClose={() => setVaultOpen(false)}
+          onUndo={undoVaultImport}
+          folderPicker={typeof window !== "undefined" && "webkitdirectory" in document.createElement("input") && !/Android|iPhone|iPad/i.test(navigator.userAgent)}
+          onZip={(file, signal, onProgress) => runVaultImport(() => zipReader(file), signal, onProgress)}
+          onFolder={(files, signal, onProgress) => runVaultImport(() => folderReader(files), signal, onProgress)}
+        />
+      )}
       {palette && <Palette notes={live} actions={actions} onOpenNote={openNote} onCapture={quickCapture} onClose={() => setPalette(false)} />}
       <ConfirmDialog request={confirmRequest} onAnswer={answerConfirm} />
       {tapDebug && <TapDebug />}
+      {tapDebug && <FeelReadout />}
     </div>
   );
 }

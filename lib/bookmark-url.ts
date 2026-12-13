@@ -1,8 +1,9 @@
 /** A bookmark's link: what counts as one, what it is called when nobody names it, and how two links are
  *  recognised as the same one.
  *
- *  A bookmark is a note in the Bookmarks folder with the URL as its body (lib/favourites.ts), so everything
- *  here is about the text that goes into that body and the title beside it. The row that shows a bookmark
+ *  A bookmark is a note in the Bookmarks folder whose body starts with the URL and carries the page after it
+ *  (lib/favourites.ts, lib/bookmark-note.ts), so everything here is about the text that goes into that first
+ *  line and the title beside it. The row that shows a bookmark
  *  (components/App.tsx, BookmarkRow) calls `firstLink` here rather than matching the body itself, so what is
  *  saved is exactly what the row reads back.
  */

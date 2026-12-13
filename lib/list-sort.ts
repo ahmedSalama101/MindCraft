@@ -1,3 +1,4 @@
+import { naturalCompare } from "./natural";
 import { type Note } from "./notes";
 
 /** How the notes list is ordered.
@@ -67,7 +68,9 @@ export function sortNotes<T extends Note>(notes: readonly T[], mode: ListSort, t
       if (ta === null && tb === null) return byTitle(a, b);
       if (ta === null) return 1;
       if (tb === null) return -1;
-      return ta.localeCompare(tb) || byTitle(a, b);
+      // The same comparison the tag cloud uses: numbers inside a name as numbers, so the list and the
+      // row agree about what order tags come in.
+      return naturalCompare(ta, tb) || byTitle(a, b);
     });
   }
   return [...notes].sort(byTitle);

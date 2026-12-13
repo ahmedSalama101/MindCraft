@@ -15,8 +15,12 @@ import { unitAt, unitsOf, unwrapItem, type Unit } from "@/lib/live";
 import { headingElement, headingNodeAt, scrollToHeading } from "@/lib/anchors";
 import { toggleTaskAt } from "@/lib/tasks";
 import { useProgressiveChunks } from "@/lib/progressive";
-import { AIConfig } from "@/lib/ai";
+import { AI_AUTHOR } from "@/lib/ai-write";
+import { AIConfig, type AIFeature } from "@/lib/ai";
+import { withTags } from "@/lib/auto-tags";
 import AssistSheet from "./AssistSheet";
+import SelectionActions from "./SelectionActions";
+import { replaceSelection } from "@/lib/selection-actions";
 import { assistRefusal, seenOf, withAssistText, type AssistSeen } from "@/lib/assist";
 import { recordRevision } from "@/lib/revisions";
 import { formatDay } from "@/lib/dates";
@@ -31,6 +35,7 @@ import { fieldsOf, readPropertyTypes, readPropertyTypesOnServer, removeField, se
 import type { Field, PropertyType } from "@/lib/properties";
 import PropertiesPanel, { type PanelTab } from "./PropertiesPanel";
 import CodeMirrorSurface, { type SurfaceHandle } from "./CodeMirrorSurface";
+import NotePreview from "./NotePreview";
 
 /** What the outline draws when the rows it holds were scanned from other text. One shared empty array, so the
  *  panel does not see a new prop identity on every render. */
@@ -48,6 +53,12 @@ type Props = {
   onApplyEdit: (id: string, seen: AssistSeen, change: (note: Note) => Note) => Promise<{ ok: boolean; reason?: string }>;
   onRename: (title: string) => void;
   onOpenTitle: (title: string) => void;
+  /** Saves an AI proposal as a new note. The editor's own sheet uses it for a translation or a merged note;
+   *  it creates, it never rewrites the note on screen. */
+  onCreateNote?: (title: string, content: string) => void;
+  /** Turns one AI feature on from the sheet that offers it, so a person who wants to translate a note does
+   *  not have to leave the note to find a switch. */
+  onEnableAI?: (id: AIFeature) => void;
   /** A link that names a section of another note: that note opens for reading, because landing on a
    *  section is a reading destination. A plain link opens a note the way opening one always does. */
   onOpenHeadingTitle?: (title: string, heading: string) => void;
@@ -286,7 +297,7 @@ const ONSTATE = "bg-[rgb(var(--sunken))] text-ink";
 const MENUITEM = "block w-full rounded px-2 py-2 text-start text-sm active:bg-line";
 const MENUDIV = "my-1 h-px bg-line";
 
-export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onToggleFavourite, onConfirm, onReplaceAcross, onRun, onUndo, openHistory, bodyRef, mode: modeProp, onMode }: Props) {
+export default function Editor({ bindings = BINDINGS, note, notes, folders, history, onRestoreVersion, onApplyEdit, onChange, onRename, onOpenTitle, onCreateNote, onEnableAI, onOpenHeadingTitle, initialMode, pendingHeading, onHeadingDone, onOpen, onDelete, onDuplicate, onBack, cfg, onSetup, onAttach, onToggleFavourite, onConfirm, onReplaceAcross, onRun, onUndo, openHistory, bodyRef, mode: modeProp, onMode }: Props) {
   /** Which surface this editor starts on. `initialMode` says one thing: a heading link asked for this note to
    *  be read, so it opens for reading. Everything else is the stored mode, and live when nothing is stored -
    *  the "edit" App passes for a new note is not a mode choice and does not decide the surface. */
@@ -330,6 +341,20 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   /** A caret the app asks the surface for: after an insert, a find that revealed a match, an attach that
    *  landed at the offset it was picked from. `seq` makes two requests for one place distinct. */
   const [cmRequest, setCmRequest] = useState<{ at: number; end: number; seq: number } | null>(null);
+  /** Whether the writing surface has been mounted yet.
+   *
+   *  CodeMirror is the expensive part of opening a note: one blocking task of 600 to 900ms on a phone-sized
+   *  viewport with the CPU throttled six times, the same at twenty notes as at four hundred, so it is the
+   *  editor and not the notebook. The note's text is painted by the read renderer first and the surface is
+   *  mounted two animation frames later - after that paint, not on a guessed timer. Everything else on this
+   *  screen, the note's bar and the island included, is rendered at once: deferring the whole editor left him
+   *  looking at a note with no controls on it for those frames. */
+  const [surfaceReady, setSurfaceReady] = useState(false);
+  useEffect(() => {
+    let second = 0;
+    const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => setSurfaceReady(true)); });
+    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
+  }, []);
   const cmSeq = useRef(0);
   const cmSelect = (at: number, end: number = at) => setCmRequest({ at, end, seq: ++cmSeq.current });
   const [menu, setMenu] = useState(false);
@@ -406,10 +431,12 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       mode === "read"
         ? chunks
             .slice(0, shownCount)
-            .map((c, i) => renderMarkdown(c, notes, { charOffset: removed + chunkStarts[i], tasks: "live" }))
+            // The first chunk is the one that holds the note's frontmatter, so it is the only one that can
+            // carry the stamps the app fills in; the rest are body text and get none.
+            .map((c, i) => renderMarkdown(c, notes, { charOffset: removed + chunkStarts[i], tasks: "live", basics: i === 0 ? { created: note.created, updated: note.updated } : undefined }))
             .join("")
         : "",
-    [mode, chunks, chunkStarts, removed, shownCount, notes],
+    [mode, chunks, chunkStarts, removed, shownCount, notes, note.created, note.updated],
   );
 
   // The split, kept across keystrokes rather than recomputed: `restep` re-lexes only when a boundary can
@@ -1024,6 +1051,38 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     return onApplyEdit(note.id, seen, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
   };
 
+  /** Applies suggested tags into the note's own tags property, by the same route an assist edit takes: the note
+   *  has to be the one the person was looking at, a version is written first, and the write refuses if the note
+   *  moved underneath. The tags it already has are merged into, never replaced. */
+  const applyTags = async (tags: string[], seen: AssistSeen) => {
+    const refusal = assistRefusal(note, seen);
+    if (refusal) return { ok: false as const, reason: refusal };
+    try {
+      await recordRevision(note);
+    } catch {
+      return { ok: false as const, reason: "A version of this note could not be saved, so no tag was added. Try again in a moment." };
+    }
+    return onApplyEdit(note.id, seen, (n) => ({ ...n, content: withTags(n.content, tags) }));
+  };
+
+  /** Applies an AI result over the words that were selected, by the same route an assist edit takes: the note
+   *  has to be the one the person was looking at, a version is written first, and the write refuses if the note
+   *  moved underneath. The selection is replaced only where it still is; a range that no longer exists is
+   *  refused rather than written somewhere else. */
+  const applySelection = async (start: number, end: number, text: string) => {
+    const refusal = assistRefusal(note, seenOf(note));
+    if (refusal) return { ok: false as const, reason: refusal };
+    const next = replaceSelection(note.content, start, end, text);
+    if (next === null) return { ok: false as const, reason: "That selection is not in the note any more, so nothing was applied." };
+    const seen = seenOf(note);
+    try {
+      await recordRevision(note);
+    } catch {
+      return { ok: false as const, reason: "A version of this note could not be saved, so nothing was applied. Try again in a moment." };
+    }
+    return onApplyEdit(note.id, seen, (n) => ({ ...n, content: next }));
+  };
+
   // One export implementation, shared with the note menu in the sidebar.
   const download = () => downloadNote(note);
 
@@ -1314,7 +1373,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
   ) : null;
 
   return (
-    <div className="relative flex h-full flex-col bg-panel">
+    // The note arriving. This element is keyed on the note id in App, so it mounts again on every note
+    // switch and this fade is the switch: 140ms of opacity over a surface that is already laid out, so
+    // the text is in its final place from the first frame and nothing a thumb aims at moves.
+    <div className="motion-in relative flex h-full flex-col bg-panel">
       {/* The header is the title and the meta line, and nothing else: every control lives on the island at
           the foot of the sheet, which is what made the note screen stop looking like the old one. */}
       <header className="safe-t flex items-center gap-[var(--gap-2)] px-[var(--gap-4)] pb-[var(--gap-2)] pt-[max(var(--gap-5),var(--safe-top))] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0">
@@ -1334,6 +1396,14 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             <span dir="auto">{note.folder || "Unfiled"}</span>
             <span aria-hidden="true">·</span>
             <span>edited <bdi>{formatDay(note.updated)}</bdi></span>
+            {/* A note the assistant wrote says so where the note's own facts live, so it is never mistaken for
+                one he wrote, and it stays a note he can edit or delete like any other. */}
+            {note.writtenBy === "ai" ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span data-testid="ai-author">written by the assistant</span>
+              </>
+            ) : null}
           </div>
         </div>
       </header>
@@ -1341,6 +1411,9 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
       {ai && (
         <AssistSheet note={note} notes={notes} cfg={cfg} onClose={() => setAi(false)} onSetup={() => { setAi(false); onSetup(); }}
           onInsert={applyAssist}
+          onTags={applyTags}
+          createNote={(title, content) => onCreateNote?.(title, content)}
+          onEnable={(id) => onEnableAI?.(id)}
           onLink={(t) => onChange({ content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${t}]]\n` })} />
       )}
       {links && (
@@ -1381,9 +1454,10 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         // it used to push the note down and take the row the writing starts on (audit O2, O8). It draws over
         // the note instead, the way the app's other floating cards do.
         <div ref={panelWrap} className="relative z-30 h-0 shrink-0">
-          <div className="absolute inset-x-0 top-0 shadow-[var(--shadow-island)]">
+          <div className="motion-pop absolute inset-x-0 top-0 shadow-[var(--shadow-island)]">
             <PropertiesPanel
               content={note.content}
+              basics={{ created: note.created, updated: note.updated, author: note.writtenBy === "ai" ? AI_AUTHOR : undefined }}
               headings={headings.from === note.content ? headings.rows : NO_HEADINGS}
               tab={panel}
               onTab={setPanel}
@@ -1420,7 +1494,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         )}
         <div
           ref={readRef}
-          className="prose-md read-blocks min-h-0 flex-1 overflow-auto p-4 pb-[var(--island-clearance)] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
+          className="motion-in prose-md read-blocks min-h-0 flex-1 overflow-auto p-4 pb-[var(--island-clearance)] md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0" dir="auto"
           onClick={(e) => {
             // A task box is the one click in a rendered note that writes to the note. The renderer put the
             // offset of the box's own marker on it (`data-task`), and the note is what changes: the box is
@@ -1457,8 +1531,11 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
         // bold, italics, inline code, links and wikilinks drawn where they stand. The block editor below is
         // untouched and is still what every visitor without the flag gets.
         <>
+        {!surfaceReady ? (
+          <NotePreview note={note} notes={notes} />
+        ) : (
         <div
-          className={`prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
+          className={`motion-in prose-md min-h-0 flex-1 overflow-auto px-4 pt-4 ${stripOpen ? "" : "pb-[var(--island-clearance)]"} md:mx-auto md:w-full md:max-w-[var(--measure)] md:px-0`}
           dir="auto"
         >
           <CodeMirrorSurface
@@ -1474,8 +1551,18 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
             menu={linkOpen ? { activeDescendant: linkOptionId(linkCursor), controls: linkMenuId } : null}
           />
         </div>
+        )}
         {slashStrip}
         {linkStrip}
+        {cmCaret.end > cmCaret.start && (
+          <SelectionActions
+            text={note.content.slice(cmCaret.start, cmCaret.end)}
+            cfg={cfg}
+            onSetup={onSetup}
+            onReplace={(text) => applySelection(cmCaret.start, cmCaret.end, text)}
+            onClose={() => setCmCaret({ start: cmCaret.start, end: cmCaret.start })}
+          />
+        )}
         </>
       )}
 

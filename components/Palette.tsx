@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Note } from "@/lib/notes";
 import { keyIntent, moveSelection, pageSelection, rankWithMatches, segments, type Match, type Range } from "@/lib/commands/palette";
+import { MOTION, useSurface } from "./motion";
+import { VirtualList } from "./VirtualList";
 
 export type PaletteAction = {
   id: string;
@@ -32,10 +34,10 @@ type Row = {
  *  when it was opened, so going back returns to the list the person was looking at. */
 type Page = { title: string; items: PaletteAction[]; query: string };
 
-/** How many commands and how many notes the list shows. The ranking decides which ones; these only stop a
- *  broad query from turning the palette into a scrolling document. */
+/** How many commands the list shows before it stops. The ranking decides which ones. Notes are not capped:
+ *  the list draws a window over them, so every note that matches is reachable, which is the same rule the
+ *  sidebar and the results pane follow. */
 const ACTION_LIMIT = 6;
-const NOTE_LIMIT = 8;
 
 /** The rows a group holds, and the empty line it shows when it holds none. Every group has its own, because
  *  "no commands match" and "no notes match" are different facts and one line for both hides the notes. */
@@ -91,7 +93,9 @@ export default function Palette({
   const page = stack.length ? stack[stack.length - 1] : null;
   const input = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
-  const list = useRef<HTMLDivElement>(null);
+  /** Opening and leaving. Escape, a click on the scrim and running a row all leave by the same door, so
+   *  the one close that waits for the fade is the only way out of the palette. */
+  const { state, closing, close } = useSurface(onClose, MOTION.overlay);
   /** The input method's claim on the keyboard. A ref, not state: it changes between two keystrokes and
    *  nothing on screen depends on it, so a render per composition event would be wasted work. */
   const composing = useRef(false);
@@ -117,7 +121,7 @@ export default function Palette({
   const noteRows = useMemo<Row[]>(() => {
     if (page || !q.trim()) return [];
     const entries = notes.map((n) => ({ label: n.title, hint: n.folder || undefined, note: n }));
-    return rankWithMatches(entries, q, NOTE_LIMIT).map(({ item, match }) => ({
+    return rankWithMatches(entries, q, entries.length).map(({ item, match }) => ({
       key: "n:" + item.note.id,
       label: item.note.title,
       hint: item.note.folder || undefined,
@@ -150,14 +154,59 @@ export default function Palette({
    *  pointing past the end, where Enter would run nothing. */
   const at = rows.length ? Math.min(idx, rows.length - 1) : 0;
 
-  // The active row is scrolled into view, not the list: with eight notes under six commands the row that
-  // Enter would run has to be the one a person can see. `block: nearest` moves the list only when the row
-  // is outside it, so a step between two visible rows does not make the list jump.
-  useEffect(() => {
-    if (mode !== "cmd") return;
-    const el = list.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    el?.scrollIntoView?.({ block: "nearest" });
-  }, [at, mode, q, stack.length]);
+  /** The list as one flat run of entries: a group's title, its rows, or its "nothing matches" line. The
+   *  window draws a slice of these, and the highlighted row is one of them, which is how Enter still runs
+   *  the row a person can see when the notes below the commands run to hundreds. */
+  type Entry =
+    | { kind: "head"; key: string; id: string; title: string }
+    | { kind: "empty"; key: string; text: string }
+    | { kind: "row"; key: string; gi: number; row: Row };
+
+  const entries = useMemo<Entry[]>(() => {
+    const out: Entry[] = [];
+    for (const section of sections) {
+      if (section.title) out.push({ kind: "head", key: "h:" + section.id, id: `${base}-head-${section.id}`, title: section.title });
+      if (section.rows.length === 0) out.push({ kind: "empty", key: "e:" + section.id, text: section.empty });
+      else section.rows.forEach((row, i) => out.push({ kind: "row", key: row.key, gi: section.from + i, row }));
+    }
+    return out;
+  }, [sections, base]);
+
+  /** The runs of entries that belong to one group, so the window can keep a group's heading and its rows
+   *  together in the structure even when only part of the group is on screen. */
+  const entryGroups = useMemo(() => {
+    const out: { start: number; end: number; id: string; labelId?: string }[] = [];
+    let at = 0;
+    for (const section of sections) {
+      const from = at;
+      if (section.title) at += 1;
+      at += section.rows.length || 1;
+      if (section.title) out.push({ start: from, end: at, id: section.id, labelId: `${base}-head-${section.id}` });
+    }
+    return out;
+  }, [sections, base]);
+
+  /** Where the highlighted row is in the entries, so the window can keep it on screen. */
+  const atEntry = useMemo(() => entries.findIndex((e) => e.kind === "row" && e.gi === at), [entries, at]);
+
+  const paletteRow = (i: number) => {
+    const entry = entries[i];
+    if (!entry) return null;
+    if (entry.kind === "head") return <div id={entry.id} className="px-4 pb-1 pt-2 text-xs text-dim">{entry.title}</div>;
+    if (entry.kind === "empty") return <p className="px-4 py-2 text-sm text-dim" dir="auto">{entry.text}</p>;
+    const { row, gi } = entry;
+    return (
+      <div
+        key={row.key}
+        className={`flex w-full cursor-pointer items-center gap-2 px-4 py-2.5 text-start text-[15px] ${gi === at ? "bg-line text-accent" : ""}`}
+      >
+        <span className="min-w-0 flex-1 truncate" dir="auto"><Marked text={row.label} ranges={row.labelRanges} /></span>
+        {row.shortcut && <kbd className="shrink-0 rounded border border-line px-1.5 py-0.5 text-xs text-dim">{row.shortcut}</kbd>}
+        {row.hint && <span className="shrink-0 text-xs text-dim" dir="auto"><Marked text={row.hint} ranges={row.hintRanges} /></span>}
+        {row.sub && <span aria-hidden="true" className="shrink-0 text-xs text-dim">›</span>}
+      </div>
+    );
+  };
 
   const runRow = (row?: Row) => {
     if (!row) return;
@@ -167,23 +216,27 @@ export default function Palette({
       setIdx(0);
       return;
     }
+    // Choosing a row closes at once, not after the fade: the row's own work starts on this frame and the
+    // palette must not still be on screen, or the next shortcut would be toggling a surface that is
+    // already on its way out. The exit is for the dismissals that do nothing else - Escape and the scrim.
     onClose();
     row.run?.();
   };
 
   /** One level back: out of a page to the list it came from, and out of the palette from the top. */
   const back = useCallback(() => {
-    if (!stack.length) { onClose(); return; }
+    if (!stack.length) { close(); return; }
     const leaving = stack[stack.length - 1];
     setStack((s) => s.slice(0, -1));
     setQ(leaving.query);
     setIdx(0);
-  }, [stack, onClose]);
+  }, [stack, close]);
 
   /** How many rows a Page Up or Page Down covers: as many as the list shows at this size, measured rather
-   *  than assumed, because the same palette is a phone sheet and a desktop dialog. */
-  const perPage = () => {
-    const el = list.current;
+   *  than assumed, because the same palette is a phone sheet and a desktop dialog. It reads the box the
+   *  window draws into, which is the element with the listbox role. */
+  const pageRows = () => {
+    const el = typeof document === "undefined" ? null : document.getElementById(listId);
     const row = el?.querySelector<HTMLElement>('[role="option"]');
     const height = row?.offsetHeight ?? 0;
     return height > 0 && el ? Math.max(1, Math.floor(el.clientHeight / height)) : 5;
@@ -193,7 +246,7 @@ export default function Palette({
     // Escape from the capture surface closes the palette, which is what it has always done: the note it
     // would otherwise go back to is the one it was opened from, and there is nothing typed there to keep.
     if (mode === "capture") {
-      if (e.key === "Escape") { e.preventDefault(); onClose(); }
+      if (e.key === "Escape") { e.preventDefault(); close(); }
       else if (e.key === "Tab") e.preventDefault();
       return;
     }
@@ -208,10 +261,10 @@ export default function Palette({
     e.preventDefault();
     switch (intent.kind) {
       case "trap": return;
-      case "close": onClose(); return;
+      case "close": close(); return;
       case "back": back(); return;
       case "move": setIdx(moveSelection(at, intent.delta, rows.length)); return;
-      case "page": setIdx(pageSelection(at, intent.delta, rows.length, perPage())); return;
+      case "page": setIdx(pageSelection(at, intent.delta, rows.length, pageRows())); return;
       case "edge": setIdx(intent.to === "first" ? 0 : Math.max(rows.length - 1, 0)); return;
       case "run": runRow(rows[at]); return;
     }
@@ -225,12 +278,18 @@ export default function Palette({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/60 p-3 pt-[10vh]" onClick={onClose} role="presentation">
+    <div
+      className={`motion-scrim fixed inset-0 z-50 flex flex-col bg-black/60 p-3 pt-[10vh]${closing ? " motion-leaving" : ""}`}
+      data-state={state}
+      onClick={close}
+      role="presentation"
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        className="mx-auto w-full max-w-lg overflow-hidden rounded-xl border border-line bg-panel shadow-2xl"
+        data-state={state}
+        className="motion-dialog mx-auto w-full max-w-lg overflow-hidden rounded-xl border border-line bg-panel shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
@@ -262,39 +321,34 @@ export default function Palette({
               aria-activedescendant={rows[at] ? `${base}-opt-${at}` : undefined}
               className="w-full border-b border-line bg-transparent px-4 py-4 text-[16px] outline-none"
             />
-            <div ref={list} id={listId} role="listbox" aria-label={page ? page.title : "Commands and notes"} className="max-h-[55vh] overflow-auto py-1">
-              {sections.map((section) => (
-                <div key={section.id} role="group" aria-labelledby={section.title ? `${base}-head-${section.id}` : undefined}>
-                  {section.title && (
-                    <div id={`${base}-head-${section.id}`} className="px-4 pb-1 pt-2 text-xs text-dim">{section.title}</div>
-                  )}
-                  {section.rows.length === 0 ? (
-                    <p className="px-4 py-2 text-sm text-dim" dir="auto">{section.empty}</p>
-                  ) : (
-                    section.rows.map((row, i) => {
-                      const gi = section.from + i;
-                      return (
-                        <div
-                          key={row.key}
-                          id={`${base}-opt-${gi}`}
-                          role="option"
-                          aria-selected={gi === at}
-                          tabIndex={-1}
-                          onMouseEnter={() => setIdx(gi)}
-                          onClick={() => runRow(row)}
-                          className={`flex w-full cursor-pointer items-center gap-2 px-4 py-2.5 text-start text-[15px] ${gi === at ? "bg-line text-accent" : ""}`}
-                        >
-                          <span className="min-w-0 flex-1 truncate" dir="auto"><Marked text={row.label} ranges={row.labelRanges} /></span>
-                          {row.shortcut && <kbd className="shrink-0 rounded border border-line px-1.5 py-0.5 text-xs text-dim">{row.shortcut}</kbd>}
-                          {row.hint && <span className="shrink-0 text-xs text-dim" dir="auto"><Marked text={row.hint} ranges={row.hintRanges} /></span>}
-                          {row.sub && <span aria-hidden="true" className="shrink-0 text-xs text-dim">›</span>}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              ))}
-            </div>
+            <VirtualList
+              id={listId}
+              role="listbox"
+              label={page ? page.title : "Commands and notes"}
+              className="py-1"
+              style={{ maxHeight: "55vh" }}
+              count={entries.length}
+              groups={entryGroups}
+              rowRole="option"
+              rowAttributes={(i) => {
+                const entry = entries[i];
+                if (entry?.kind !== "row") return {};
+                // The row element is the option: it carries the id the field points at, whether it is the
+                // highlighted one, and what choosing it does. A click anywhere in the row reaches it because
+                // the handler is on the element a person is actually aiming at.
+                return {
+                  id: `${base}-opt-${entry.gi}`,
+                  "aria-selected": entry.gi === at,
+                  tabIndex: -1,
+                  onClick: () => runRow(entry.row),
+                  onMouseEnter: () => setIdx(entry.gi),
+                };
+              }}
+              estimate={(i) => (entries[i]?.kind === "row" ? 44 : entries[i]?.kind === "head" ? 28 : 36)}
+              activeIndex={atEntry >= 0 ? atEntry : undefined}
+              pageStep={pageRows()}
+              renderRow={paletteRow}
+            />
             <div className="flex items-center justify-between border-t border-line px-4 py-2 text-xs text-dim">
               <button type="button" onClick={() => setMode("capture")} className="rounded px-1 py-1 active:bg-line">Quick capture…</button>
               <span>{page ? "↑↓ move · ⏎ open · Esc back" : "↑↓ move · ⏎ open · Esc close"}</span>

@@ -12,12 +12,28 @@ export function uiLocale(): string {
   return typeof navigator !== "undefined" && navigator.language ? navigator.language : "en";
 }
 
+/** Built formatters, by locale and shape.
+ *
+ *  `new Intl.DateTimeFormat(...)` is expensive - it resolves locale data on every construction - and a date
+ *  is written on every render of the note's own bar, so a keystroke was building a formatter. There are only
+ *  a handful of shapes and one locale, so they are built once and kept. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+const formatter = (locale: string, key: string, options: Intl.DateTimeFormatOptions) => {
+  const id = `${locale}|${key}`;
+  let built = formatters.get(id);
+  if (!built) {
+    built = new Intl.DateTimeFormat(locale, options);
+    formatters.set(id, built);
+  }
+  return built;
+};
+
 /** A day, in the page's language. The year appears only when the day is not in the current year. */
 export function formatDay(value: number | string | Date, now: Date = new Date()): string {
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return "";
   const sameYear = d.getFullYear() === now.getFullYear();
-  return new Intl.DateTimeFormat(uiLocale(), {
+  return formatter(uiLocale(), sameYear ? "day" : "day-year", {
     day: "numeric",
     month: "short",
     ...(sameYear ? {} : { year: "numeric" }),
@@ -28,7 +44,7 @@ export function formatDay(value: number | string | Date, now: Date = new Date())
 export function formatDayTime(value: number | string | Date): string {
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return "";
-  return new Intl.DateTimeFormat(uiLocale(), {
+  return formatter(uiLocale(), "day-time", {
     day: "numeric",
     month: "short",
     hour: "numeric",

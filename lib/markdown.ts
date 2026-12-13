@@ -7,6 +7,8 @@ import { classLanguage, isHighlightable, TOKEN_CLASSES } from "./highlight";
 import { renderMath } from "./math";
 import { beginRender, renderEmbed } from "./embed";
 import { parseFrontmatter, renderProperties } from "./frontmatter";
+import { isColourKey } from "./note-colour";
+import { basicProperties, type Basics } from "./property-basics";
 import { maskComments } from "./comments";
 import { parseCalloutHeader, renderCallout, type CalloutHeader } from "./callouts";
 import { createFootnoteState, footnoteEntry, renderFootnoteList, renderFootnoteRef, type FootnoteState } from "./footnotes";
@@ -749,6 +751,10 @@ export type RenderOptions = {
    *  handler that writes the marker back; an AI answer, an embed and every other render get `inert`, which
    *  is also the default. */
   tasks?: "live" | "inert";
+  /** The app-tracked basics of the note being drawn: when it was created and last edited, and its creator
+   *  once a note can have one. Only the note's own reader passes them. An AI answer, a merge preview or an
+   *  embedded note has no note of its own behind it, so it gets no such rows. */
+  basics?: Basics;
 };
 
 export function renderMarkdown(content: string, notes: Note[], options: RenderOptions = {}): string {
@@ -782,7 +788,13 @@ export function renderMarkdown(content: string, notes: Note[], options: RenderOp
     tasksLive = options.tasks === "live";
     taskQueue = tasksLive ? taskOffsets(tokens, text, (options.charOffset ?? 0) + (front ? front.bodyStart : 0)) : null;
     const html = md.parser(tokens) as string;
-    const out = (front && front.properties.length ? renderProperties(front.properties) : "") + html + renderFootnoteList(state.footnotes);
+    // The colour is the one property that is not a row: it is picked from the palette, and a note that shows
+    // "color 68" above its text is showing an implementation detail. Everything else he typed still shows.
+    // The two stamps the app keeps itself sit above them, computed from the note record rather than read
+    // out of the note, so the block can show them without a single character of the text changing.
+    const own = front ? front.properties.filter((property) => !isColourKey(property.key)) : [];
+    const shown = [...(options.basics ? basicProperties(options.basics, own.map((property) => property.key)) : []), ...own];
+    const out = (shown.length ? renderProperties(shown) : "") + html + renderFootnoteList(state.footnotes);
     return DOMPurify.sanitize(out, {
       ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: true, ALLOW_ARIA_ATTR: true,
       // DOMPurify checks every allowed attribute's value against ALLOWED_URI_REGEXP unless the attribute is

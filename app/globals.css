@@ -27,6 +27,14 @@
   --on-accent: 255 255 255;   /* 5.17:1 on the fill */
   --accent-ink: 83 119 255; /* #5377FF  the hue as text, 5.04:1 on --bg */
   --accent-2: 169 155 199;
+  /* Six muted hues a note's tag can take, so colour carries meaning instead of decorating. Chosen to sit
+     between 5:1 and 8:1 on this canvas and to stay apart from each other. */
+  --tag-1: 143 163 188;
+  --tag-2: 188 165 120;
+  --tag-3: 133 168 140;
+  --tag-4: 190 141 131;
+  --tag-5: 128 160 186;
+  --tag-6: 165 150 190;
   /* The AI mark's field: one gradient, three stops, raised in dark so the low corner does not sink
      into the panel. */
   --ai-field-1: #4e77ff;
@@ -118,6 +126,13 @@
   --ai-glow-reach: 54%;
   --on-accent-2: 19 21 26;
   --accent-2-ink: 107 92 140;
+  /* The same six hues, darkened for paper: each sits between 5:1 and 7:1 on this background. */
+  --tag-1: 74 96 122;
+  --tag-2: 122 96 52;
+  --tag-3: 70 104 78;
+  --tag-4: 128 74 64;
+  --tag-5: 62 96 122;
+  --tag-6: 100 84 130;
   --danger: 179 38 30;
   --success: 47 107 58;
   --warning: 138 90 0;
@@ -264,11 +279,18 @@ body :focus-visible {
 
 /* Motion. Three durations and one curve as tokens, and everything above 0 collapses under the system
    preference. Nothing in the app animates today except the palette and the sheets, which is exactly
-   what this keeps honest when they do. */
+   what this keeps honest when they do.
+
+   Every duration is under 200ms, because every one of these is a thing a person just asked for: a
+   surface that takes longer than the tap that opened it reads as the app thinking, not as the app
+   moving. --motion-micro is state feedback (a control's fill changing), --motion-standard is a surface
+   arriving or leaving, --motion-overlay is the one time a scrim and a sheet move together. The numbers
+   are the same three in components/motion.ts, which needs them in JavaScript to know when a closing
+   surface has finished leaving; a change here is a change there. */
 :root {
-  --motion-micro: 100ms;
-  --motion-standard: 200ms;
-  --motion-overlay: 300ms;
+  --motion-micro: 90ms;
+  --motion-standard: 140ms;
+  --motion-overlay: 180ms;
   --ease: cubic-bezier(.2, 0, 0, 1);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -278,6 +300,98 @@ body :focus-visible {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* THE MOTION LAYER.
+
+   Everything here is opt-in through `html[data-motion="on"]`, which `useMotionReady` sets one frame
+   after the app's first paint. That is the whole of "no motion on first paint": a surface that is on
+   screen before the attribute exists has nothing to animate from, and the attribute only appears once
+   the app has painted its own first frame. An element mounted later - a palette, a sheet, a note - is
+   already under the gate and animates.
+
+   Two mechanisms, chosen by whether the surface has to leave.
+
+   `motion-in` is an animation, for anything that only has to arrive: a tab's content, a panel, the
+   editor on a note switch. It needs no JavaScript, it cannot leave a half-faded element behind if a
+   component unmounts mid-flight, and it animates opacity only. Opacity is deliberate: a transform
+   would make the element a containing block for anything fixed inside it (the editor holds the writing
+   island and the note menu), and a size change would move text out from under the pointer.
+
+   `motion-rise` is the same for a bottom sheet, with 10px of travel so it arrives from the edge it is
+   anchored to. `motion-pop` is the menu and small-dialog entrance: 3% of scale and a fade, in the micro
+   duration.
+
+   `motion-scrim` and `motion-dialog` are transitions, for the two surfaces that are dismissed as well as
+   opened: the palette and the app's confirmation. They start in their closed state and go to
+   `data-state="open"`, and the component waits out the same duration before it unmounts (useSurface in
+   components/motion.ts), so the exit is the entrance played backwards rather than a pop.
+
+   Only those two leave slowly, and that is a rule rather than an accident: a surface that is dismissed
+   by itself - Escape, a click on the scrim, the answer to a question - can afford 140ms on the way out,
+   while a surface whose dismissal is the first half of an action (a bookmark being added, a menu row
+   being chosen) goes at once, because the action behind it must not wait for a fade. */
+html[data-motion="on"] .motion-in {
+  animation: motion-in var(--motion-standard) var(--ease) both;
+}
+@keyframes motion-in {
+  from { opacity: 0; }
+}
+
+/* A bottom sheet arrives from below: 10px and a fade, which reads as "this came up from the edge"
+   without the surface travelling across the screen. */
+html[data-motion="on"] .motion-rise {
+  animation: motion-rise var(--motion-standard) var(--ease) both;
+}
+@keyframes motion-rise {
+  from { opacity: 0; transform: translateY(10px); }
+}
+
+/* A menu or a small dialog opens where it is, 3% smaller: the eye reads the size change as the surface
+   settling, and nothing on it moves far enough for a tap to land anywhere else. Enter only - see the
+   note on dismissal below. */
+html[data-motion="on"] .motion-pop {
+  animation: motion-pop var(--motion-micro) var(--ease) both;
+}
+@keyframes motion-pop {
+  from { opacity: 0; transform: scale(.97); }
+}
+
+html[data-motion="on"] .motion-scrim {
+  opacity: 0;
+  transition: opacity var(--motion-overlay) var(--ease);
+}
+html[data-motion="on"] .motion-scrim[data-state="open"] { opacity: 1; }
+
+html[data-motion="on"] .motion-dialog {
+  opacity: 0;
+  transform: scale(.985);
+  transition: opacity var(--motion-standard) var(--ease), transform var(--motion-standard) var(--ease);
+}
+html[data-motion="on"] .motion-dialog[data-state="open"] { opacity: 1; transform: none; }
+
+html[data-motion="on"] .motion-sheet {
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity var(--motion-standard) var(--ease), transform var(--motion-standard) var(--ease);
+}
+html[data-motion="on"] .motion-sheet[data-state="open"] { opacity: 1; transform: none; }
+
+html[data-motion="on"] .motion-menu {
+  opacity: 0;
+  transform: scale(.97);
+  transition: opacity var(--motion-micro) var(--ease), transform var(--motion-micro) var(--ease);
+}
+html[data-motion="on"] .motion-menu[data-state="open"] { opacity: 1; transform: none; }
+
+/* A surface on its way out takes no pointer, so a second tap during the last 140ms lands where the
+   person aimed it rather than on a sheet that is already leaving. */
+.motion-leaving { pointer-events: none; }
+
+/* The segmented control's own feedback: the chosen tab's fill moves under the text, so the text stays
+   exactly where it was. Colour only, one micro duration, and nothing about the tap is delayed. */
+.seg-btn {
+  transition: color var(--motion-micro) var(--ease), background-color var(--motion-micro) var(--ease);
 }
 
 /* `text-accent` means "this text is in the accent hue", so it reads the text token. In the dark theme
@@ -559,3 +673,39 @@ body :focus-visible {
 @media (min-width: 768px) {
   :root { --island-clearance: calc(var(--ctl-2) * 2 + var(--island-h)); }
 }
+
+/* The chip cloud: one row that scrolls sideways, whose right edge fades, so "there are more to the right"
+   is visible on a phone without a scrollbar nobody can see. The mask sits on the scroller, so it does not
+   scroll away with the chips, and overscroll-x-contain (on the element) keeps a sideways swipe here from
+   dragging the note list underneath. The row is one line tall whatever the number of tags. */
+.tag-cloud {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent 100%);
+}
+
+/* The test copy's own line: it must be readable without competing with the app, and it must not be mistaken
+   for part of the interface. One row, dim, above everything, on the Pages build only. */
+.test-copy-banner {
+  background: rgb(var(--sunken));
+  color: rgb(var(--dim));
+  border-bottom: 1px solid rgb(var(--line));
+}
+
+/* The colour wheel's stylesheet, taken from react-colorful's own source and served by the app.
+ *
+ * react-colorful injects these rules at runtime with a style tag. This app ships a Content-Security-Policy
+ * that forbids inline styles, so the wheel arrived unstyled: a large empty box where the gradient should be.
+ * Importing the CSS cannot work either - the package exposes no stylesheet and its exports map refuses the
+ * path - so the rules are copied here verbatim, which also puts them under the app's own build and cache. */
+.react-colorful{position:relative;display:flex;flex-direction:column;width:200px;height:200px;-webkit-user-select:none;-moz-user-select:none;-ms-user-select:none;user-select:none;cursor:default}
+.react-colorful__saturation{position:relative;flex-grow:1;border-color:transparent;border-bottom:12px solid #000;border-radius:8px 8px 0 0;background-image:linear-gradient(0deg,#000,transparent),linear-gradient(90deg,#fff,hsla(0,0%,100%,0))}
+.react-colorful__alpha-gradient,.react-colorful__pointer-fill{content:"";position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;border-radius:inherit}
+.react-colorful__alpha-gradient,.react-colorful__saturation{box-shadow:inset 0 0 0 1px rgba(0,0,0,.05)}
+.react-colorful__alpha,.react-colorful__hue{position:relative;height:24px}
+.react-colorful__hue{background:linear-gradient(90deg,red 0,#ff0 17%,#0f0 33%,#0ff 50%,#00f 67%,#f0f 83%,red)}
+.react-colorful__last-control{border-radius:0 0 8px 8px}
+.react-colorful__interactive{position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;outline:none;touch-action:none}
+.react-colorful__pointer{position:absolute;z-index:1;box-sizing:border-box;width:28px;height:28px;transform:translate(-50%,-50%);background-color:#fff;border:2px solid #fff;border-radius:50%;box-shadow:0 2px 4px rgba(0,0,0,.2)}
+.react-colorful__interactive:focus .react-colorful__pointer{transform:translate(-50%,-50%) scale(1.1)}
+.react-colorful__saturation-pointer{z-index:3}
+.react-colorful__hue-pointer{z-index:2}

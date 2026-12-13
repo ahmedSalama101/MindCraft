@@ -97,6 +97,15 @@ const click = async (el: Element) => {
   await act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 };
 
+/** The palette closes after its exit has played, not on the frame the key landed: the surface is still in
+ *  the document while it fades, and `onClose` - which is what unmounts it - is called at the end. So a test
+ *  that asserts the close has to let the exit finish first. */
+const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 260)); });
+
+/** The other half of that: a surface opens one frame after it mounts, because that is the frame its
+ *  transition starts from. */
+const entered = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(null))); });
+
 beforeEach(() => { document.body.innerHTML = ""; });
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
@@ -171,13 +180,15 @@ describe("the keyboard", () => {
     const { onClose } = await mount({ actions: acts });
     await press("ArrowDown");
     await press("Enter");
-    expect(acts[1].run).toHaveBeenCalledTimes(1);
+    expect(acts[1].run, "the row runs at once: nothing waits for the fade").toHaveBeenCalledTimes(1);
+    await settled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("closes on Escape at the top", async () => {
     const { onClose } = await mount();
     await press("Escape");
+    await settled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -228,6 +239,7 @@ describe("a command that opens a list of its own", () => {
     await press("ArrowDown");
     await press("Enter");
     expect(dark).toHaveBeenCalledTimes(1);
+    await settled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -313,7 +325,23 @@ describe("quick capture", () => {
     });
     const save = Array.from(container.querySelectorAll("button")).find((b) => rowText(b) === "Save");
     await click(save as HTMLElement);
-    expect(onCapture).toHaveBeenCalledWith("buy milk");
+    expect(onCapture, "the words are taken at once, whatever the surface is doing").toHaveBeenCalledWith("buy milk");
+    await settled();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("leaving", () => {
+  it("turns to leave on the frame it is dismissed, and is gone once the exit has played", async () => {
+    const { onClose } = await mount();
+    const dialog = () => container.querySelector<HTMLElement>('[role="dialog"][aria-label="Command palette"]');
+    await entered();
+    expect(dialog()?.dataset.state, "an open palette is open").toBe("open");
+    await press("Escape");
+    expect(onClose, "nothing is unmounted on the frame the key lands").not.toHaveBeenCalled();
+    expect(dialog()?.dataset.state, "it is drawn in its leaving state").toBe("closed");
+    expect(dialog()?.parentElement?.className, "and it takes no pointer while it goes").toContain("motion-leaving");
+    await settled();
+    expect(onClose, "the caller is told to unmount once the exit is over").toHaveBeenCalledTimes(1);
   });
 });

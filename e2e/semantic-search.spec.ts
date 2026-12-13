@@ -1,0 +1,164 @@
+import { expect, test, type Page } from "@playwright/test";
+import { answerConfirm, goToSection, openNote, reloadApp, seedNote, waitForWorkspace } from "./helpers";
+
+const target = "موعد الورشة";
+const source = "# تفاصيل الورشة\n\nتُقام الدورة التدريبية في التاسعة صباح الخميس.";
+const q = "امتى الـ workshop؟";
+const vector = (relevant: boolean) => [relevant ? 1 : 0, relevant ? 0 : 1, ...Array<number>(766).fill(0)];
+const routeEmbeddings = async (page: Page, delay?: Promise<void>) => {
+  const seen: string[][] = [];
+  await page.route("https://generativelanguage.googleapis.com/**:batchEmbedContents", async (route) => {
+    const { requests } = route.request().postDataJSON() as { requests: { content: { parts: { text: string }[] } }[] };
+    const inputs = requests.map((r) => r.content.parts[0].text);
+    seen.push(inputs);
+    if (delay) await delay;
+    await route.fulfill({ json: { embeddings: inputs.map((t) => ({ values: vector(t.includes("الدورة التدريبية") || t.includes("task: question answering")) })) } }).catch(() => {});
+  });
+  return seen;
+};
+
+test("off by default, consent before upload, no request while typing, and a resumable index after reload", async ({ page }, info) => {
+  const seen = await routeEmbeddings(page);
+  await seedNote(page, target, source);
+  await goToSection(page, "notes");
+  const box = page.getByRole("textbox", { name: "Search notes" });
+  await box.fill(q);
+  await box.press("Enter");
+  await expect(page.getByText(/Nothing matches/)).toBeVisible();
+  expect(seen).toHaveLength(0);
+
+  await goToSection(page, "ai");
+  await page.getByRole("button", { name: "Setup", exact: true }).click();
+  const section = page.getByRole("region", { name: "Semantic search" });
+  await expect(section.getByText(/Off. No notes/)).toBeVisible();
+  await section.screenshot({ path: info.outputPath("semantic-settings-off.png") });
+  await page.getByLabel("AI provider").selectOption("mistral");
+  await expect(page.getByText(/free mode may use inputs and outputs/)).toBeVisible();
+  await page.getByLabel("AI provider").selectOption("gemini");
+  await page.getByLabel("Shared API key").fill("synthetic-key");
+  await page.getByLabel("Remember the shared key on this device").check();
+  await page.getByRole("button", { name: "Save AI settings" }).click();
+  await expect(page.getByText("AI settings saved on this device.")).toBeVisible();
+  expect(seen).toHaveLength(0);
+  await section.getByRole("button", { name: "Build semantic index" }).click();
+  const dialog = page.getByRole("dialog", { name: "Build the semantic index?" });
+  await expect(dialog).toContainText(/Send \d+ notes?, ~[\d.]+k? tokens, to Google Gemini/);
+  await expect(dialog).toContainText(/unpaid Gemini API quota/);
+  await dialog.screenshot({ path: info.outputPath("semantic-consent.png") });
+  expect(seen).toHaveLength(0);
+  await answerConfirm(page, "Cancel");
+  expect(seen).toHaveLength(0);
+  await section.getByRole("button", { name: "Build semantic index" }).click();
+  await answerConfirm(page, "Send and build");
+  await expect(section.getByText("Semantic index is ready.")).toBeVisible();
+  await expect(section.getByText(/^On\. \d+ notes indexed/)).toBeVisible();
+  await section.screenshot({ path: info.outputPath("semantic-settings-ready.png") });
+  const numberOfBuildRequests = seen.length;
+  expect(numberOfBuildRequests).toBeGreaterThan(0);
+
+  await reloadApp(page);
+  await goToSection(page, "notes");
+  await box.fill("");
+  await box.pressSequentially(q);
+  await expect(page.getByText(/Nothing matches/)).toBeVisible();
+  expect(seen).toHaveLength(numberOfBuildRequests);
+  await box.press("Enter");
+  await expect(page.getByText("Includes matches by meaning")).toBeVisible();
+  await expect(page.getByRole("button", { name: new RegExp(target) }).first()).toBeVisible();
+  expect(seen).toHaveLength(numberOfBuildRequests + 1);
+  expect(seen.at(-1)?.[0]).toContain(q);
+  await box.fill("tag:private");
+  await box.press("Enter");
+  await expect(page.getByText(/Nothing matches/)).toBeVisible();
+  expect(seen).toHaveLength(numberOfBuildRequests + 1);
+  await goToSection(page, "ai");
+  await page.getByRole("button", { name: "Setup", exact: true }).click();
+  await section.getByRole("button", { name: "Turn off and clear index" }).click();
+  await expect(section.getByText(/Off. No notes/)).toBeVisible();
+  await goToSection(page, "notes");
+  await box.fill(q);
+  await box.press("Enter");
+  await expect(page.getByText(/Nothing matches/)).toBeVisible();
+  expect(seen).toHaveLength(numberOfBuildRequests + 1);
+});
+
+test("cancellation leaves progress resumable and edited notes stale without background uploads", async ({ page }) => {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const seen = await routeEmbeddings(page, wait);
+  await seedNote(page, target, source);
+  await goToSection(page, "ai");
+  await page.getByRole("button", { name: "Setup", exact: true }).click();
+  const section = page.getByRole("region", { name: "Semantic search" });
+  await page.getByLabel("Shared API key").fill("synthetic-key");
+  await page.getByLabel("Remember the shared key on this device").check();
+  await page.getByRole("button", { name: "Save AI settings" }).click();
+  await expect(page.getByText("AI settings saved on this device.")).toBeVisible();
+  await section.getByRole("button", { name: "Build semantic index" }).click();
+  await answerConfirm(page, "Send and build");
+  await expect(section.getByRole("progressbar")).toBeVisible();
+  await expect.poll(() => seen.length).toBe(1);
+  await section.getByRole("button", { name: "Stop indexing" }).click();
+  await expect(section.getByText(/Indexing stopped/)).toBeVisible();
+  release();
+  await section.getByRole("button", { name: "Resume semantic index" }).click();
+  await answerConfirm(page, "Send and build");
+  await expect(section.getByText("Semantic index is ready.")).toBeVisible();
+  const completed = seen.length;
+  await goToSection(page, "notes");
+  const body = await openNote(page, target);
+  const edited = "# تفاصيل الورشة\n\nموعد التسليم منتصف الشهر المقبل.";
+  await body.fill(edited);
+  await waitForWorkspace(page, (w) => w.notes.some((n) => n.title === target && n.content === edited), "the updated fixture note");
+  await goToSection(page, "ai");
+  await page.getByRole("button", { name: "Setup", exact: true }).click();
+  await expect(section.getByText(/Index is stale: \d+ notes ready, 1 to index/)).toBeVisible();
+  expect(seen).toHaveLength(completed);
+  await section.getByRole("button", { name: "Update or resume index" }).click();
+  await expect(page.getByRole("dialog")).toContainText(/Send 1 note,/);
+  await answerConfirm(page, "Send and build");
+  // Wait for the request, not for the "ready" line: the panel still says the index is ready from the build
+  // that just finished, so that line is on screen before this update sends anything, and reading the count
+  // after it raced the request. The request is the event this test is about.
+  await expect.poll(() => seen.length, { message: "the update sends the one edited note" }).toBe(completed + 1);
+  await expect(section.getByText("Semantic index is ready.")).toBeVisible();
+  expect(seen.at(-1)?.every((t) => t.includes("تفاصيل الورشة"))).toBe(true);
+});
+
+test("one AI setup and key, with individually controlled note tools", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const seen = await routeEmbeddings(page);
+  const chatAuth: string[] = [];
+  await page.route("https://generativelanguage.googleapis.com/**:generateContent", async (route) => {
+    chatAuth.push(route.request().headers()["x-goog-api-key"]);
+    await route.fulfill({ json: { candidates: [{ content: { parts: [{ text: "- موعد الورشة الخميس." }] } }] } });
+  });
+  await seedNote(page, target, source);
+  await goToSection(page, "ai");
+  await page.getByRole("button", { name: "Setup", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Shared AI settings" })).toBeVisible();
+  await expect(page.getByLabel("Shared API key")).toHaveCount(1);
+  await expect(page.getByRole("switch", { name: "Semantic search in this space" })).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Ask your notes" })).toBeChecked();
+  await page.getByLabel("Shared API key").fill("synthetic-key");
+  await page.getByRole("button", { name: "Save AI settings" }).click();
+  await expect(page.getByText("AI settings saved on this device.")).toBeVisible();
+  expect(seen).toHaveLength(0);
+  expect(chatAuth).toHaveLength(0);
+  await page.screenshot({ path: info.outputPath("ai-shared-settings-phone.png") });
+  await page.getByRole("switch", { name: "Make tasks" }).click();
+  await expect(page.getByRole("switch", { name: "Make tasks" })).not.toBeChecked();
+  await page.getByRole("button", { name: "Note tools" }).click();
+  await page.getByLabel("Choose a note").selectOption({ label: target });
+  await expect(page.getByRole("button", { name: "Make tasks" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Summarize" }).click();
+  await expect(page.getByRole("button", { name: "Insert at top" })).toBeVisible();
+  expect(chatAuth).toEqual(["synthetic-key"]);
+  expect(seen).toHaveLength(0);
+  await page.getByRole("button", { name: "Setup", exact: true }).click();
+  await page.getByRole("switch", { name: "Semantic search in this space" }).click();
+  await expect(page.getByRole("dialog")).toContainText(/to Google Gemini/);
+  await answerConfirm(page, "Send and build");
+  await expect(page.getByText("Semantic index is ready.")).toBeVisible();
+  expect(seen.length).toBeGreaterThan(0);
+});

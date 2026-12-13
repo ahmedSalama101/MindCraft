@@ -337,6 +337,53 @@ function pathAt(headings: { text: string; level: number; offset: number }[], off
   return stack.map((s) => s.text);
 }
 
+/** Shared offset/heading source for the original lexical windows and deterministic semantic windows. */
+function passageBoundaries(content: string, windowChars: number) {
+  const blocks = blocksOf(content);
+  const unsplit = blocks.length === 1 && blocks[0].kind === UNSPLIT;
+  const spans = unsplit
+    ? [{ start: 0, end: Math.min(content.length, windowChars), kind: "raw" }]
+    : blocks.filter((b) => content.slice(b.start, b.end).trim().length > 0);
+  return { spans, headings: headingsIn(content), unsplit };
+}
+
+/** Fixed passage boundaries: unlike a lexical window, an indexed window cannot depend on the query.
+ * A long block gets split at whitespace when possible. Offsets still refer to the original note.
+ * The vector hit and the answer use this exact same passage, not a second lexical recut. */
+export function indexedPassages(content: string, windowChars: number): Passage[] {
+  if (windowChars < 2) throw new RangeError("An indexed passage needs room for a Unicode character.");
+  const { spans, headings, unsplit } = passageBoundaries(content, windowChars);
+  const windows = unsplit ? [{ start: 0, end: content.length, kind: "raw" }] : spans;
+  const out: Passage[] = [];
+  let start = -1, end = -1;
+  const emit = () => {
+    if (start < 0) return;
+    const text = content.slice(start, end);
+    if (text.trim()) out.push({ text, start, end, headingPath: pathAt(headings, start) });
+    start = -1;
+  };
+  for (const block of windows) {
+    if (block.kind === "heading" || (start >= 0 && block.end - start > windowChars)) emit();
+    let from = block.start;
+    while (block.end - from > windowChars) {
+      let to = from + windowChars;
+      const tail = content.slice(from, to).search(/\s(?=\S{0,100}$)/u);
+      if (tail >= windowChars / 2) to = from + tail + 1;
+      if (/[\uDC00-\uDFFF]/u.test(content[to])) to--; // Don't bisect a surrogate pair.
+      start = from;
+      end = to;
+      emit();
+      from = to;
+    }
+    if (from < block.end) {
+      if (start < 0) start = from;
+      end = block.end;
+    }
+  }
+  emit();
+  return out;
+}
+
 /** The passages of one note that answer a question.
  *
  *  Scoring stays at the note level (see `rankWith`); this is what gets injected. It cuts on block
@@ -364,13 +411,7 @@ export function passagesFor(note: Note, query: string, opts: PassageOptions = {}
     return hits;
   };
 
-  const blocks = blocksOf(content);
-  const unsplit = blocks.length === 1 && blocks[0].kind === UNSPLIT;
-  const spans = unsplit
-    ? [{ start: 0, end: Math.min(content.length, windowChars), kind: "raw" }]
-    : blocks.filter((b) => content.slice(b.start, b.end).trim().length > 0);
-
-  const headings = headingsIn(content);
+  const { spans, headings } = passageBoundaries(content, windowChars);
   const scored = spans.map((b) => {
     const raw = content.slice(b.start, b.end);
     const hits = countTerm(masked.slice(b.start, b.end));

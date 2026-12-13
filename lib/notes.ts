@@ -9,7 +9,11 @@ import { NOTE_CONTENT_LIMIT } from "./limits";
  *  rename rewrites titles and links and never the record, so the mark survives it, and a note carried to
  *  another space carries it too. Absent means not favourited, which is what every note written before
  *  this field reads as. */
-export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; favouritedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number };
+/** `writtenBy` is who wrote the note when it was not him: `"ai"` for a note the assistant wrote from his own
+ *  material. It is a record field rather than frontmatter, so the note's text is exactly what the assistant
+ *  wrote and opening it never edits it; the properties bar shows it as the author row, and the note list and
+ *  the editor mark it so an assistant-written note is never mistaken for one he wrote. */
+export type Note = { id: string; title: string; folder: string; content: string; created: number; updated: number; deletedAt?: number; favouritedAt?: number; importedFrom?: string; importedHash?: string; importedLength?: number; writtenBy?: "ai" };
 
 /** A note in the trash keeps its row and its content; only this stamp marks it. Notes written before
  *  the trash existed simply have no `deletedAt`, which reads as "not deleted". */
@@ -290,6 +294,9 @@ export function sanitizeNotesWithReport(
       ...(deletedAt ? { deletedAt } : {}), ...(favouritedAt ? { favouritedAt } : {}),
       ...(importedFrom ? { importedFrom } : {}),
       ...(importedHash ? { importedHash } : {}), ...(importedLength !== undefined ? { importedLength } : {}),
+      // Who wrote it travels with the note like any other record field: only the one value the app knows how
+      // to mean is kept, so a hand-edited record cannot invent a third author.
+      ...(o.writtenBy === "ai" ? { writtenBy: "ai" as const } : {}),
     });
   });
   return { notes, skips, total: raw.length, keptCopies, repairs };

@@ -1,6 +1,6 @@
 # MindCraft Data Model
 
-Status: draft v0.2 (2026-12-05). Section 1 is the browser schema and **[EXISTS]**. The Postgres schema in the rest of this file is written as eight Alembic migrations (`services/api/migrations/versions/0001`-`0008`) and applied by the API tests, by the compose job in CI, and by the deployed service, whose health endpoint reports migration `0008_tag_corrections`. **[PLANNED]** marks what no migration creates: the pgvector image is in use, but there is no `vector` column and no extension created yet.
+Status: draft v0.3 (2026-12-11). Section 1 is the browser schema and **[EXISTS]**. The Postgres schema in the rest of this file is written as eight Alembic migrations (`services/api/migrations/versions/0001`-`0008`) and applied by the API tests, by the compose job in CI, and by the deployed service, whose health endpoint reports migration `0008_tag_corrections`. **[PLANNED]** marks what no migration creates: the pgvector image is in use, but there is no `vector` column and no extension created yet.
 
 Rules applied throughout:
 - Every table has `id uuid primary key default gen_random_uuid()`.
@@ -18,14 +18,16 @@ Rules applied throughout:
 | --- | --- | --- |
 | IndexedDB | `mindcraft` / `docs`, key `workspace` | `{ notes: Note[], folders: string[] }`, `Note = { id, title, folder, content, created, updated }` |
 | IndexedDB | `mindcraft` / `docs`, key `ai` | `{ provider, model, apiKey, baseUrl }`, device only |
-| IndexedDB | `mindcraft` / `settings`, key `prefs` | the device's preferences, one record: `{ schemaVersion: 3, rev, theme, accentHue, uiFontSize, editorFontSize, lineWidth, mono, hotkeys, editor: { mode, spellcheck, toolbar, findMatchCase, findWholeWord, backlinks, outline }, features: { graphLabels, suggestions } }`. `accentHue` is stored to a tenth of a degree, because the shipped accent sits on 227.3. Older records are migrated on load and written back: a version 1 `accentHue` of 265, a placeholder nothing ever painted, becomes the current default, and a version 1 or 2 record still holding the old default of 70 moves to 227.3 (ADR-0025 - a deliberately chosen 70 cannot be told apart from that default and moves with it). Validated on every read; a record that fails validation opens the app on the defaults and says so rather than blocking the open |
+| IndexedDB | `mindcraft` / `settings`, key `prefs` | the device's preferences, one record: `{ schemaVersion: 8, rev, theme, accentHue, uiFontSize, editorFontSize, lineWidth, mono, hotkeys, editor: { mode, spellcheck, toolbar, findMatchCase, findWholeWord, backlinks, outline }, features: { graphLabels, suggestions } }`, plus the fields later schema versions added (fonts, editor and UI scales, per-feature switches); the record is validated on every read and a field it does not know is not trusted`. `accentHue` is stored to a tenth of a degree, because the shipped accent sits on 227.3. Older records are migrated on load and written back: a version 1 `accentHue` of 265, a placeholder nothing ever painted, becomes the current default, and a version 1 or 2 record still holding the old default of 70 moves to 227.3 (ADR-0025 - a deliberately chosen 70 cannot be told apart from that default and moves with it). Validated on every read; a record that fails validation opens the app on the defaults and says so rather than blocking the open |
+| IndexedDB | `mindcraft` / `semantic`, key `[space, id]`, index `space` | the per-space semantic index: one meta record (`id: ""`) naming the provider, model, generation and approval, and one row per note holding its int8 chunks (`lib/semantic-store.ts`). Nothing is written until the person turns semantic search on for that space |
+| IndexedDB | `mindcraft` / `docs`, keys `spaces` and `workspace:<spaceId>` | the list of notebooks and one notebook each, in the shape the single notebook always had (`lib/spaces.ts`, ADR-0024). The pre-spaces key `workspace` is read once by the migration and never written again |
 | sessionStorage | `mindcraft:ai:v1` | the same config when "remember" is off, this session only |
 | localStorage | `mindcraft:prefs` | the paint-critical preferences mirrored for the first frame: `{ theme, resolvedTheme, accentHue, accent, onAccent, accentInk, uiFontSize, editorFontSize, lineWidth }` (the three accent values are hex colours derived from the hue and the resolved theme; a mirror without them paints the default accent for one frame). Rewritten from the `prefs` record on every load, so it is never the only home of a value |
 | localStorage | `mindcraft:theme` | the theme key older builds wrote; read only when there is no mirror yet |
 | localStorage | `mindcraft:v1`, `mdcraft:v1` | the pre-0.8.0 notebook. Read once, copied into IndexedDB, verified, then removed |
 | IndexedDB | `mindcraft-files` / `files` | `{ id, name, type, size, blob }` |
 
-The database is at version 2. The upgrade to 2 only creates the `settings` store: nothing already stored is touched, so a device that upgrades keeps its notes and gains an empty preferences store. Preferences are written through one transaction with `rev` bumped, so two tabs changing different preferences both land; a whole-record write compares `rev` first and refuses with a conflict instead of overwriting (`lib/settings.ts`). ADR-0012 amendment 1 is the decision behind the separate store.
+The database is at version 3. The upgrade to 3 only adds the `semantic` store and its `space` index: nothing already stored is touched, so a device that upgrades keeps its notes and gains an empty semantic index. Version 2 had added the `settings` store the same way, and spaces add no store at all, because a space is a key inside `docs` (`lib/store.ts`, `lib/spaces.ts`). Preferences are written through one transaction with `rev` bumped, so two tabs changing different preferences both land; a whole-record write compares `rev` first and refuses with a conflict instead of overwriting (`lib/settings.ts`). ADR-0012 amendment 1 is the decision behind the separate store.
 
 The server schema below is a superset. Migration from browser to server is an import, not a conversion in place: the JSON backup is read by the API importer, which maps notes and folders onto the tables here.
 
@@ -97,10 +99,19 @@ create table api_tokens (
   user_id uuid not null references users(id) on delete cascade,
   name text not null,
   token_hash text not null unique,
-  scopes text[] not null default '{}',
+  scopes jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   last_used_at timestamptz,
   expires_at timestamptz
+);
+
+create table refresh_tokens (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  token_hash text not null unique,
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  created_at timestamptz not null default now()
 );
 ```
 
@@ -137,6 +148,29 @@ create table note_tags (
   primary key (note_id, tag_id)
 );
 
+create table tag_corrections (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  from_name text not null,
+  to_name text not null,
+  created_at timestamptz not null default now()
+);
+
+create table collections (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  name text not null,
+  parent_id uuid references collections(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+create table note_collections (
+  note_id uuid not null references notes(id) on delete cascade,
+  collection_id uuid not null references collections(id) on delete cascade,
+  primary key (note_id, collection_id)
+);
+
 create table links (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references workspaces(id) on delete cascade,
@@ -161,9 +195,30 @@ create table attachments (
   deleted_at timestamptz
 );
 create index attachments_ws on attachments (workspace_id, created_at desc);
+
+create table orphaned_files (
+  id uuid primary key default gen_random_uuid(),
+  storage_key text not null,
+  byte_size bigint not null,
+  sha256 text,
+  created_at timestamptz not null default now()
+);
 ```
 
-## 5. Retrieval
+## 4.1 Saved searches [EXISTS]
+
+```sql
+create table saved_searches (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  name text not null,
+  query text not null,
+  created_at timestamptz not null default now()
+);
+```
+
+## 5. Retrieval [PLANNED]
 
 ```sql
 create table chunks (
@@ -189,7 +244,7 @@ create table embeddings (
 create index embeddings_vec on embeddings using hnsw (vector vector_cosine_ops);
 ```
 
-## 6. Memory
+## 6. Memory [PLANNED]
 
 ```sql
 create table memories (
@@ -231,7 +286,7 @@ create table memory_sources (
 );
 ```
 
-## 7. Graph
+## 7. Graph [PLANNED]
 
 ```sql
 create table entities (
@@ -278,7 +333,9 @@ create table evidence (
 );
 ```
 
-## 8. Intelligence, work and platform
+## 8. Intelligence, work and platform [PLANNED]
+
+Everything in this section except `audit_logs` is planned. `audit_logs` is created by migration `0001_initial` and is what `services/api/docs/AUDIT.md` describes; it is kept here because it belongs with the other platform tables.
 
 ```sql
 create table conversations (
@@ -345,4 +402,4 @@ create index audit_ws_time on audit_logs (workspace_id, created_at desc);
 
 ## 10. Deliberate omissions
 
-No `blocks` table in Phase 1: notes are Markdown, and a block model without a block editor would be unused. No `collections` table yet: saved searches cover the need until views exist. No `automations` tables until the automation engine exists. Each is added with its feature, not ahead of it.
+No `blocks` table in Phase 1: notes are Markdown, and a block model without a block editor would be unused. `collections` and `note_collections` shipped after this section was written; they group notes beside `notes.folder` and are described in section 4. No `automations` tables until the automation engine exists. Each is added with its feature, not ahead of it.

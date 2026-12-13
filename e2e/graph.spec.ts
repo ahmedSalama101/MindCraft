@@ -49,6 +49,9 @@ test("an embed draws an edge, so the local graph reaches the embedded note", asy
   await newNote(page, hub, `![[${leaf}]]\n`);
 
   await goToSection(page, "Graph");
+  // The depth control moved into the graph sheet, so the sheet has to be open before the slider exists.
+  await page.getByRole("button", { name: "Graph controls" }).click();
   await page.getByLabel("Graph depth").fill("1");
+  await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByText(/within 1 link$/)).toHaveText("2 notes within 1 link");
 });

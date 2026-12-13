@@ -17,7 +17,7 @@
  *  not a restore (ADR-0024).
  */
 import { type Note, adoptIncoming, sanitizeFolders } from "./notes";
-import { base64ToBlob, remapAttachmentRefs, restoreFile } from "./attachments";
+import { base64ToBlob, remapAttachmentRefs, removeFile, restoreFile } from "./attachments";
 import { type IncomingSpace, type ParsedSpacesBackup, revisionsForImport } from "./backup";
 import { importRevisions } from "./revisions";
 import {
@@ -41,7 +41,16 @@ import {
   updateDoc,
   workspaceKey,
 } from "./store";
-import { type SpacesIndex, currentSpaceOf, ensureSpaces, liveSpaces, mirrorCurrentSpace, readSpaces, validateSpaces } from "./spaces";
+import {
+  SPACES_SCHEMA_VERSION,
+  type SpacesIndex,
+  currentSpaceOf,
+  ensureSpaces,
+  liveSpaces,
+  mirrorCurrentSpace,
+  readSpaces,
+  validateSpaces,
+} from "./spaces";
 
 export type RestoredSpaceReport = {
   id: string;
@@ -63,7 +72,14 @@ export type RestoredSpaceReport = {
 
 export type RestoreReport = {
   spaces: RestoredSpaceReport[];
-  files: { restored: number; keptSeparately: number; failed: { id: string; name: string }[]; skipped: number };
+  files: {
+    restored: number;
+    keptSeparately: number;
+    failed: { id: string; name: string }[];
+    /** Attachment ids the file's notes point at that the file carried no bytes for. Those notes came in
+     *  exactly as the device that wrote the file had them; the count is so the person can see it. */
+    missing: number;
+  };
   revisions: { written: number; failed: number };
   /** True when the file carried preferences and they were written (a file from before version 4 carries
    *  none, and the defaults are written, which is what the single-notebook import has always done). */
@@ -141,8 +157,14 @@ export async function restoreSpacesBackup(
 
   // 1. Attachment bytes. A file whose id is taken keeps both copies, and the notes that came with it are
   // pointed at the copy that arrived with them rather than at the one already here.
+  //
+  // Every byte this restore adds is remembered, because a restore that stops after this step must leave the
+  // device as it found it. The bytes are written first (a note must never point at a file that is not here
+  // yet), so the only way to keep that promise on a refusal is to take them out again. Only ids this
+  // restore created are ever removed: a file that was already on the device is never touched.
   const renames = new Map<string, string>();
   const failedFiles: { id: string; name: string }[] = [];
+  const createdFiles: string[] = [];
   let restoredFiles = 0;
   let keptSeparately = 0;
   for (const rec of parsed.files) {
@@ -150,20 +172,35 @@ export async function restoreSpacesBackup(
       const done = await restoreFile({ id: rec.id, name: rec.name, type: rec.type, blob: base64ToBlob(rec.data, rec.type) });
       if (done.keptSeparately) {
         keptSeparately += 1;
+        createdFiles.push(done.id);
         renames.set(rec.id, done.id);
       } else {
         restoredFiles += 1;
+        createdFiles.push(done.id);
       }
     } catch {
       failedFiles.push({ id: rec.id, name: rec.name });
     }
   }
 
+  /** Undoes the attachment bytes this restore wrote, best effort. A byte that will not come out is
+   *  unreferenced and harmless; a refusal that left the notebook untouched is the promise that matters. */
+  const discardFiles = async () => {
+    for (const id of createdFiles) {
+      try {
+        await removeFile(id);
+      } catch {
+        /* unreferenced bytes are not a reason to report a second failure */
+      }
+    }
+  };
+
   // A note may only be written if every file it references made it. Anything else writes notes whose
   // attachments are missing, which is the one thing a restore must never do quietly.
   const referenced = referencedFiles(parsed.spaces);
   const blocking = failedFiles.filter((file) => referenced.has(file.id));
   if (blocking.length > 0) {
+    await discardFiles();
     const named = blocking.slice(0, 3).map((file) => `"${file.name}"`).join(", ");
     const more = blocking.length > 3 ? " and more" : "";
     return {
@@ -197,9 +234,28 @@ export async function restoreSpacesBackup(
         return add.length === 0 ? stored : { ...stored, spaces: [...stored.spaces, ...add] };
       });
     } catch (err) {
+      await discardFiles();
       return { status: "failed", error: describeStorageError(err) };
     }
   }
+
+  /** Takes back the space entries this restore listed, for a write that failed after them. The records are
+   *  written in one transaction that either lands whole or not at all; the list of spaces is its own record,
+   *  so a restore that fails between the two would otherwise leave an empty space on the device, which is a
+   *  change nobody asked for. Best effort: a space left listed but empty holds no notes and no note is lost. */
+  const discardSpaces = async () => {
+    if (made.length === 0) return;
+    const ids = new Set(made.map((space) => space.id));
+    try {
+      await updateDoc<SpacesIndex>(SPACES_KEY, (current) => {
+        const { index: stored } = validateSpaces(current);
+        if (!stored) return { spaces: [], schemaVersion: SPACES_SCHEMA_VERSION };
+        return { ...stored, spaces: stored.spaces.filter((space) => !ids.has(space.id)) };
+      });
+    } catch {
+      /* the notes were never written, so an empty space is the whole of what is left */
+    }
+  };
 
   const writes = new Map<string, { store: string; key: string; value: unknown; bumpRev?: boolean }>();
   const reports: RestoredSpaceReport[] = [];
@@ -213,6 +269,8 @@ export async function restoreSpacesBackup(
         ? { notes: loadStoredNotes(record.notes).notes, folders: sanitizeFolders(record.folders) }
         : { notes: [], folders: [] };
     } catch (err) {
+      await discardFiles();
+      await discardSpaces();
       return { status: "failed", error: describeStorageError(err) };
     }
     const incoming = remapAttachmentRefs(entry.incoming.notes, renames);
@@ -267,6 +325,10 @@ export async function restoreSpacesBackup(
     try {
       await putRecords([...writes.values()]);
     } catch (err) {
+      // Nothing landed: the transaction either committed whole or not at all, so the bytes and the space
+      // entries this restore added go back, and the device is as it was.
+      await discardFiles();
+      await discardSpaces();
       return { status: "failed", error: describeStorageError(err) };
     }
   }
@@ -294,7 +356,7 @@ export async function restoreSpacesBackup(
     status: "restored",
     report: {
       spaces: reports,
-      files: { restored: restoredFiles, keptSeparately, failed: failedFiles, skipped: parsed.skippedFiles },
+      files: { restored: restoredFiles, keptSeparately, failed: failedFiles, missing: parsed.missingRefs.length },
       revisions: { written: revisionsWritten, failed: revisionsFailed },
       settingsApplied: true,
       settingsProblems: parsed.settingsProblems,

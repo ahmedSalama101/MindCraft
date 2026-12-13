@@ -10,7 +10,9 @@ import {
   ringRadiusFor,
   fitView,
   forgetLayout,
-  labelledNodes,
+  labelsAtZoom,
+  labelsThatFit,
+  LABEL_BAND,
   layoutKey,
   localGraph,
   reheat,
@@ -75,9 +77,9 @@ describe("one frame of the simulation", () => {
     // dx = -50 and d² carries the 0.01 the code adds so a stack of nodes cannot divide by zero, so the
     // left node is pushed left by 50 × 1800 / 2500.01^1.5 = 0.719996, the same number the old inline
     // loop produced.
-    // The layout is at full heat on the first frame (alpha 0.96 of it), so the force is that fraction of
-    // the raw one. Cooling is what makes a large graph stop instead of oscillating.
-    expect(model.nodes[0].vx).toBeCloseTo((-50 * 1800) / 2500.01 ** 1.5 * 0.96, 9);
+    // The first frame runs at one decay's worth of heat, so the force is that fraction of the raw one.
+    // Cooling is what makes a large graph stop instead of oscillating.
+    expect(model.nodes[0].vx).toBeCloseTo((-50 * 1800) / 2500.01 ** 1.5 * GRAPH_DEFAULTS.alphaDecay, 9);
     expect(model.nodes[0].vx).toBeCloseTo(-model.nodes[1].vx, 9);
   });
 
@@ -248,26 +250,97 @@ describe("the cost of a frame at 2000 notes", () => {
 });
 
 describe("which nodes get a label", () => {
-  it("labels every node while the graph is small enough to read", () => {
-    const model = ring(20);
-    expect(labelledNodes(model.nodes, null).size).toBe(20);
+  it("names nothing at all below the threshold", () => {
+    const { ids, alpha } = labelsAtZoom(ring(58).nodes, 0.3, 0.45, null);
+    expect(ids.size, "zoomed out, the picture is the shape").toBe(0);
+    expect(alpha).toBe(0);
   });
 
-  it("labels the hubs and the active note only, once the graph is large", () => {
-    const nodes = Array.from({ length: 2000 }, (_, i) => ({
-      id: `n${i}`,
-      title: `n${i}`,
-      x: 0,
-      y: 0,
-      vx: 0,
-      vy: 0,
-      deg: i < 10 ? 9 : 0,
+  it("names a few hubs where labels first appear, not every note", () => {
+    // 58 notes, one of which links to the rest: the picture he called "full of words for nothing".
+    const nodes = Array.from({ length: 58 }, (_, i) => ({
+      id: `n${i}`, title: `n${i}`, x: 0, y: 0, vx: 0, vy: 0, deg: i === 0 ? 30 : 1,
     }));
-    const labelled = labelledNodes(nodes, "n1999");
-    expect(labelled.has("n0"), "a hub keeps its label").toBe(true);
-    expect(labelled.has("n500"), "a leaf loses it").toBe(false);
-    expect(labelled.has("n1999"), "the note the person is looking at always keeps it").toBe(true);
-    expect(labelled.size).toBeLessThanOrEqual(11);
+    const { ids } = labelsAtZoom(nodes, 0.5, 0.45, null);
+    expect(ids.has("n0"), "the hub is named").toBe(true);
+    expect(ids.has("n1"), "a leaf is not, yet").toBe(false);
+    expect(ids.size).toBeLessThanOrEqual(3);
+  });
+
+  it("names more of them as the picture opens up, and everything when it is wide enough", () => {
+    const nodes = Array.from({ length: 58 }, (_, i) => ({
+      id: `n${i}`, title: `n${i}`, x: 0, y: 0, vx: 0, vy: 0, deg: i === 0 ? 30 : 1 + (i % 5),
+    }));
+    const near = labelsAtZoom(nodes, 0.6, 0.45, null).ids.size;
+    const mid = labelsAtZoom(nodes, 1.2, 0.45, null).ids.size;
+    const far = labelsAtZoom(nodes, 4, 0.45, null).ids.size;
+    expect(mid, "more names as it opens up").toBeGreaterThan(near);
+    expect(far, "and every note once they are far enough apart").toBe(58);
+  });
+
+  it("always names the note the person is in, and fades the rest in", () => {
+    const nodes = Array.from({ length: 58 }, (_, i) => ({
+      id: `n${i}`, title: `n${i}`, x: 0, y: 0, vx: 0, vy: 0, deg: i === 0 ? 30 : 1,
+    }));
+    const justAbove = labelsAtZoom(nodes, 0.46, 0.45, "n7");
+    expect(justAbove.ids.has("n7"), "the open note is named whatever the crowd").toBe(true);
+    expect(justAbove.alpha, "and the names are still faint this soon after the threshold").toBeLessThan(0.2);
+    expect(labelsAtZoom(nodes, 0.75, 0.45, null).alpha, "full strength a little above it").toBe(1);
+  });
+
+  it("fits the dots and their labels, not just the centres", () => {
+    const nodes = [
+      { id: "a", title: "a", x: -200, y: -100, vx: 0, vy: 0, deg: 1 },
+      { id: "b", title: "b", x: 200, y: 100, vx: 0, vy: 0, deg: 1 },
+    ];
+    const view = fitView(nodes, 390, 600, 0);
+    // The right-hand dot sits at x = 200 * zoom from the centre, and its label and radius have to be inside
+    // the half-width, which is 195.
+    const rightEdge = 200 * view.zoom + LABEL_BAND;
+    expect(rightEdge, "the right-hand note and its label are inside the frame").toBeLessThanOrEqual(195 + 1);
+    const bottomEdge = 100 * view.zoom + LABEL_BAND;
+    expect(bottomEdge, "and so is the bottom one").toBeLessThanOrEqual(300 + 1);
+  });
+
+  it("drops a label that would land on another label", () => {
+    const fits = labelsThatFit(
+      [
+        { id: "a", x: 100, y: 100, w: 40, h: 12 },
+        { id: "b", x: 110, y: 104, w: 40, h: 12 },
+      ],
+      [],
+    );
+    expect([...fits], "the first label keeps its place, the second gives way").toEqual(["a"]);
+  });
+
+  it("drops a label that would cover a dot", () => {
+    const fits = labelsThatFit(
+      [
+        { id: "a", x: 100, y: 100, w: 40, h: 12 },
+        { id: "b", x: 200, y: 100, w: 40, h: 12 },
+      ],
+      [{ x: 196, y: 100, r: 8 }],
+    );
+    expect([...fits], "a word over a dot is neither readable nor a dot").toEqual(["a"]);
+  });
+
+  it("never counts a label's own dot as an obstacle", () => {
+    const fits = labelsThatFit([{ id: "a", x: 100, y: 112, w: 40, h: 12 }], [{ id: "a", x: 100, y: 100, r: 8 }]);
+    expect([...fits], "the label belongs under its own dot").toEqual(["a"]);
+  });
+
+  it("keeps a label that only comes close to a dot", () => {
+    const fits = labelsThatFit([{ id: "a", x: 100, y: 100, w: 40, h: 12 }], [{ x: 130, y: 100, r: 6 }]);
+    expect([...fits], "beside a dot is fine, on it is not").toEqual(["a"]);
+  });
+
+  it("lets every label through when nothing is near", () => {
+    const fits = labelsThatFit([
+      { id: "a", x: 0, y: 0, w: 30, h: 12 },
+      { id: "b", x: 200, y: 0, w: 30, h: 12 },
+      { id: "c", x: 400, y: 0, w: 30, h: 12 },
+    ], []);
+    expect(fits.size).toBe(3);
   });
 });
 
@@ -396,6 +469,20 @@ describe("the view", () => {
     expect(zoomAt({ zoom: 0.2, panX: 0, panY: 0 }, 0.1, { x: 0, y: 0 }).zoom).toBe(0.2);
   });
 
+  it("leaves room for the widest name, not just for the band", () => {
+    // "Welcome to MindCraft" is about 130px wide at the drawn size, so it reaches 65px either side of its dot
+    // whatever the zoom. A fixed 34px band left it hanging off the right edge of a phone after a Fit.
+    const nodes = [
+      { id: "a", title: "a", x: -100, y: -50, vx: 0, vy: 0, deg: 1 },
+      { id: "b", title: "Welcome to MindCraft", x: 100, y: 50, vx: 0, vy: 0, deg: 1 },
+    ];
+    const view = fitView(nodes, 390, 600, 40, 65);
+    const rightEdge = 100 * view.zoom + 65;
+    expect(rightEdge, "the longest name ends inside the frame").toBeLessThanOrEqual(195);
+    // And the fit is still the largest one that fits: the room the name needs is what sets the scale.
+    expect(view.zoom).toBeCloseTo((195 - 40 - 65) / 100, 5);
+  });
+
   it("fits every node inside the canvas, with a margin", () => {
     const nodes = [at(-300, -100), at(300, 100)];
     const view = fitView(nodes, 400, 300, 20);
@@ -404,7 +491,10 @@ describe("the view", () => {
       expect(Math.abs(p.x)).toBeLessThanOrEqual(200);
       expect(Math.abs(p.y)).toBeLessThanOrEqual(150);
     }
-    // It is the biggest view that still fits: the wider axis sets the scale, so it comes out near the edge.
-    expect(Math.max(...screens.map((p) => Math.abs(p.x)))).toBeGreaterThan(180);
+    // It is the biggest view that still fits: the wider axis sets the scale, and the dot and its label have
+    // their own room inside the edge, so the last node lands a band short of it rather than on it.
+    const furthest = Math.max(...screens.map((p) => Math.abs(p.x)));
+    expect(furthest).toBeGreaterThan(140);
+    expect(furthest).toBeLessThanOrEqual(200 - 20 - LABEL_BAND + 1);
   });
 });

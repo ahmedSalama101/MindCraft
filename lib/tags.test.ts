@@ -64,3 +64,17 @@ describe("tags a note carries as data", () => {
     expect(frontmatterTags(content)).toEqual([]);
   });
 });
+
+describe("the tag cache", () => {
+  it("answers the same tags for the same note, and re-reads a note that changed", async () => {
+    const { noteTagsCached } = await import("./tags");
+    const note = { id: "a", title: "A", folder: "", content: "# A\n\n#one #two", created: 1, updated: 1 };
+    const first = noteTagsCached(note);
+    expect(first).toEqual(["one", "two"]);
+    // The same object is answered from the cache, and it is the same array, not a copy rebuilt each time.
+    expect(noteTagsCached(note)).toBe(first);
+    // A note is replaced rather than mutated, so the changed one is a new object and is read again.
+    const edited = { ...note, content: "# A\n\n#three" };
+    expect(noteTagsCached(edited)).toEqual(["three"]);
+  });
+});

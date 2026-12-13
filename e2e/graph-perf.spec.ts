@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { goToSection, openApp, reloadApp, waitForWorkspace, workspaceRecordKey } from "./helpers";
+import { IDLE_DRIFT_MS } from "@/lib/graph";
 
 /** The graph has to be usable at the size the notebook is allowed to reach.
  *
@@ -108,6 +109,10 @@ test.describe("graph speed", () => {
 
     // Now let it settle, then watch a window with nothing happening: the count must not move.
     await page.waitForTimeout(SETTLE_MS);
+    // And let the idle drift run out first. The app keeps the picture breathing for IDLE_DRIFT_MS after it
+    // settles, so a quiet window measured inside that is measuring the drift, not a graph that never stops -
+    // which is what this assertion used to do.
+    await page.waitForTimeout(IDLE_DRIFT_MS);
     const quietStart = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
     await page.waitForTimeout(1000);
     const quietEnd = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
@@ -119,12 +124,49 @@ test.describe("graph speed", () => {
     // Leaving the tab unmounts the graph. Coming back must show the picture that was there, not the
     // starting ring settled all over again: that is a second full settle every time he looks at his
     // notes, and the layout he left is the layout he expects to find.
+    //
+    // The picture is compared, not the frame count. A frame count cannot answer this question any more:
+    // the idle drift asks for a frame on every vsync while it breathes, so a returned graph drawing its
+    // drift and a returned graph settling a fresh layout both look like "frames are moving". What the
+    // person sees is the arrangement, so that is what is measured - where the ink sits, in a 4x4 grid of
+    // the canvas, before leaving and after coming back.
+    const grid = () => page.evaluate((): number[] | null => {
+      const canvas = document.querySelector("canvas") as HTMLCanvasElement | null;
+      if (!canvas) return null;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      const { width, height } = canvas;
+      const data = ctx.getImageData(0, 0, width, height).data;
+      const bg = [data[0], data[1], data[2], data[3]];
+      const cells = Array.from({ length: 16 }, () => 0);
+      for (let x = 0; x < width; x++) {
+        for (let y = 0; y < height; y++) {
+          const i = (y * width + x) * 4;
+          if (Math.abs(data[i] - bg[0]) + Math.abs(data[i + 1] - bg[1]) + Math.abs(data[i + 2] - bg[2]) <= 24) continue;
+          cells[Math.min(3, Math.floor((y / height) * 4)) * 4 + Math.min(3, Math.floor((x / width) * 4))] += 1;
+        }
+      }
+      return cells;
+    });
+
+    const left = await grid();
+    expect(left, "the graph drew something to compare").not.toBeNull();
     await goToSection(page, "Notes");
     const away = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
     await goToSection(page, "Graph");
     await expect(page.locator("canvas")).toBeVisible();
     await page.waitForTimeout(1000);
     const back = await page.evaluate(() => (window as unknown as { __frames?: number }).__frames ?? 0);
-    expect(back - away, "returning to the graph must not settle the layout again").toBe(0);
+    const returned = await grid();
+    expect(returned, "the graph drew again after coming back").not.toBeNull();
+    const total = (cells: number[]) => cells.reduce((a, b) => a + b, 0);
+    const shared = left && returned
+      ? left.reduce((sum, n, i) => sum + Math.min(n, returned[i]), 0) / Math.max(1, total(left))
+      : 0;
+    console.log(`graph: ${(back - away)} frames after returning; ${(shared * 100).toFixed(1)}% of the ink in the same cells`);
+    // A layout that settled again restarts from the starting ring and redistributes the picture, which shows
+    // up as ink moving between cells. The drift moves nodes by about three pixels, so the bar is generous
+    // but it is nowhere near a fresh layout.
+    expect(shared, "the picture he left is the picture he comes back to").toBeGreaterThan(0.9);
   });
 });

@@ -6,7 +6,7 @@ Status: draft v0.2 (2026-12-05). What runs today and what is planned.
 
 - `npm run typecheck` (tsc --noEmit) on the PWA. Run on every change. **[EXISTS]**
 - `npm run build` with CSP generation; a build failure is a hard stop. **[EXISTS]**
-- Live verification after every deploy: a scripted browser run against the deployed URL exercising the changed features and asserting DOM and storage state. **[EXISTS, manual trigger]**
+- Browser checks are the Playwright suite in `e2e/`, run by `.github/workflows/e2e.yml` against the built export. A scripted pass against the deployed URL is not automated: after a deploy, the deployed build is checked by hand. **[PARTIAL]**
 - `npm run test:e2e` (Playwright against the built `out/`): create, edit, delete, trash restore and purge behind both confirmations, backup export and import, and a reload after each flow, asserting the IndexedDB state rather than the screen. Runs in the CI job "Browser end-to-end". See `e2e/README.md`. **[EXISTS]**
 - Dependency audit and pinned versions. **[EXISTS]**
 
@@ -32,7 +32,7 @@ Status: draft v0.2 (2026-12-05). What runs today and what is planned.
 
 ## Current gaps, stated plainly
 
-The PWA now has both: unit tests in `lib/*.test.ts` and a browser end-to-end suite in `e2e/`. Epic E8 in PLAN_PHASE1.md is the tracking item for that gap.
+The gap this section used to describe is closed: the PWA has unit tests in `lib/*.test.ts` (109 files, about 1,249 cases) and a browser end-to-end suite in `e2e/` (47 specs). Epic E8 in PLAN_PHASE1.md is the historical tracking item, not open work.
 
 ## Search performance, measured
 
@@ -58,6 +58,7 @@ Two lessons are recorded here rather than smoothed over. A single benchmark numb
 | What | Where | Runs |
 | --- | --- | --- |
 | Note logic: ids, caps, unknown fields dropped, folder normalisation | `lib/notes.test.ts` | `npm test`, CI job "Web app (unit tests)" |
+| The rows below are a sample, not the list: 109 test files run in that job, one beside each module under `lib/` and `lib/editor/` | `lib/*.test.ts` | same |
 | Query syntax and filtering | `lib/search.test.ts` | same |
 | Arabic normalisation, BM25 ranking, related notes | `lib/retrieval.test.ts` | same |
 | Inline and Arabic tags, code blocks ignored | `lib/tags.test.ts` | same |

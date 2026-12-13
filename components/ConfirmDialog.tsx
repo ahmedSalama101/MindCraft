@@ -11,6 +11,7 @@
  */
 import { useEffect, useRef } from "react";
 
+
 export type ConfirmRequest = {
   /** The question, as the dialog's heading and its accessible name. */
   title: string;
@@ -20,6 +21,8 @@ export type ConfirmRequest = {
   cancelLabel?: string;
   /** Draws the confirming button as the destructive one it is. */
   destructive?: boolean;
+  /** For disclosure, give initial focus to the safe choice. */
+  focusCancel?: boolean;
 };
 
 export type Confirm = (request: ConfirmRequest) => Promise<boolean>;
@@ -28,12 +31,13 @@ export type Confirm = (request: ConfirmRequest) => Promise<boolean>;
 export type PendingConfirm = ConfirmRequest & { resolve: (answer: boolean) => void };
 
 export function ConfirmDialog({ request, onAnswer }: { request: PendingConfirm | null; onAnswer: (answer: boolean) => void }) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!request) return;
     // The confirming button takes focus, so a keyboard user answers with Enter and can still Tab to Cancel.
-    confirmRef.current?.focus();
+    (request.focusCancel ? cancelRef : confirmRef).current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -48,7 +52,7 @@ export function ConfirmDialog({ request, onAnswer }: { request: PendingConfirm |
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-[var(--gap-4)]"
+      className="motion-in fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-[var(--gap-4)]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onAnswer(false);
       }}
@@ -57,12 +61,12 @@ export function ConfirmDialog({ request, onAnswer }: { request: PendingConfirm |
         role="dialog"
         aria-modal="true"
         aria-label={request.title}
-        className="w-full max-w-md rounded-xl border border-line bg-panel p-[var(--gap-4)] shadow-[var(--shadow-island)]"
+        className="motion-pop w-full max-w-md rounded-xl border border-line bg-panel p-[var(--gap-4)] shadow-[var(--shadow-island)]"
       >
         <h2 className="text-base font-semibold" dir="auto">{request.title}</h2>
-        {request.message && <p className="mt-2 text-sm text-dim" dir="auto">{request.message}</p>}
+        {request.message && <p className="mt-2 whitespace-pre-line text-sm text-dim" dir="auto">{request.message}</p>}
         <div className="mt-4 flex justify-end gap-2">
-          <button onClick={() => onAnswer(false)} className="rounded-lg px-4 py-2 text-sm active:bg-line">
+          <button ref={cancelRef} onClick={() => onAnswer(false)} className="rounded-lg px-4 py-2 text-sm active:bg-line">
             {request.cancelLabel ?? "Cancel"}
           </button>
           <button

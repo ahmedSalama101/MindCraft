@@ -21,8 +21,10 @@ export const SETTINGS_KEY = "prefs";
  *  the backup. Version 5 adds `currentSpaceId` (ADR-0024): the space the device had open. It is a
  *  preference about this device's use, not about a notebook, so it lives here with the theme rather than in
  *  a space. A version 4 record reads as one with no space chosen, which resolves to the first live space.
+ *  Version 6 adds `graph`: the three layout numbers worth tuning by hand and two drawing choices. A version
+ *  5 record reads as one that never changed them, which is exactly the graph it had.
  */
-export const SETTINGS_SCHEMA_VERSION = 5;
+export const SETTINGS_SCHEMA_VERSION = 8;
 /** The synchronous mirror the boot script reads. Only the paint-critical values go in it. */
 export const MIRROR_KEY = "mindcraft:prefs";
 
@@ -52,7 +54,8 @@ export type Settings = {
    *  hue from the folder's name, so a folder is never uncoloured and this map stays empty until someone
    *  changes something. It lives in settings rather than in the notebook because settings already travel
    *  in the backup, so a colour survives export and import without changing the backup format. */
-  folderHues: Record<string, number>;
+  /** A folder's colour: a hue from an older build, or a colour somebody chose (`#rrggbb`). */
+  folderHues: Record<string, number | string>;
   editor: {
     /** How the note is shown: live (blocks rendered, the caret's block in source), edit (the whole note in
      *  one textarea), read (rendered, not editable). Live is the default for a fresh install, and the value
@@ -68,6 +71,30 @@ export type Settings = {
   features: {
     graphLabels: boolean;
     suggestions: boolean;
+  };
+  /** The graph's own numbers. They live here for the same reason the folder colours do: settings travel in
+   *  the backup, so the picture he tuned is the picture he gets back after an import. */
+  graph: {
+    /** How hard nodes push each other apart, how far a link holds them, and how hard the whole picture pulls
+     *  toward the middle. Three sliders, because those are the three that change what the picture is; the
+     *  rest stay constants rather than a settings screen nobody reads. */
+    forces: { repel: number; link: number; centre: number };
+    /** An arrowhead on each link, for reading direction where a note links to another. */
+    arrows: boolean;
+    /** The zoom percentage below which labels stop being drawn: at 45 a small graph labels everything and a
+     *  large one only its hubs. */
+    labelZoom: number;
+    /** Which colour a node takes: the note's own (then its folder's when it has none), its folder, or its first
+     *  tag. His choice, with note colour as the default - tag colour is an option, not the way the graph is. */
+    colourBy: "note" | "folder" | "tag";
+    /** Colour groups, in the order they are tried. The first match decides; a colour set on a note by hand
+     *  still wins over all of them. Empty by default, so a graph is coloured exactly as it was until someone
+     *  writes a rule. */
+    groups: { kind: "tag" | "folder"; value: string; hue: number }[];
+    /** Which solver moves the layout. `ours` is the one the graph has always used; `d3` is d3-force's
+     *  arithmetic in our pixels. Stored so the choice survives a reload, and it lives in settings for the same
+     *  reason the forces do: settings travel in the backup. */
+    solver: "ours" | "d3";
   };
 };
 
@@ -95,6 +122,14 @@ export const DEFAULT_SETTINGS: Settings = {
   features: {
     graphLabels: true,
     suggestions: true,
+  },
+  graph: {
+    forces: { repel: 1800, link: 90, centre: 0.004 },
+    arrows: false,
+    labelZoom: 45,
+    colourBy: "note",
+    groups: [],
+    solver: "ours",
   },
 };
 
@@ -210,29 +245,72 @@ export function validateSettings(raw: unknown): ValidatedSettings {
   const defaults = DEFAULT_SETTINGS;
   if (!isObject(raw)) {
     if (raw !== undefined && raw !== null) problems.push({ field: "settings", message: "was not a settings record, so the defaults are being used" });
-    return { settings: { ...defaults, hotkeys: {}, folderHues: {}, editor: { ...defaults.editor }, features: { ...defaults.features } }, problems };
+    return { settings: { ...defaults, hotkeys: {}, folderHues: {}, editor: { ...defaults.editor }, features: { ...defaults.features }, graph: { ...defaults.graph, forces: { ...defaults.graph.forces } } }, problems };
   }
 
-  const known = new Set(["schemaVersion", "rev", "currentSpaceId", "theme", "accentHue", "uiFontSize", "editorFontSize", "lineWidth", "mono", "hotkeys", "folderHues", "editor", "features"]);
+  const known = new Set(["schemaVersion", "rev", "currentSpaceId", "theme", "accentHue", "uiFontSize", "editorFontSize", "lineWidth", "mono", "hotkeys", "folderHues", "editor", "features", "graph"]);
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) problems.push({ field: key, message: "is not a preference this version knows, so it was dropped" });
   }
 
   // A colour the person set for a folder. An entry that is not a hue is dropped and said out loud, and the
   // folder falls back to the colour its name gives it, which is what it had before this map existed.
-  const folderHues: Record<string, number> = {};
+  const folderHues: Record<string, number | string> = {};
   if (raw.folderHues !== undefined) {
     if (!isObject(raw.folderHues)) {
       problems.push({ field: "folderHues", message: "was not a set of folder colours, so every folder keeps the colour its name gives it" });
     } else {
       for (const [name, hue] of Object.entries(raw.folderHues)) {
-        if (typeof hue !== "number" || !Number.isFinite(hue) || hue < 0 || hue > 359) {
-          problems.push({ field: `folderHues.${name}`, message: "was not a colour this version understands, so that folder keeps the colour its name gives it" });
+        if (typeof hue === "number" && Number.isFinite(hue) && hue >= 0 && hue <= 359) {
+          folderHues[name] = Math.round(hue);
           continue;
         }
-        folderHues[name] = Math.round(hue);
+        // A colour somebody chose with the picker is kept as chosen; anything else is not a colour.
+        if (typeof hue === "string" && /^#[0-9a-f]{6}$/i.test(hue.trim())) {
+          folderHues[name] = hue.trim().toLowerCase();
+          continue;
+        }
+        problems.push({ field: `folderHues.${name}`, message: "was not a colour this version understands, so that folder keeps the colour its name gives it" });
       }
     }
+  }
+
+  // The graph's numbers. Each one is clamped to a range the layout stays usable inside, and a number outside
+  // it is repaired rather than obeyed: a repel of zero is a picture with every node on top of every other.
+  const graphRaw = isObject(raw.graph) ? raw.graph : {};
+  if (raw.graph !== undefined && !isObject(raw.graph)) problems.push({ field: "graph", message: "was not a set of graph settings, so the defaults are being used" });
+  const forcesRaw = isObject(graphRaw.forces) ? graphRaw.forces : {};
+  if (graphRaw.forces !== undefined && !isObject(graphRaw.forces)) problems.push({ field: "graph.forces", message: "was not a set of forces, so the defaults are being used" });
+
+  // Colour groups. A rule this version cannot use is dropped and said out loud rather than guessed at, and the
+  // order is kept exactly as written, because the order is the rule.
+  const groupsRaw = graphRaw.groups;
+  const groups: { kind: "tag" | "folder"; value: string; hue: number }[] = [];
+  if (groupsRaw !== undefined && !Array.isArray(groupsRaw)) {
+    problems.push({ field: "graph.groups", message: "was not a list of colour groups, so the graph is coloured as it was" });
+  } else if (Array.isArray(groupsRaw)) {
+    groupsRaw.forEach((raw, i) => {
+      if (!isObject(raw)) {
+        problems.push({ field: `graph.groups.${i}`, message: "was not a colour group, so it was dropped" });
+        return;
+      }
+      const kind = raw.kind === "tag" || raw.kind === "folder" ? raw.kind : null;
+      const value = typeof raw.value === "string" ? raw.value.trim().replace(/^#/, "") : "";
+      if (!kind || !value) {
+        problems.push({ field: `graph.groups.${i}`, message: "had no tag or folder to match, so it was dropped" });
+        return;
+      }
+      const hue = number(raw.hue, `graph.groups.${i}.hue`, 0, 0, 359, problems);
+      groups.push({ kind, value, hue });
+    });
+  }
+
+  // Which layout solver. A value this version does not know is repaired to the tuned one and said out loud,
+  // rather than silently switching the picture to something else.
+  const solverRaw = graphRaw.solver;
+  const solver: Settings["graph"]["solver"] = solverRaw === "d3" || solverRaw === "ours" ? solverRaw : defaults.graph.solver;
+  if (solverRaw !== undefined && solver !== solverRaw) {
+    problems.push({ field: "graph.solver", message: "was not a layout this version knows, so the tuned one is in force" });
   }
 
   const editorRaw = isObject(raw.editor) ? raw.editor : {};
@@ -314,6 +392,20 @@ export function validateSettings(raw: unknown): ValidatedSettings {
       features: {
         graphLabels: boolean(featuresRaw.graphLabels, "features.graphLabels", defaults.features.graphLabels, problems),
         suggestions: boolean(featuresRaw.suggestions, "features.suggestions", defaults.features.suggestions, problems),
+      },
+      graph: {
+        forces: {
+          repel: number(forcesRaw.repel, "graph.forces.repel", defaults.graph.forces.repel, 400, 6000, problems),
+          link: number(forcesRaw.link, "graph.forces.link", defaults.graph.forces.link, 40, 200, problems),
+          centre: number(forcesRaw.centre, "graph.forces.centre", defaults.graph.forces.centre, 0, 0.02, problems, (v) => Math.round(v * 10000) / 10000),
+        },
+        arrows: boolean(graphRaw.arrows, "graph.arrows", defaults.graph.arrows, problems),
+        labelZoom: number(graphRaw.labelZoom, "graph.labelZoom", defaults.graph.labelZoom, 20, 100, problems),
+        // A colour source that is not one of the three is not a colour source: the default is used and the
+        // record says so, rather than the graph silently drawing notes in a colour nobody chose.
+        colourBy: graphRaw.colourBy === "folder" || graphRaw.colourBy === "tag" ? graphRaw.colourBy : defaults.graph.colourBy,
+        groups,
+        solver,
       },
     },
     problems,

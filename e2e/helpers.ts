@@ -1,5 +1,25 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+
+/** Whether an element's own text runs right-to-left, read off the rendered line: the first character sits to
+ *  the right of the last one. It cannot be read from the computed style, because a block that resolves its own
+ *  direction (`unicode-bidi: plaintext`) keeps the container's `direction` value and reorders the line instead -
+ *  the text is right and the property says nothing about it. */
+export async function runsRightToLeft(locator: Locator): Promise<boolean> {
+  return locator.evaluate((el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const text = walker.nextNode() as Text | null;
+    if (!text || text.length < 2) return false;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 1);
+    const first = range.getBoundingClientRect();
+    range.setStart(text, text.length - 1);
+    range.setEnd(text, text.length);
+    const last = range.getBoundingClientRect();
+    return first.left > last.left;
+  });
+}
 
 /** A note exactly as the app stores it. `deletedAt` only exists on builds that have a trash. */
 export type StoredNote = {
@@ -37,6 +57,14 @@ const DB_NAME = "mindcraft";
  * The upgrade handler mirrors the app's own schema so that reading here can never leave behind a
  * database the app cannot open.
  */
+/** Where a test's evidence goes: Playwright's own output directory for the test, which it creates and which CI
+ *  uploads with the report. It used to be /downloads, a path that exists on the machine the test was written on
+ *  and nowhere else, so every spec that saved a screenshot there failed on a runner with ENOENT before it ever
+ *  reached its assertion. The evidence is the same; it now lands where the runner can keep it. */
+export function evidence(name: string): string {
+  return test.info().outputPath(name);
+}
+
 export async function readWorkspace(page: Page): Promise<StoredWorkspace> {
   return page.evaluate(async (dbName: string): Promise<StoredWorkspace> => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -167,11 +195,12 @@ export async function waitForWorkspace(
   page: Page,
   predicate: (workspace: StoredWorkspace) => boolean,
   description: string,
+  timeout = 10_000,
 ): Promise<void> {
   await expect
     .poll(async () => predicate(await readWorkspace(page)), {
       message: `expected the device to hold: ${description}`,
-      timeout: 10_000,
+      timeout,
     })
     .toBe(true);
 }
@@ -467,6 +496,16 @@ export async function seedNote(page: Page, title: string, content: string): Prom
   await openApp(page);
   await waitForWorkspace(page, (w) => w.notes.length > 0, "the initial seed write before adding the fixture");
   const recordKey = await workspaceRecordKey(page);
+  // A seed can be replaced by the app's own write: the app saves its workspace on a debounce, and a write
+  // that was in flight when the fixture landed puts back a workspace without it. That is a race in the
+  // setup, not a fact about the app, so the seed is put again rather than failing a test that has not
+  // measured anything yet. Each attempt re-reads the count, because a replaced seed can leave the count
+  // where it started.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+  // How many notes the device held before this one. The wait below is on the count, not on the title: two
+  // specs in the same worker share a device, and a title check reads as "the seed did not land" when the
+  // note is there but the app has not re-read it yet under the name the test spelled.
+  const before = (await readWorkspace(page)).notes.length;
   await page.evaluate(
     async ({ dbName, recordKey, title, content }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -510,7 +549,43 @@ export async function seedNote(page: Page, title: string, content: string): Prom
     { dbName: DB_NAME, recordKey, title, content },
   );
   await reloadApp(page);
-  await expect(noteRow(page, title)).toBeVisible();
+  // The row, not the store: a seeded note that the app did not read back is not seeded. It is waited for in
+  // the store rather than on screen because the list is virtualised - on a short window the last of twenty
+  // rows is not drawn at all, and a row that is off-screen is not a note that failed to save.
+  // A reload of a notebook this size boots slower than the default poll: this is setup, not the thing measured.
+  const landed = await waitForWorkspace(page, (workspace) => workspace.notes.length >= before + 1, `the seeded note "${title}"`, 30_000)
+    .then(() => true, () => false);
+  if (landed) return;
+  }
+  throw new Error(`the seeded note "${title}" never landed: the app's own write kept replacing it`);
+}
+
+/** The AI settings record, written the way the app writes it: the `ai` document in the docs store. */
+export async function seedAIConfig(page: Page, config: Record<string, unknown>): Promise<void> {
+  await page.evaluate(
+    async ({ dbName, config }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(dbName);
+        request.onupgradeneeded = () => {
+          const opened = request.result;
+          if (!opened.objectStoreNames.contains("docs")) opened.createObjectStore("docs", { keyPath: "key" });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction("docs", "readwrite");
+          tx.objectStore("docs").put({ key: "ai", value: config });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    },
+    { dbName: DB_NAME, config },
+  );
 }
 
 export async function openNote(page: Page, title: string): Promise<Locator> {

@@ -4,7 +4,7 @@
  * A space is an id and a name in one index record (`spaces`). Its notes and folders live in their own
  * record (`workspace:<id>`) in exactly the shape the single notebook always had, so every surface keeps
  * taking `{ notes, folders }` and scoping is by construction: the app loads one space and hands that array
- * to everything. Nothing here adds an object store, so the database stays at version 2 and no device sees
+ * to everything. Spaces do not add an object store, so no device sees
  * an upgrade.
  *
  * The migration is the reason this module exists before anything calls it. It writes the index first, so a

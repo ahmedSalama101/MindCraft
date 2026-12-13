@@ -44,15 +44,29 @@ if (!existsSync(OUT)) {
 const staticDir = join(OUT, "_next", "static");
 const cssFiles = walk(staticDir).filter((f) => f.endsWith(".css"));
 
+/** A script tag names the path it is served at, which carries the export's base path: the page says
+ *  /MindCraft/_next/... while the file on disk is out/_next/.... Looking the tag's path up directly found
+ *  nothing, so every JavaScript number in this report was zero and the check could not see the JavaScript
+ *  move at all. */
+const resolve = (src) => {
+  const clean = src.replace(/^\//, "").split("?")[0];
+  const direct = join(OUT, clean);
+  if (existsSync(direct)) return direct;
+  const at = clean.indexOf("_next/");
+  if (at > 0) {
+    const stripped = join(OUT, clean.slice(at));
+    if (existsSync(stripped)) return stripped;
+  }
+  return null;
+};
+
 const pages = walk(OUT).filter((f) => f.endsWith(".html") && !f.includes(`${join(OUT, "_next")}`));
 const routes = {};
 const allJs = new Set();
 for (const page of pages) {
   const html = readFileSync(page, "utf8");
   const srcs = [...html.matchAll(/<script[^>]*\ssrc="([^"]+\.js)"/g)].map((m) => m[1]);
-  const files = [...new Set(srcs)]
-    .map((s) => join(OUT, s.replace(/^\//, "")))
-    .filter((f) => existsSync(f));
+  const files = [...new Set(srcs)].map(resolve).filter(Boolean);
   files.forEach((f) => allJs.add(f));
   routes["/" + relative(OUT, page).replace(/index\.html$/, "").replace(/\.html$/, "")] = { ...sum(files), files: files.length };
 }
@@ -62,6 +76,17 @@ const metrics = {
   js: { ...sum([...allJs]), files: allJs.size },
   routes,
 };
+
+// A measurement of nothing is not a pass. This script spent its whole life resolving script tags against the
+// export's base path, finding no files, and reporting a half-megabyte "decrease" that read as green.
+if (metrics.css.files === 0 || metrics.js.files === 0) {
+  console.error(
+    `Measured ${metrics.css.files} stylesheet(s) and ${metrics.js.files} script(s) under ${OUT}/. ` +
+      "A check that measures nothing reports a large decrease and looks green, so this is a failure, not a result. " +
+      "Check how the export names its files before trusting any number.",
+  );
+  process.exit(3);
+}
 
 const args = new Set(process.argv.slice(2));
 if (args.has("--update-baseline")) {

@@ -73,7 +73,8 @@ export const ANSWER_SYSTEM = `You are the user's notes assistant. You answer ONL
 - Cite the source of every claim with its number in square brackets, like [1] or [2]. A sentence that needs a source and has none must be deleted.
 - If two sources disagree, say both and cite both.
 - Never output images or URLs that are not already in the sources.
-- Reply in the language of the question. Be concise and concrete. Use Markdown.`;
+- Answer in the language the question is written in, even when every source is in another language: an Arabic question gets an Arabic answer, and the sources stay quoted in their own words. This is a rule, not a preference.
+- Be concise and concrete. Use Markdown.`;
 
 /** One source block for the prompt. The heading path is repeated inside the block as well as in the
  *  attribute, because a note with two passages has two paths and the model needs to see which words sat
@@ -91,16 +92,16 @@ function sourceBlock(n: number, source: Source, passages: Passage[]): string {
  *  A note that cannot fit the remaining budget is dropped whole rather than sent half a passage, and the
  *  sources list is built from what actually went, so the row under the answer never claims a note that was
  *  not sent. */
-function planFromRanked(
-  ranked: { note: Note }[],
+export function planFromRanked(
+  ranked: { note: Note; passage?: Passage }[],
   query: string,
 ): AnswerPlan {
   const picked: { source: Source; passages: Passage[] }[] = [];
   let chars = 0;
-  for (const { note } of ranked) {
+  for (const { note, passage } of ranked) {
     const room = ANSWER_LIMITS.maxInjectedChars - chars;
     if (room <= 0) break;
-    const passages = passagesFor(note, query, {
+    const passages = passage ? [passage] : passagesFor(note, query, {
       windowChars: ANSWER_LIMITS.maxPassageChars,
       noteChars: Math.min(ANSWER_LIMITS.maxNoteChars, room),
       windows: 2,
@@ -223,9 +224,11 @@ const tokenLabel = (chars: number) => {
  *
  *  The provider is named here and not only in settings on purpose. A person reading an answer should be
  *  able to see, in the same breath, that part of a note left the device and which company received it. */
-export function sentLine(sourceCount: number, chars: number, provider: string): string {
+export function sentLine(sourceCount: number, chars: number, provider: string, model?: string): string {
   const notes = sourceCount === 1 ? "1 note" : `${sourceCount} notes`;
-  return `Sent ${notes}, ~${tokenLabel(chars)} tokens, to ${provider}`;
+  // The model, not just the company: which model answered is the thing a person needs to know when an answer
+  // reads worse than the last one, and it is what the per-feature model table changes.
+  return `Sent ${notes}, ~${tokenLabel(chars)} tokens, to ${provider}${model ? ` (${model})` : ""}`;
 }
 
 /** Whether a source still says what it said when the answer was made.

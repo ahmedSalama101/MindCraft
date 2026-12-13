@@ -115,7 +115,7 @@ export default function FindBar({ note, notes = [], onSelect, onReplaceAcross, o
   const button = "shrink-0 rounded-md bg-panel px-2 py-1.5 text-sm active:bg-line disabled:opacity-40";
 
   return (
-    <div className="border-b border-line bg-panel px-2 py-2" role="search" aria-label="Find and replace">
+    <div className="motion-in border-b border-line bg-panel px-2 py-2" role="search" aria-label="Find and replace">
       <div className="flex items-center gap-1">
         <input
           autoFocus value={find.query} dir="auto" aria-label="Find" placeholder="Find in this note"

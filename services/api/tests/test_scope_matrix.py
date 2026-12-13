@@ -13,8 +13,11 @@ The model under test: scopes are one ordered ladder (read < write < admin), a to
 scope holds every scope below it, expansion happens once in the principal, and role and scope
 are independent gates.
 
-Until the scope model is implemented these are expected to be red. They are the specification,
-not a description of what main does today.
+The scope model is implemented: the ladder is `ALL_SCOPES`/`SCOPE_LADDER` in `api/core/deps.py`,
+the role gate is `require_workspace`/`require_note`, and minting is guarded in `routers/tokens.py`.
+These cases are the specification and they run green in the `api-postgres` CI job, which is the only
+job with a database. A finer scope vocabulary is proposed in `docs/adr/0033-fine-grained-scopes.md`;
+when it lands it joins this matrix rather than replacing it.
 """
 from __future__ import annotations
 

@@ -103,7 +103,7 @@ export default function NoteMenu({ title, items, trigger, onClose, guardLift }: 
       role="menu"
       aria-label="Note actions"
       style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, width: WIDTH, maxHeight: "60vh" }}
-      className="note-menu fixed z-40 overflow-auto p-1.5"
+      className="note-menu motion-pop fixed z-40 overflow-auto p-1.5"
     >
       <div className="truncate px-3 py-1.5 text-xs text-dim" dir="auto"><bdi>{title}</bdi></div>
       {items.map((it, i) => (

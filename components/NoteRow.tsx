@@ -19,6 +19,9 @@ export type NoteRowProps = {
   title: string;
   /** One grey line of the note's own words, so a row can be recognised without opening it. */
   preview?: string;
+  /** True for a note the assistant wrote. The row says so, because a note he did not write must be one he can
+   *  tell apart at a glance rather than by opening it. */
+  written?: boolean;
   /** The colour the note is drawn in, from the one reader (lib/note-colour.ts). Absent when it has none. */
   colour?: string | null;
   /** Opens the colour palette for this note. The dot is the control; the row's long press reaches the same
@@ -39,7 +42,7 @@ export type NoteRowProps = {
   onRender?: (id: string) => void;
 };
 
-export const NoteRow = memo(function NoteRow({ id, title, preview, tags, colour, onColour, selected, onOpen, onMenu, menuOpen, onRender }: NoteRowProps) {
+export const NoteRow = memo(function NoteRow({ id, title, preview, written, tags, colour, onColour, selected, onOpen, onMenu, menuOpen, onRender }: NoteRowProps) {
   onRender?.(id);
   const { pressing, handlers, swallowClick } = useRowMenu(id, onMenu);
 
@@ -62,6 +65,9 @@ export const NoteRow = memo(function NoteRow({ id, title, preview, tags, colour,
       dir="auto"
     >
       <span className={`block truncate text-[15px] ${selected ? "text-accent" : ""}`}>{title}</span>
+      {/* The mark is its own element after the title, never part of it: the row's title has to stay exactly
+          the note's name, which is what the list, the search and the tests all match on. */}
+      {written ? <span className="mt-0.5 inline-block rounded bg-line px-1 text-[10px] uppercase tracking-wide text-dim">AI</span> : null}
       {preview ? <span className="mt-0.5 block truncate text-xs text-dim">{preview}</span> : null}
       {/* The tags are on the row so a note says what it is about without being opened. Three is what fits
           on one line at this width; the count says the rest are there. */}
