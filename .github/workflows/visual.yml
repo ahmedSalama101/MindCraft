@@ -4,8 +4,8 @@ name: Visual and size
 # does (root path), compares 32 screenshots against e2e/visual-baseline/ and the built CSS and JS sizes
 # against metrics.baseline.json.
 #
-# INFORMATIONAL for now: continue-on-error is set so the harness can prove itself without blocking anyone.
-# It becomes blocking in the migration PR (PR 1), by deleting the continue-on-error line below.
+# BLOCKING: a screenshot that moved or a stylesheet that grew fails the job. The comparison runs first and the
+# size check runs whether or not it passed, so neither can hide the other.
 #
 # Baselines are pictures of one machine's font rasterisation, so they are made on this runner image and
 # never on a laptop or a sandbox. To make or refresh them, push the commit to the branch ci/visual-baseline:
@@ -30,9 +30,8 @@ concurrency:
 
 jobs:
   visual:
-    name: Visual and size (informational)
+    name: Visual and size
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 20
     permissions:
       contents: write
@@ -48,12 +47,15 @@ jobs:
       - run: npm run build
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
-      - name: Size against the baseline
-        if: ${{ env.UPDATE != 'true' }}
-        run: node scripts/metrics.mjs --check
+      # The screenshots run first and always, so a size failure cannot hide them: for fourteen commits the size
+      # check failed first, the comparison behind it was skipped, and the job still reported green. Two checks
+      # that can hide each other are one check.
       - name: Screenshots against the baseline
         if: ${{ env.UPDATE != 'true' }}
         run: npm run visual:check
+      - name: Size against the baseline
+        if: ${{ always() && env.UPDATE != 'true' }}
+        run: node scripts/metrics.mjs --check
       - name: Rewrite the screenshots and the size baseline
         if: ${{ env.UPDATE == 'true' }}
         run: |
