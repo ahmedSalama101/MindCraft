@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { noteRow, readWorkspace, waitForWorkspace } from "./helpers";
+import { noteRow, openApp, readWorkspace, waitForWorkspace } from "./helpers";
 
 /**
  * Intake: what happens when another app shares something into MindCraft, and when a launcher shortcut opens
@@ -15,7 +15,10 @@ const SHARE = "/?title=From+the+browser&text=Read+this+later&url=https%3A%2F%2Fe
 test.describe("sharing into the app", () => {
   test("a share becomes one note carrying the text and the link, and a reload does not make a second", async ({ page }) => {
     await page.goto(SHARE);
-    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+    // A first paint plus the share handler is the slowest path the app has: on a loaded CI runner the default
+    // seven seconds measured the machine, not the feature. Everything after this waits on the store, not the
+    // clock.
+    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible({ timeout: 20_000 });
     await waitForWorkspace(
       page,
       (w) => w.notes.filter((n) => n.title === "From the browser").length === 1,
