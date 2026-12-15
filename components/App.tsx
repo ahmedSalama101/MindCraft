@@ -8,6 +8,7 @@ import { HIDDEN_OFF_LINE, hiddenCalibration, hiddenLine, hiddenPairs, pairKey, t
 import { readMeasured, writeMeasured, measuredKey } from "@/lib/hidden-measured";
 import { calibrateHidden, CALIBRATION_PAIRS } from "@/lib/hidden-calibrate";
 import { embeddingConfigOf } from "@/lib/embedding-providers";
+import { readIntake } from "@/lib/intake";
 import { featureOn } from "@/lib/ai";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
@@ -840,6 +841,34 @@ export default function App() {
     if (options.open !== false) openNote(id);
     return id;
   };
+
+  /** A share into the app, and a launcher shortcut, arrive as a query string (lib/intake.ts). It is acted on
+   *  once, after the start has read the notebook: creating a note before that would write over a notebook
+   *  this run never saw, and a store that failed to read refuses the write and says so. The parameters leave
+   *  the address bar first, so a reload, a bookmark or a back button cannot make the note a second time. */
+  const intakeHandled = useRef(false);
+  useEffect(() => {
+    if (!ready || readIntake(window.location.search) === null) return;
+    // One tick later, not inside the commit: creating a note sets state, and an effect that sets state
+    // synchronously re-renders the app it is still mounting. The guard lives in the callback so a double
+    // mount (React's own, in development) still acts exactly once.
+    const timer = window.setTimeout(() => {
+      if (intakeHandled.current) return;
+      const intake = readIntake(window.location.search);
+      if (!intake) return;
+      intakeHandled.current = true;
+      window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+      if (intake.kind === "action") {
+        if (intake.action === "search") setPalette(true);
+        else create();
+        return;
+      }
+      // The note the person shared into exists the moment this returns, which is the point of intake: the
+      // app they came from is gone, and a draft that was never saved would be the one thing worse than none.
+      if (create(intake.title, "", intake.content)) setToast("Saved what was shared into a new note.");
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [ready, create]);
 
   /** A bookmark is a note in the Bookmarks folder whose first line is the link and whose body carries the
    *  page (lib/bookmark-note.ts), so adding one is the ordinary create with the link in it. Nothing waits on
