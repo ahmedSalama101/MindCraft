@@ -8,6 +8,7 @@ import { HIDDEN_OFF_LINE, hiddenCalibration, hiddenLine, hiddenPairs, pairKey, t
 import { readMeasured, writeMeasured, measuredKey } from "@/lib/hidden-measured";
 import { calibrateHidden, CALIBRATION_PAIRS } from "@/lib/hidden-calibrate";
 import { embeddingConfigOf } from "@/lib/embedding-providers";
+import { readIntake } from "@/lib/intake";
 import { featureOn } from "@/lib/ai";
 import AIPanel from "./AIPanel";
 import BackButton from "./BackButton";
@@ -840,6 +841,57 @@ export default function App() {
     if (options.open !== false) openNote(id);
     return id;
   };
+
+  /** A share into the app, and a launcher shortcut, arrive as a query string (lib/intake.ts). It is acted on
+   *  once, after the start has read the notebook: creating a note before that would write over a notebook
+   *  this run never saw, and a store that failed to read refuses the write and says so. The parameters leave
+   *  the address bar first, so a reload, a bookmark or a back button cannot make the note a second time. */
+  const intakeHandled = useRef(false);
+  /** The note a share created, held until it is on the device. A save that landed is not proof it carried this
+   *  note: any successful write moves the save state, so the id is what the parameters wait for. Until the
+   *  saved notebook holds it, the address bar keeps the share and a reload tries again. */
+  const intakeNoteId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || readIntake(window.location.search) === null) return;
+    // One tick later, not inside the commit: creating a note sets state, and an effect that sets state
+    // synchronously re-renders the app it is still mounting. The guard lives in the callback so a double
+    // mount (React's own, in development) still acts exactly once.
+    const timer = window.setTimeout(() => {
+      if (intakeHandled.current) return;
+      const intake = readIntake(window.location.search);
+      if (!intake) return;
+      intakeHandled.current = true;
+      const clear = () => window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+      if (intake.kind === "action") {
+        clear();
+        if (intake.action === "search") setPalette(true);
+        else create();
+        return;
+      }
+      // The note the person shared into exists the moment this returns, which is the point of intake: the
+      // app they came from is gone, and a draft that was never saved would be the one thing worse than none.
+      // The parameters leave the address bar only once the note is really there: a refused write - a store
+      // that failed to read, a purge in progress - must not also swallow what was shared, and the URL is the
+      // only copy of it at that moment. Nothing re-arms the guard on failure: it is a fresh ref on every
+      // mount, so a reload tries again by itself.
+      const created = create(intake.title, "", intake.content);
+      if (created) intakeNoteId.current = created;
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [ready, create]);
+
+  /** The shared note has reached the device, so its parameters can go. Until this runs the address bar still
+   *  carries them, which is what makes a reload after a failed save try again instead of losing the share. */
+  useEffect(() => {
+    const id = intakeNoteId.current;
+    if (id === null || save.state !== "saved") return;
+    // The saved notebook has to hold the note itself. A save state alone is any successful write, and a write
+    // that did not carry this note would take the address bar clean while the share was still nowhere.
+    if (!notes.some((note) => note.id === id)) return;
+    intakeNoteId.current = null;
+    window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+    setToast("Saved what was shared into a new note.");
+  }, [save, notes]);
 
   /** A bookmark is a note in the Bookmarks folder whose first line is the link and whose body carries the
    *  page (lib/bookmark-note.ts), so adding one is the ordinary create with the link in it. Nothing waits on
