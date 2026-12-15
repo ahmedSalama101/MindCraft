@@ -1051,6 +1051,20 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
     return onApplyEdit(note.id, seen, (n) => ({ ...n, content: withAssistText(n.content, text, where) }));
   };
 
+  /** Adds a related note's link to the end of this note, by the same route an assist edit takes: the note has
+   *  to be the one the person was looking at, a version is written first, and the write refuses if the note
+   *  moved underneath. It used to call onChange directly, which meant an AI edit with no version kept. */
+  const applyLink = async (title: string, seen: AssistSeen) => {
+    const refusal = assistRefusal(note, seen);
+    if (refusal) return { ok: false as const, reason: refusal };
+    try {
+      await recordRevision(note);
+    } catch {
+      return { ok: false as const, reason: "A version of this note could not be saved, so no link was added. Try again in a moment." };
+    }
+    return onApplyEdit(note.id, seen, (n) => ({ ...n, content: n.content.replace(/\s+$/, "") + `\n\nSee also: [[${title}]]\n` }));
+  };
+
   /** Applies suggested tags into the note's own tags property, by the same route an assist edit takes: the note
    *  has to be the one the person was looking at, a version is written first, and the write refuses if the note
    *  moved underneath. The tags it already has are merged into, never replaced. */
@@ -1414,7 +1428,7 @@ export default function Editor({ bindings = BINDINGS, note, notes, folders, hist
           onTags={applyTags}
           createNote={(title, content) => onCreateNote?.(title, content)}
           onEnable={(id) => onEnableAI?.(id)}
-          onLink={(t) => onChange({ content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${t}]]\n` })} />
+          onLink={applyLink} />
       )}
       {links && (
         <div role="region" aria-label="Links" className="max-h-56 overflow-auto border-b border-line bg-panel px-4 py-2 text-sm">
