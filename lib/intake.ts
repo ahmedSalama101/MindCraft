@@ -53,7 +53,12 @@ export function intakeContent(text: string, url: string): string {
   const body = text.replace(/\s+$/, "");
   const link = url.trim();
   const joined = !link || body.includes(link) ? body : body ? `${body}\n\n${link}` : link;
-  return joined.length > NOTE_CONTENT_LIMIT ? joined.slice(0, NOTE_CONTENT_LIMIT) : joined;
+  if (joined.length <= NOTE_CONTENT_LIMIT) return joined;
+  // Full: the link is dropped whole rather than cut in half. Half a URL is worse than none, because it looks
+  // like a link and leads nowhere, while the text it belonged to is still all there.
+  if (body.length > NOTE_CONTENT_LIMIT) return body.slice(0, NOTE_CONTENT_LIMIT);
+  if (body.length > 0) return body;
+  return link.slice(0, NOTE_CONTENT_LIMIT);
 }
 
 /** Reads the intake out of a query string, or null when the page was opened for something else. An

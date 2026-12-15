@@ -40,6 +40,17 @@ describe("a share into the app", () => {
     expect(intake).toEqual({ kind: "note", title: "a b", content: "body" });
   });
 
+  it("drops the link whole rather than cutting it in half when the note is full", () => {
+    // Half a URL looks like a link and leads nowhere. The text is what the person sent; the link is the part
+    // that is worth losing whole.
+    const body = "y".repeat(NOTE_CONTENT_LIMIT - 10);
+    const url = "https://example.com/a-very-long-path";
+    const intake = readIntake(`?text=${body}&url=${encodeURIComponent(url)}`);
+    if (intake?.kind !== "note") throw new Error("expected a note");
+    expect(intake.content).toBe(body);
+    expect(intake.content).not.toContain("https://");
+  });
+
   it("cuts the shared text at the note's own limit", () => {
     // A share can be a whole article. The limit is the note's (lib/limits.ts), not a second rule, and the
     // doc says anything past it is dropped.

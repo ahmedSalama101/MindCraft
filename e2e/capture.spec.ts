@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { noteRow, openApp, readWorkspace, waitForWorkspace } from "./helpers";
+import { noteRow, readWorkspace, waitForReady, waitForWorkspace } from "./helpers";
 
 /**
  * Intake: what happens when another app shares something into MindCraft, and when a launcher shortcut opens
@@ -15,10 +15,9 @@ const SHARE = "/?title=From+the+browser&text=Read+this+later&url=https%3A%2F%2Fe
 test.describe("sharing into the app", () => {
   test("a share becomes one note carrying the text and the link, and a reload does not make a second", async ({ page }) => {
     await page.goto(SHARE);
-    // A first paint plus the share handler is the slowest path the app has: on a loaded CI runner the default
-    // seven seconds measured the machine, not the feature. Everything after this waits on the store, not the
-    // clock.
-    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible({ timeout: 20_000 });
+    // Readiness is the app shell, not a button: the intake opens the note, and the empty state's "New note"
+    // control goes with it, so waiting for that control waits for something the feature itself removes.
+    await waitForReady(page);
     await waitForWorkspace(
       page,
       (w) => w.notes.filter((n) => n.title === "From the browser").length === 1,
@@ -37,7 +36,7 @@ test.describe("sharing into the app", () => {
     expect(page.url()).not.toContain("action=");
 
     await page.reload();
-    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+    await waitForReady(page);
     await waitForWorkspace(
       page,
       (w) => w.notes.filter((n) => n.title === "From the browser").length === 1,
@@ -68,10 +67,45 @@ test.describe("sharing into the app", () => {
 
   test("the app's own parameters are not mistaken for a share", async ({ page }) => {
     await page.goto("/?debug=1");
-    await expect(page.getByRole("button", { name: "New note", exact: true })).toBeVisible();
+    await waitForReady(page);
     // Nothing was created: the starter notes are the only notes, and no note carries a name from the query.
     const notes = (await readWorkspace(page)).notes;
     expect(notes.every((n) => !n.title.includes("debug"))).toBe(true);
     await expect(page.getByRole("dialog", { name: "Command palette" })).toHaveCount(0);
   });
+});
+
+test("a share that cannot be written keeps its URL, and a reload after storage recovers makes exactly one note", async ({ page }) => {
+  // The real storage layer refusing, the way a full device or a private window does: every put throws while
+  // the flag is set, so the note the share would create cannot reach the device.
+  await page.addInitScript(() => {
+    const original = IDBObjectStore.prototype.put as (...args: unknown[]) => IDBRequest;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: unknown[]) {
+      if (window.localStorage.getItem("test:failWrites") === "1") {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return original.apply(this, args);
+    } as typeof IDBObjectStore.prototype.put;
+  });
+
+  await page.goto("/");
+  await waitForReady(page);
+  await page.evaluate(() => window.localStorage.setItem("test:failWrites", "1"));
+
+  await page.goto(SHARE);
+  await waitForReady(page);
+  await expect(page, "the share is still in the address bar, so it can be tried again").toHaveURL(/title=/);
+  expect(
+    (await readWorkspace(page)).notes.filter((n) => n.title === "From the browser"),
+    "nothing reached the device",
+  ).toHaveLength(0);
+
+  await page.evaluate(() => window.localStorage.setItem("test:failWrites", "0"));
+  await page.reload();
+  await waitForWorkspace(
+    page,
+    (w) => w.notes.filter((n) => n.title === "From the browser").length === 1,
+    "the share that survived a failed write, on the retry",
+  );
+  expect(page.url(), "and the parameters are gone once the note exists").not.toContain("title=");
 });
