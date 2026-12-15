@@ -16,6 +16,14 @@ is a static export: a share is a GET, and the page turns it into a note.
 | `/?action=search` | Opens the command palette, which is where search lives. |
 | anything else | Nothing happens. The app's own parameters (`?debug=1`) are left alone. |
 
+Sharing the same page twice opens the note it is already in; it does not make a second one. The check is on
+the notebook: a note with this title **and** this body, in the space that is open. A title alone is not
+enough, because two different notes can share a name. If the note's body has been edited since, the share no
+longer matches it and a new note is made.
+
+Two devices sharing the same link are not covered: they keep separate stores and nothing here syncs, so each
+device gets its own note, which is the correct outcome today.
+
 A share carries up to the note's own limit, 2,000,000 characters (`lib/limits.ts`); anything past it is
 dropped rather than refused, and the link is dropped with it if it no longer fits.
 
