@@ -868,6 +868,17 @@ export default function App() {
         else create();
         return;
       }
+      // Sharing the same page twice is the same thing said twice, not a second note (issue #122, decided):
+      // a note already holding this title and this body is opened instead of making another one. Both are
+      // compared, never the title alone - two different notes can share a name, and matching on the name
+      // would fold two different notes into one.
+      const already = notes.find((n) => n.deletedAt === undefined && n.title === intake.title && n.content === intake.content);
+      if (already) {
+        openNote(already.id);
+        clear();
+        setToast("Opened the note this was already saved in.");
+        return;
+      }
       // The note the person shared into exists the moment this returns, which is the point of intake: the
       // app they came from is gone, and a draft that was never saved would be the one thing worse than none.
       // The parameters leave the address bar only once the note is really there: a refused write - a store
@@ -878,7 +889,7 @@ export default function App() {
       if (created) intakeNoteId.current = created;
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [ready, create]);
+  }, [ready, create, notes]);
 
   /** The shared note has reached the device, so its parameters can go. Until this runs the address bar still
    *  carries them, which is what makes a reload after a failed save try again instead of losing the share. */

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { noteRow, readWorkspace, waitForReady, waitForWorkspace } from "./helpers";
+import { bodyField, noteRow, readWorkspace, waitForReady, waitForWorkspace } from "./helpers";
 
 /**
  * Intake: what happens when another app shares something into MindCraft, and when a launcher shortcut opens
@@ -108,4 +108,59 @@ test("a share that cannot be written keeps its URL, and a reload after storage r
     "the share that survived a failed write, on the retry",
   );
   expect(page.url(), "and the parameters are gone once the note exists").not.toContain("title=");
+});
+
+test("sharing the same page twice opens the note it is already in, and makes no second", async ({ page }) => {
+  await page.goto(SHARE);
+  await waitForReady(page);
+  await waitForWorkspace(
+    page,
+    (w) => w.notes.filter((n) => n.title === "From the browser").length === 1,
+    "the first share on the device",
+  );
+  const first = (await readWorkspace(page)).notes.find((n) => n.title === "From the browser")!;
+
+  await page.goto(SHARE);
+  await waitForReady(page);
+  await waitForWorkspace(
+    page,
+    // A second note would be titled "From the browser 2", so the count is by prefix.
+    (w) => w.notes.filter((n) => n.title.startsWith("From the browser")).length === 1,
+    "still one note after the same share arrives again",
+  );
+  expect((await readWorkspace(page)).notes.filter((n) => n.title === "From the browser")[0].id).toBe(first.id);
+  await expect(page, "and the parameters are gone, as on a first share").not.toHaveURL(/title=/);
+  await expect(page.getByText("Opened the note this was already saved in.")).toBeVisible();
+});
+
+test("sharing the same page again after the note was edited makes a second note", async ({ page }) => {
+  await page.goto(SHARE);
+  await waitForReady(page);
+  await waitForWorkspace(
+    page,
+    (w) => w.notes.filter((n) => n.title === "From the browser").length === 1,
+    "the first share on the device",
+  );
+  const first = (await readWorkspace(page)).notes.find((n) => n.title === "From the browser")!;
+
+  // The note no longer holds what the share carries, so this is not the same thing said twice. The edit is
+  // made through the editor, the way a person makes it, because a write straight to the store is put back by
+  // the app's own mirror when the page leaves.
+  await page.getByRole("button", { name: /^From the browser/ }).first().click();
+  const edited = `${first.content}\n\nmy own addition\n`;
+  await bodyField(page).fill(edited);
+  await waitForWorkspace(
+    page,
+    (w) => (w.notes.find((n) => n.id === first.id)?.content ?? "") === edited,
+    "the edit on the device",
+  );
+
+  await page.goto(SHARE);
+  await waitForReady(page);
+  await waitForWorkspace(
+    page,
+    // The second note is titled "From the browser 2": a title is made unique when a note is created.
+    (w) => w.notes.filter((n) => n.title.startsWith("From the browser")).length === 2,
+    "a second note, because the first no longer matches the share",
+  );
 });
