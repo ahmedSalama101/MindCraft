@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readIntake } from "./intake";
+import { NOTE_CONTENT_LIMIT } from "./limits";
 
 /** What another app hands the app when someone shares into it, and what a launcher shortcut asks for.
  *  The manifest's share_target and shortcuts both arrive as a query string, so this is the one place the
@@ -31,6 +32,21 @@ describe("a share into the app", () => {
     if (intake?.kind !== "note") throw new Error("expected a note");
     expect(intake.title.length).toBe(80);
     expect(intake.content).toBe(long);
+  });
+
+  it("keeps the title on one line when the sharing app sends a line break", () => {
+    // A title is one row in a list and one link target. "a\nb" must not become a two-line name.
+    const intake = readIntake("?title=a%0Ab&text=body");
+    expect(intake).toEqual({ kind: "note", title: "a b", content: "body" });
+  });
+
+  it("cuts the shared text at the note's own limit", () => {
+    // A share can be a whole article. The limit is the note's (lib/limits.ts), not a second rule, and the
+    // doc says anything past it is dropped.
+    const huge = "x".repeat(NOTE_CONTENT_LIMIT + 500);
+    const intake = readIntake(`?text=${huge}`);
+    if (intake?.kind !== "note") throw new Error("expected a note");
+    expect(intake.content.length).toBe(NOTE_CONTENT_LIMIT);
   });
 
   it("ignores blank parameters instead of making an empty note", () => {

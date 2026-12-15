@@ -16,6 +16,9 @@ is a static export: a share is a GET, and the page turns it into a note.
 | `/?action=search` | Opens the command palette, which is where search lives. |
 | anything else | Nothing happens. The app's own parameters (`?debug=1`) are left alone. |
 
+A share carries up to the note's own limit, 2,000,000 characters (`lib/limits.ts`); anything past it is
+dropped rather than refused, and the link is dropped with it if it no longer fits.
+
 The parameters are removed from the address bar as soon as the note exists, so a reload, a bookmark or a
 back button does not make the note a second time.
 

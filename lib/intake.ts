@@ -9,11 +9,17 @@
  *  Pure on purpose: the shape of an intake is decided here and tested here, and the app only has to act on
  *  what this returns.
  */
+import { NOTE_CONTENT_LIMIT } from "./limits";
+
 export type Intake = { kind: "note"; title: string; content: string } | { kind: "action"; action: "new" | "search" };
 
 /** A title is one row in a list. A long paragraph used as a title is unreadable there and in every link
  *  that points at the note, so the first line is cut rather than wrapped. */
 const TITLE_LIMIT = 80;
+
+/** What a share may carry. It is the note's own limit (lib/limits.ts), not a second rule: a shared page can
+ *  be a whole article, and the app already knows how much a note may hold. Anything past it is dropped, and
+ *  docs/CAPTURE.md says so. */
 
 const firstLine = (text: string): string => {
   const line = text.split("\n").find((l) => l.trim() !== "");
@@ -29,20 +35,25 @@ const hostOf = (url: string): string => {
 };
 
 /** The title a shared note gets: what the sharing app called it, else the first line of what it sent,
- *  else the site it came from, else a name that says what it is. */
+ *  else the site it came from, else a name that says what it is.
+ *
+ *  Every run of whitespace, newlines included, becomes one space: a title is one row, and a sharing app that
+ *  sends "a\nb" must not put a second line into the note's name. */
 export function intakeTitle(title: string, text: string, url: string): string {
-  const named = title.trim() || firstLine(text) || hostOf(url) || "Shared note";
+  const named = (title.trim() || firstLine(text) || hostOf(url) || "Shared note").replace(/\s+/g, " ").trim();
   return named.length > TITLE_LIMIT ? named.slice(0, TITLE_LIMIT).trim() : named;
 }
 
 /** The body a shared note gets: what was sent, and the link under it when the link is not already in the
- *  text. A share from a browser sends both, and a note that says the same URL twice looks like a bug. */
+ *  text. A share from a browser sends both, and a note that says the same URL twice looks like a bug.
+ *
+ *  The result is cut to the note limit (lib/limits.ts). A share of a whole article is a real thing to send,
+ *  and a body past the limit would be refused by the note itself rather than stored. */
 export function intakeContent(text: string, url: string): string {
   const body = text.replace(/\s+$/, "");
   const link = url.trim();
-  if (!link) return body;
-  if (body.includes(link)) return body;
-  return body ? `${body}\n\n${link}` : link;
+  const joined = !link || body.includes(link) ? body : body ? `${body}\n\n${link}` : link;
+  return joined.length > NOTE_CONTENT_LIMIT ? joined.slice(0, NOTE_CONTENT_LIMIT) : joined;
 }
 
 /** Reads the intake out of a query string, or null when the page was opened for something else. An

@@ -857,15 +857,24 @@ export default function App() {
       const intake = readIntake(window.location.search);
       if (!intake) return;
       intakeHandled.current = true;
-      window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+      const clear = () => window.history.replaceState(null, "", window.location.pathname + window.location.hash);
       if (intake.kind === "action") {
+        clear();
         if (intake.action === "search") setPalette(true);
         else create();
         return;
       }
       // The note the person shared into exists the moment this returns, which is the point of intake: the
       // app they came from is gone, and a draft that was never saved would be the one thing worse than none.
-      if (create(intake.title, "", intake.content)) setToast("Saved what was shared into a new note.");
+      // The parameters leave the address bar only once the note is really there: a refused write - a store
+      // that failed to read, a purge in progress - must not also swallow what was shared, and the URL is the
+      // only copy of it at that moment. A failed create also un-arms the guard, so a reload tries again.
+      if (create(intake.title, "", intake.content)) {
+        clear();
+        setToast("Saved what was shared into a new note.");
+      } else {
+        intakeHandled.current = false;
+      }
     }, 0);
     return () => window.clearTimeout(timer);
   }, [ready, create]);
