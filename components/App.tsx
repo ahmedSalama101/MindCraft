@@ -847,10 +847,10 @@ export default function App() {
    *  this run never saw, and a store that failed to read refuses the write and says so. The parameters leave
    *  the address bar first, so a reload, a bookmark or a back button cannot make the note a second time. */
   const intakeHandled = useRef(false);
-  /** When a shared note was created in memory, so the parameters can leave the address bar once a save has
-   *  actually landed after that moment. A create() that succeeds can still fail to save - a full device, a
-   *  store that refuses writes - and until it is saved the URL is the only copy of what was shared. */
-  const intakeSavedAfter = useRef<number | null>(null);
+  /** The note a share created, held until it is on the device. A save that landed is not proof it carried this
+   *  note: any successful write moves the save state, so the id is what the parameters wait for. Until the
+   *  saved notebook holds it, the address bar keeps the share and a reload tries again. */
+  const intakeNoteId = useRef<string | null>(null);
   useEffect(() => {
     if (!ready || readIntake(window.location.search) === null) return;
     // One tick later, not inside the commit: creating a note sets state, and an effect that sets state
@@ -874,7 +874,8 @@ export default function App() {
       // that failed to read, a purge in progress - must not also swallow what was shared, and the URL is the
       // only copy of it at that moment. Nothing re-arms the guard on failure: it is a fresh ref on every
       // mount, so a reload tries again by itself.
-      if (create(intake.title, "", intake.content)) intakeSavedAfter.current = Date.now();
+      const created = create(intake.title, "", intake.content);
+      if (created) intakeNoteId.current = created;
     }, 0);
     return () => window.clearTimeout(timer);
   }, [ready, create]);
@@ -882,12 +883,15 @@ export default function App() {
   /** The shared note has reached the device, so its parameters can go. Until this runs the address bar still
    *  carries them, which is what makes a reload after a failed save try again instead of losing the share. */
   useEffect(() => {
-    const since = intakeSavedAfter.current;
-    if (since === null || save.state !== "saved" || save.at < since) return;
-    intakeSavedAfter.current = null;
+    const id = intakeNoteId.current;
+    if (id === null || save.state !== "saved") return;
+    // The saved notebook has to hold the note itself. A save state alone is any successful write, and a write
+    // that did not carry this note would take the address bar clean while the share was still nowhere.
+    if (!notes.some((note) => note.id === id)) return;
+    intakeNoteId.current = null;
     window.history.replaceState(null, "", window.location.pathname + window.location.hash);
     setToast("Saved what was shared into a new note.");
-  }, [save]);
+  }, [save, notes]);
 
   /** A bookmark is a note in the Bookmarks folder whose first line is the link and whose body carries the
    *  page (lib/bookmark-note.ts), so adding one is the ordinary create with the link in it. Nothing waits on

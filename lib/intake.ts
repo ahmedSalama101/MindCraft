@@ -58,6 +58,9 @@ export function intakeContent(text: string, url: string): string {
   // like a link and leads nowhere, while the text it belonged to is still all there.
   if (body.length > NOTE_CONTENT_LIMIT) return body.slice(0, NOTE_CONTENT_LIMIT);
   if (body.length > 0) return body;
+  // Nothing but a link, and that link is longer than a whole note. It is cut here because there is nothing
+  // else to keep; a real share never reaches this, and the doc says the link is dropped when it does not fit
+  // beside the text, which is the case that happens.
   return link.slice(0, NOTE_CONTENT_LIMIT);
 }
 
