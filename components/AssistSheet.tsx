@@ -35,7 +35,10 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
   note: Note; notes: Note[]; cfg: AIConfig; onSetup: () => void; onClose: () => void;
   onInsert: (text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
   /** Writes suggested tags into the note's own tags property, merged with the tags it already has. */
-  onTags: (tags: string[], seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>; onLink: (title: string) => void;
+  onTags: (tags: string[], seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
+  /** Adding a link is an edit to the note like the other two, so it answers the same way: the panel says
+   *  whether it landed instead of marking the row "Linked" whatever happened. */
+  onLink: (title: string, seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
   /** Saving a proposal as a new note, and saying that it happened. Both are the person's action, not the
    *  sheet's: nothing here writes to a note on its own. */
   createNote: (title: string, content: string) => void;
@@ -114,7 +117,11 @@ export default function AssistSheet({ note, notes, cfg, onSetup, onClose, onInse
         {rel.map((r) => (
           <div key={r.note.id} className="flex items-center gap-2 border-b border-line py-2 last:border-0">
             <div className="min-w-0 flex-1"><div className="truncate text-[15px]" dir="auto">{r.note.title}</div><div className="truncate text-xs text-dim">shared: {r.shared.join(", ")}</div></div>
-            <button disabled={added.has(r.note.id)} onClick={() => { onLink(r.note.title); setAdded(new Set(added).add(r.note.id)); }} className="shrink-0 rounded-lg bg-line px-3 py-2 text-sm text-accent disabled:opacity-50">{added.has(r.note.id) ? "Linked" : "Link"}</button>
+            <button disabled={added.has(r.note.id)} onClick={async () => {
+              const res = await onLink(r.note.title, seenOf(note));
+              if (res.ok) setAdded(new Set(added).add(r.note.id));
+              else onNotice?.(res.reason ?? "The link was not added.");
+            }} className="shrink-0 rounded-lg bg-line px-3 py-2 text-sm text-accent disabled:opacity-50">{added.has(r.note.id) ? "Linked" : "Link"}</button>
           </div>
         ))}</>}
       </div>;

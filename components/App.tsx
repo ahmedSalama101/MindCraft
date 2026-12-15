@@ -2591,7 +2591,16 @@ export default function App() {
             if (refusal) return { ok: false, reason: refusal };
             try { await recordRevision(note); } catch { return { ok: false, reason: "A version of the note could not be saved, so no tag was added." }; }
             return applyEdit(note.id, seen, (n) => ({ ...n, content: withTags(n.content, tags) }));
-          }} onLink={(note, title) => patch(note.id, { content: note.content.replace(/\s+$/, "") + `\n\nSee also: [[${title}]]\n` })} openSetup={aiSetup} indexing={!!semantic.progress} semanticSettings={
+          }} onLink={async (note, title, seen) => {
+            // The third way an assistant edit reaches a note, and the one that used to go straight to patch():
+            // it records a version first and refuses when the note changed under the panel, exactly as
+            // inserting text and adding tags do. A link that landed without a version is an AI edit with no
+            // way back, which is the thing the rule about before-and-after exists to prevent.
+            const refusal = assistRefusal(note, seen);
+            if (refusal) return { ok: false, reason: refusal };
+            try { await recordRevision(note); } catch { return { ok: false, reason: "A version of the note could not be saved, so no link was added." }; }
+            return applyEdit(note.id, seen, (n) => ({ ...n, content: n.content.replace(/\s+$/, "") + `\n\nSee also: [[${title}]]\n` }));
+          }} openSetup={aiSetup} indexing={!!semantic.progress} semanticSettings={
             <SemanticSettings semantic={semantic} cfg={cfg} spaceName={spaceName} confirm={(message) => ask({
               title: "Build the semantic index?", message, confirmLabel: "Send and build", focusCancel: true,
             })} />

@@ -85,7 +85,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
   onInsert: (note: Note, text: string, where: "top" | "end", seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
   /** Writes suggested tags into the note's own tags property, merged with the tags it already has. */
   onTags: (note: Note, tags: string[], seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
-  onLink: (note: Note, title: string) => void;
+  onLink: (note: Note, title: string, seen: AssistSeen) => Promise<{ ok: boolean; reason?: string }>;
   /** Moving a note to the Trash, and the app's own confirmation, for the one merge flow that offers it. */
   onTrashNote: (id: string) => void;
   confirm: (request: MergeConfirm) => Promise<boolean>;
@@ -411,7 +411,7 @@ export default function AIPanel({ notes, allNotes, cfg, setCfg, activeId, openNo
           </select>
         </label>
         {toolNote && <AssistSheet key={toolNote.id} inline note={toolNote} notes={notes} cfg={cfg} onSetup={() => setSub("setup")} onClose={() => setToolId("")}
-          onInsert={(text, where, seen) => onInsert(toolNote, text, where, seen)} onTags={(tags, seen) => onTags(toolNote, tags, seen)} onLink={(title) => onLink(toolNote, title)}
+          onInsert={(text, where, seen) => onInsert(toolNote, text, where, seen)} onTags={(tags, seen) => onTags(toolNote, tags, seen)} onLink={(title, seen) => onLink(toolNote, title, seen)}
           createNote={createNote} onNotice={onNotice} onEnable={onEnableAI} />}
       </div>}
 
