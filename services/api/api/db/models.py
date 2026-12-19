@@ -2,6 +2,7 @@
 import uuid
 from datetime import datetime
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -136,6 +137,47 @@ class NoteChange(Base):
     client_id: Mapped[str | None] = mapped_column(Text)
     base_revision: Mapped[int | None] = mapped_column(Integer)
     actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+class Chunk(Base):
+    """A block range of a note with the headings above it, which is what a citation has to name.
+
+    Chunks come from `api/services/chunking.py` and the editor's own idea of a block, not from a fixed
+    character window: a window cuts a heading away from the text under it.
+    """
+
+    __tablename__ = "chunks"
+    __table_args__ = (Index("chunks_ws", "workspace_id"), Index("chunks_note", "note_id"))
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    note_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("notes.id", ondelete="CASCADE"), nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    char_start: Mapped[int] = mapped_column(Integer, nullable=False)
+    char_end: Mapped[int] = mapped_column(Integer, nullable=False)
+    heading_path: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class Embedding(Base):
+    """One vector for one chunk, from a named model, in a named generation.
+
+    `generation` is how a re-embed with a different model rolls out without mixing two models' vectors in
+    one index: a search reads only the current generation, and a chunk without one is reported as partial
+    rather than silently missing.
+    """
+
+    __tablename__ = "embeddings"
+    __table_args__ = (
+        Index("embeddings_ws_gen", "workspace_id", "generation"),
+        Index("embeddings_vec", "embedding", postgresql_using="hnsw", postgresql_ops={"embedding": "vector_cosine_ops"}),
+    )
+
+    chunk_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
+    generation: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(Vector(1536), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 

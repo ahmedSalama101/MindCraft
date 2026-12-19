@@ -248,6 +248,38 @@ first-sync code path.
 
 ## 5. Retrieval [PLANNED]
 
+**One part of this section exists:** `chunks` and `embeddings`, created by migration `0010_retrieval` along with the pgvector extension and an HNSW index. They are described in section 5.1. The tables below that are still planned.
+
+## 5.1 Chunks and embeddings [EXISTS]
+
+```sql
+create table chunks (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  note_id uuid not null references notes(id) on delete cascade,
+  ordinal int not null,
+  text text not null,
+  char_start int not null,
+  char_end int not null,
+  heading_path text[] not null default '{}',
+  created_at timestamptz not null default now(),
+  unique (note_id, ordinal)
+);
+
+create table embeddings (
+  chunk_id uuid primary key references chunks(id) on delete cascade,
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  model text not null,
+  dimensions int not null,
+  generation text not null,
+  embedding vector(1536) not null,
+  created_at timestamptz not null default now()
+);
+create index embeddings_vec on embeddings using hnsw (embedding vector_cosine_ops);
+```
+
+`generation` names the model that produced a vector, so a re-embed rolls out without mixing two models in one index. The dimension is fixed at 1536 because both providers the app offers can produce it; a different dimension later is a new generation and its own migration.
+
 ```sql
 create table chunks (
   id uuid primary key default gen_random_uuid(),

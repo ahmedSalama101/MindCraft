@@ -1,6 +1,6 @@
 # Retrieval Design
 
-Status: v1.0 (2026-12-11), mission MC-ARCH-001. The browser pipeline EXISTS and is measured. The server pipeline is PARTIAL: Postgres full text works, vector and hybrid do not exist (`api/routers/search.py` answers `400` for hybrid). This document describes what runs, then what should run, and keeps them apart.
+Status: v1.1 (2026-12-11), mission MC-ARCH-001 T-5. The browser pipeline EXISTS and is measured. The server pipeline is now PARTIAL in a different way: full text works, `mode=hybrid` fuses full text with vectors, and the storage for vectors exists (migration `0010_retrieval`: `chunks`, `embeddings`). What does not exist is an embedding provider: the owner supplies his own key (ADR-0037, accepted 2026-12-11), and until it is set hybrid answers from full text alone and marks the response `partial: true`. This document describes what runs, then what should run, and keeps them apart.
 
 ## 1. What runs today, in the app
 

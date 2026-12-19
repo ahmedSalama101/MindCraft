@@ -43,7 +43,7 @@ Each domain owns its tables and exposes one service module. Cross-domain reads g
 | 3 | Knowledge Core | Knowledge Core, Intelligent Editor (storage half) | `notes`, `collections`, `note_collections`, `note_changes` (the sync cursor) | EXISTS in the app (IndexedDB); BACKEND ONLY on the server |
 | 4 | Organisation | Knowledge Core (tags, folders) | `tags`, `note_tags`, `tag_corrections`; folders live in the note body | EXISTS in the app; BACKEND ONLY on the server |
 | 5 | Files | Knowledge Core (attachments) | `attachments`, `orphaned_files` | EXISTS in the app (IndexedDB `mindcraft-files`); BACKEND ONLY on the server, with a local-disk and an S3 adapter |
-| 6 | Retrieval | Intelligence & Retrieval | `chunks`, `embeddings` (**not migrated**) | EXISTS in the browser (word ranking plus optional embeddings); server side PLANNED |
+| 6 | Retrieval | Intelligence & Retrieval | `chunks`, `embeddings` (migration `0010_retrieval`) | EXISTS in the browser (word ranking plus optional embeddings); server side EXISTS for storage and fusion, PARTIAL until the owner's embedding key is set (ADR-0037: his own key) |
 | 7 | Memory | Memory System | `memories`, `memory_versions`, `memory_sources` (**not migrated**) | PLANNED |
 | 8 | Graph | Knowledge Graph | `links` (exists), `entities`, `relationships`, `mentions`, `evidence` (**not migrated**) | Link graph EXISTS in the app; concept graph PLANNED |
 | 9 | Intelligence | Intelligent Editor (AI half), Bookmark & Recall, Project Intelligence | `conversations`, `messages`, `ai_runs` (**not migrated**) | AI features EXIST in the browser against the user's key; runs are recorded nowhere |
@@ -194,7 +194,7 @@ Each needs its own ADR, in this order, before the phase that depends on it:
 | # | Decision | Blocks |
 | --- | --- | --- |
 | ADR-0030 | Sync transport and ordering: per-note delta log on the server, outbox on the client, conflict copies | Phase 1 |
-| ADR-0031 | Chunking and embedding ownership: which provider, where the key lives in hybrid mode, how a re-embed generation rolls out | Phase 1, Phase 3 |
+| ADR-0037 | Chunking and embedding ownership: the owner's own key now, revisited when the project takes money or a second workspace needs embeddings | Phase 1, Phase 3 |
 | ADR-0032 | Agent runtime: LangGraph as proposed, or a hand-rolled step machine with the same checkpoint table | Phase 4 |
 | ADR-0033 | Tool authorisation model: fine-grained scopes (`notes:read`, `memory:write`, ...) replacing the current `read`/`write`/`admin` ladder | Phase 4, MCP |
 | ADR-0034 | Job execution: in-process claim loop or a worker process, with the threshold that forces the change | Phase 3 |

@@ -102,13 +102,17 @@ def test_empty_query_lists_recent_notes(db_client):
     assert len(items) == len(CORPUS)
 
 
-def test_hybrid_mode_is_refused_with_a_reason(db_client):
+def test_hybrid_mode_is_answered_and_says_when_it_is_partial(db_client, monkeypatch):
+    monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
     body = register(db_client, "hybrid@example.com")
+    seed(db_client, body["access_token"], body["workspace_id"], CORPUS)
     response = db_client.get(
         f"/api/v1/workspaces/{body['workspace_id']}/search?q=milk&mode=hybrid", headers=auth(body["access_token"])
     )
-    assert response.status_code == 422
-    assert "Phase 2" in response.json()["error"]["message"]
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["items"], "hybrid must still answer when there is no embedding provider"
+    assert payload["partial"] is True
 
 
 def test_another_users_workspace_cannot_be_searched(db_client):

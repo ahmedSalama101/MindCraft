@@ -17,6 +17,7 @@ from api.core.errors import Conflict, Invalid, NotFound
 from api.db.base import get_session
 from api.db.models import Note, NoteTag, SavedSearch, Tag
 from api.schemas.search import SavedSearchCreate, SavedSearchOut, SearchHit, SearchResponse
+from api.services import embeddings, retrieval
 from api.services.search import parse_query, plain_snippet, quote_terms, snippet_options
 
 router = APIRouter(tags=["search"])
@@ -117,6 +118,57 @@ def _run_search(session: Session, workspace_id: uuid.UUID, raw_query: str, limit
     )
 
 
+def _run_hybrid(session: Session, workspace_id, q: str, limit: int, offset: int) -> SearchResponse:
+    """Full text and vectors, fused at the app's own constant (k=60).
+
+    `partial` is true whenever one leg was missing: no embedding provider configured, or no vectors for
+    this workspace yet. A person reading a partial answer is told so rather than quietly given less.
+    """
+    started = time.perf_counter()
+    depth = min(MAX_LIMIT, max(limit + offset, 50))
+    fts_hits = _run_search(session, workspace_id, q, depth, 0).items
+    query_vector: list[float] = []
+    if embeddings.configured() and q.strip():
+        try:
+            query_vector = embeddings.embed([q])[0]
+        except Exception:
+            query_vector = []
+    vector_ids = retrieval.vector_search(session, workspace_id, query_vector, depth) if query_vector else []
+    fts_ids = [str(hit.note_id) for hit in fts_hits]
+    fused = retrieval.fuse_note_ids(fts_ids, vector_ids)
+    by_id = {str(hit.note_id): hit for hit in fts_hits}
+    items: list[SearchHit] = []
+    for note_key, score in fused[offset : offset + limit]:
+        hit = by_id.get(note_key)
+        if hit is not None:
+            items.append(hit.model_copy(update={"score": score}))
+            continue
+        note = session.get(Note, uuid.UUID(note_key))
+        if note is None:
+            continue
+        items.append(
+            SearchHit(
+                note_id=note.id,
+                title=note.title,
+                snippet=retrieval.snippet_for(session, note.id, q),
+                score=score,
+                folder=note.folder,
+                updated_at=note.updated_at,
+                tags=list(note.tags or []),
+            )
+        )
+    return SearchResponse(
+        query=q,
+        mode="hybrid",
+        filters={"text": q, "tags": [], "paths": []},
+        items=items,
+        partial=not query_vector,
+        took_ms=round((time.perf_counter() - started) * 1000, 2),
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.get("/workspaces/{workspace_id}/search", response_model=SearchResponse)
 def search(
     access: WorkspaceAccess = Depends(require_workspace("viewer")),
@@ -129,7 +181,7 @@ def search(
     if mode not in {"fts", "hybrid"}:
         raise Invalid("mode must be fts or hybrid")
     if mode == "hybrid":
-        raise Invalid("Hybrid search needs embeddings, which arrive in Phase 2; use mode=fts")
+        return _run_hybrid(session, access.workspace.id, q, limit, offset)
     return _run_search(session, access.workspace.id, q, limit, offset)
 
 
